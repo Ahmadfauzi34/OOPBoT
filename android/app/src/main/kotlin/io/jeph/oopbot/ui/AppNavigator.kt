@@ -17,6 +17,15 @@ sealed interface Destination {
   /** How many chats keep their agent running and when idle ones stop, reached from Settings › Agent. */
   data object RunningAgents : Destination
 
+  /** Persistent scheduled agent jobs, reached from Settings › Agent. */
+  data object Schedules : Destination
+
+  /** [id] null adds a schedule; otherwise edits the schedule with that id. */
+  data class ScheduleEditor(val id: String?) : Destination
+
+  /** Details and recent run history for scheduled job [jobId]. */
+  data class ScheduleRuns(val jobId: String) : Destination
+
   /** Backups of Pi's configuration in Termux, reached from Settings. */
   data object Backups : Destination
 
@@ -113,6 +122,7 @@ class AppNavigator(initial: List<Destination>) {
       Destination.Settings -> SETTINGS
       Destination.Permissions -> PERMISSIONS
       Destination.RunningAgents -> RUNNING_AGENTS
+      Destination.Schedules, is Destination.ScheduleEditor, is Destination.ScheduleRuns -> scheduleKey(d)
       Destination.Backups -> BACKUPS
       Destination.LocalModels -> LOCAL_MODELS
       Destination.Licenses -> LICENSES
@@ -126,6 +136,12 @@ class AppNavigator(initial: List<Destination>) {
       is Destination.ModelEditor -> MODEL + d.modelId
       Destination.Archive, is Destination.ArchivedChat, is Destination.ArchivedSubagent -> archiveKey(d)
       Destination.RemoteHosts, is Destination.RemoteHostEditor -> remoteHostKey(d)
+    }
+
+    private fun scheduleKey(d: Destination): String = when (d) {
+      is Destination.ScheduleEditor -> SCHEDULE_EDITOR + d.id.orEmpty()
+      is Destination.ScheduleRuns -> SCHEDULE_RUNS + d.jobId
+      else -> SCHEDULES
     }
 
     private fun archiveKey(d: Destination): String = when (d) {
@@ -144,8 +160,8 @@ class AppNavigator(initial: List<Destination>) {
 
     /** The destinations that carry nothing but their key. */
     private val SCREENS = listOf(
-      Destination.Main, Destination.Settings, Destination.Permissions, Destination.RunningAgents, Destination.Backups,
-      Destination.LocalModels, Destination.Licenses, Destination.Onboarding, Destination.Providers,
+      Destination.Main, Destination.Settings, Destination.Permissions, Destination.RunningAgents, Destination.Schedules,
+      Destination.Backups, Destination.LocalModels, Destination.Licenses, Destination.Onboarding, Destination.Providers,
       Destination.AddProvider, Destination.AddModels, Destination.Archive, Destination.RemoteHosts,
     )
 
@@ -171,6 +187,10 @@ class AppNavigator(initial: List<Destination>) {
       key.startsWith(REMOTE_HOST_PICKER) ->
         Destination.RemoteHostEditor(key.removePrefix(REMOTE_HOST_PICKER).ifEmpty { null }, fromPicker = true)
 
+      key.startsWith(SCHEDULE_EDITOR) -> Destination.ScheduleEditor(key.removePrefix(SCHEDULE_EDITOR).ifEmpty { null })
+
+      key.startsWith(SCHEDULE_RUNS) -> Destination.ScheduleRuns(key.removePrefix(SCHEDULE_RUNS))
+
       else -> null
     }
 
@@ -178,6 +198,9 @@ class AppNavigator(initial: List<Destination>) {
     private const val SETTINGS = "settings"
     private const val PERMISSIONS = "permissions"
     private const val RUNNING_AGENTS = "running-agents"
+    private const val SCHEDULES = "schedules"
+    private const val SCHEDULE_EDITOR = "schedule-editor:"
+    private const val SCHEDULE_RUNS = "schedule-runs:"
     private const val BACKUPS = "backups"
     private const val LOCAL_MODELS = "local-models"
     private const val LICENSES = "licenses"

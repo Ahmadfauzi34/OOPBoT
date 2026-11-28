@@ -11,6 +11,7 @@ Place every UI file strictly in its matching feature folder:
 - **Files & Markdown Preview (`ui/files/`):** File explorer, source code viewer (`FileScreen.kt`), Markdown preview.
 - **Git Diff & Commit Viewer (`ui/git/`):** Changes pane, commit viewer, diff renderer (`DiffDocument.kt`, `DiffView.kt`), git workspace.
 - **Settings & Configuration (`ui/settings/`):** Provider/model editors, remote host forms, backups, local models, subscriptions, theme picker.
+- **Schedules (`ui/schedules/`):** Scheduled agent list (`SchedulesScreen`), create/edit form (`ScheduleEditorScreen`, `ScheduleDraft`), human-readable formatting (`ScheduleFormat`), and run history + chat deep-links (`ScheduleRunsScreen`).
 - **Workspace Sidebar & Folder Picker (`ui/sidebar/`):** `Sidebar.kt`, `WorkspaceRow.kt`, folder browser/search, machine selector.
 - **Other Features:** `ui/archive/`, `ui/auth/`, `ui/onboarding/`, `ui/remote/`, `ui/subagents/`, `ui/terminal/`, `ui/workspace/`.
 - **Design Tokens (`ui/theme/`):** `AppTheme.kt`, `OopbotTheme.kt`, `OopbotColors.kt`, `OopbotTokens.kt`, `OopbotFonts.kt`, `LauncherIcon.kt`.

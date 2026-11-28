@@ -60,15 +60,7 @@ import kotlinx.coroutines.withContext
  * Settings: models, chats, appearance, extensions, agent, remote hosts, configuration and about cards under a header.
  */
 @Composable
-internal fun SettingsScreen(
-  onBack: () -> Unit,
-  onOpenProviders: () -> Unit,
-  onOpenRunningAgents: () -> Unit,
-  onOpenPermissions: () -> Unit,
-  onOpenRemoteHosts: () -> Unit,
-  onOpenBackups: () -> Unit,
-  onOpenLicenses: () -> Unit,
-) {
+internal fun SettingsScreen(onBack: () -> Unit, links: SettingsLinks) {
   val graph = LocalContext.current.appGraph
   val snackbar = remember { SnackbarStackState() }
   Box(modifier = Modifier.fillMaxSize().background(oopbotColors.surface0)) {
@@ -83,16 +75,7 @@ internal fun SettingsScreen(
           )
         },
       )
-      SettingsContent(
-        graph = graph,
-        snackbar = snackbar,
-        onOpenProviders = onOpenProviders,
-        onOpenRunningAgents = onOpenRunningAgents,
-        onOpenPermissions = onOpenPermissions,
-        onOpenRemoteHosts = onOpenRemoteHosts,
-        onOpenBackups = onOpenBackups,
-        onOpenLicenses = onOpenLicenses,
-      )
+      SettingsContent(graph = graph, snackbar = snackbar, links = links)
     }
     SnackbarStack(
       snackbar,
@@ -102,16 +85,7 @@ internal fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsContent(
-  graph: AppGraph,
-  snackbar: SnackbarStackState,
-  onOpenProviders: () -> Unit,
-  onOpenRunningAgents: () -> Unit,
-  onOpenPermissions: () -> Unit,
-  onOpenRemoteHosts: () -> Unit,
-  onOpenBackups: () -> Unit,
-  onOpenLicenses: () -> Unit,
-) {
+private fun SettingsContent(graph: AppGraph, snackbar: SnackbarStackState, links: SettingsLinks) {
   Column(
     modifier =
       Modifier
@@ -125,14 +99,19 @@ private fun SettingsContent(
       modifier = Modifier.widthIn(max = OopbotTokens.contentMaxWidth).fillMaxWidth(),
       verticalArrangement = Arrangement.spacedBy(OopbotTokens.Spacing.s24),
     ) {
-      ModelsSection(accounts = graph.accountRepository, onOpenProviders = onOpenProviders)
+      ModelsSection(accounts = graph.accountRepository, onOpenProviders = links.onOpenProviders)
       ChatsSection(preferences = graph.preferences)
       AppearanceSection(preferences = graph.preferences)
       ExtensionsSection(graph = graph, snackbar = snackbar)
-      AgentSection(graph = graph, onOpenRunningAgents = onOpenRunningAgents, onOpenPermissions = onOpenPermissions)
-      RemoteHostsSection(remoteHosts = graph.remoteHosts, onOpenRemoteHosts = onOpenRemoteHosts)
-      ConfigurationSection(graph = graph, snackbar = snackbar, onOpenBackups = onOpenBackups)
-      AboutSection(onOpenLicenses = onOpenLicenses)
+      AgentSection(
+        graph = graph,
+        onOpenRunningAgents = links.onOpenRunningAgents,
+        onOpenSchedules = links.onOpenSchedules,
+        onOpenPermissions = links.onOpenPermissions,
+      )
+      RemoteHostsSection(remoteHosts = graph.remoteHosts, onOpenRemoteHosts = links.onOpenRemoteHosts)
+      ConfigurationSection(graph = graph, snackbar = snackbar, onOpenBackups = links.onOpenBackups)
+      AboutSection(onOpenLicenses = links.onOpenLicenses)
     }
   }
 }

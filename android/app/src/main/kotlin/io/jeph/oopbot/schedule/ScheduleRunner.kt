@@ -15,6 +15,14 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
+/** Outcome of a manual [ScheduleRunner.runNow] request so UI feedback matches overlap behavior. */
+internal enum class RunNowOutcome {
+  Started,
+  Queued,
+  Skipped,
+  NotFound,
+}
+
 /** Outcome of executing one scheduled job via [ScheduledJobExecutor]. */
 internal data class JobExecutionResult(
   val status: ScheduleRunStatus,
@@ -93,18 +101,17 @@ internal class ScheduleRunner(
     return launched
   }
 
-  /** Manually executes [jobId] immediately without modifying its `nextRunAt` schedule. Returns false if not found. */
-  suspend fun runNow(jobId: String): Boolean {
+  /** Manually executes [jobId] immediately without modifying its `nextRunAt` schedule. */
+  suspend fun runNow(jobId: String): RunNowOutcome {
     repository.ensureInitialized()
-    val job = repository.getJob(jobId) ?: return false
-    launchJob(job, requireEnabled = false)
-    return true
+    val job = repository.getJob(jobId) ?: return RunNowOutcome.NotFound
+    return launchJob(job, requireEnabled = false)
   }
 
-  private fun launchJob(job: ScheduledJob, requireEnabled: Boolean) {
-    if (!scope.isActive) return
+  private fun launchJob(job: ScheduledJob, requireEnabled: Boolean): RunNowOutcome {
+    if (!scope.isActive) return RunNowOutcome.Skipped
     when (decideOverlap(job)) {
-      OverlapAction.Queued -> return
+      OverlapAction.Queued -> return RunNowOutcome.Queued
 
       OverlapAction.Skip -> {
         scope.launch {
@@ -116,7 +123,7 @@ internal class ScheduleRunner(
             error = OVERLAP_SKIP_ERROR,
           )
         }
-        return
+        return RunNowOutcome.Skipped
       }
 
       OverlapAction.Start -> Unit
@@ -144,6 +151,7 @@ internal class ScheduleRunner(
         jobHold.close()
       }
     }
+    return RunNowOutcome.Started
   }
 
   private fun decideOverlap(job: ScheduledJob): OverlapAction = synchronized(stateLock) {

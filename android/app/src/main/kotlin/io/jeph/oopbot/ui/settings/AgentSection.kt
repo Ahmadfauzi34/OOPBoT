@@ -17,9 +17,11 @@ import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.termux.TermuxInstall
 import io.jeph.oopbot.ui.components.SimmeringPot
+import io.jeph.oopbot.ui.schedules.ScheduleFormat
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
 import java.io.IOException
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,7 +45,12 @@ private sealed interface ReinstallOutcome {
  * the pinned Pi runtime.
  */
 @Composable
-internal fun AgentSection(graph: AppGraph, onOpenRunningAgents: () -> Unit, onOpenPermissions: () -> Unit) {
+internal fun AgentSection(
+  graph: AppGraph,
+  onOpenRunningAgents: () -> Unit,
+  onOpenSchedules: () -> Unit,
+  onOpenPermissions: () -> Unit,
+) {
   val hostClient = graph.hostClient
   val status = rememberAgentStatus(hostClient)
   val installing by hostClient.installing.collectAsStateWithLifecycle()
@@ -77,6 +84,8 @@ internal fun AgentSection(graph: AppGraph, onOpenRunningAgents: () -> Unit, onOp
       Chevron()
     }
     SettingsDivider()
+    SchedulesLinkRow(graph = graph, onOpenSchedules = onOpenSchedules)
+    SettingsDivider()
     SettingsRow(
       title = stringResource(R.string.settings_permissions),
       subtitle = stringResource(R.string.settings_permissions_summary),
@@ -92,6 +101,25 @@ internal fun AgentSection(graph: AppGraph, onOpenRunningAgents: () -> Unit, onOp
       outcome = outcome,
       onReinstall = { reinstall() },
     )
+  }
+}
+
+@Composable
+private fun SchedulesLinkRow(graph: AppGraph, onOpenSchedules: () -> Unit) {
+  val context = LocalContext.current
+  val jobs by graph.scheduleRepository.jobs.collectAsStateWithLifecycle()
+  val summary = ScheduleFormat.formatSettingsSummary(
+    jobs = jobs,
+    resources = context.resources,
+    nowMillis = System.currentTimeMillis(),
+    zoneId = remember { ZoneId.systemDefault() },
+  )
+  SettingsRow(
+    title = stringResource(R.string.settings_schedules),
+    subtitle = summary,
+    onClick = onOpenSchedules,
+  ) {
+    Chevron()
   }
 }
 
