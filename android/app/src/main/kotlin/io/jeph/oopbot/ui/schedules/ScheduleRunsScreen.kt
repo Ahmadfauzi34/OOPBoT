@@ -66,6 +66,7 @@ internal fun ScheduleRunsScreen(
   val context = LocalContext.current
   val graph = context.appGraph
   val jobs by graph.scheduleRepository.jobs.collectAsStateWithLifecycle()
+  val hydrated by graph.scheduleRepository.hydrated.collectAsStateWithLifecycle()
   val job = remember(jobs, jobId) { jobs.firstOrNull { it.id == jobId } }
   val folders = rememberFolderNames()
   val snackbar = remember { SnackbarStackState() }
@@ -85,10 +86,8 @@ internal fun ScheduleRunsScreen(
         onBack = onBack,
         onEdit = { onEdit(jobId) },
       )
-      if (job == null) {
-        MissingScheduleState()
-      } else {
-        ScheduleRunsList(
+      when {
+        job != null -> ScheduleRunsList(
           job = job,
           workspaceName = folders.name(job.cwd),
           runs = runs,
@@ -98,6 +97,8 @@ internal fun ScheduleRunsScreen(
           onRunNow = { scope.launch { runScheduleNow(context, graph, snackbar, job) } },
           onOpenChat = { sessionPath -> onOpenChat(ChatLocation(job.cwd, sessionPath)) },
         )
+
+        hydrated -> MissingScheduleState()
       }
     }
     SnackbarStack(
@@ -198,7 +199,7 @@ private fun ScheduleSummaryCard(
 ) {
   val context = LocalContext.current
   val now = System.currentTimeMillis()
-  val zone = remember { ZoneId.systemDefault() }
+  val zone = ZoneId.systemDefault()
   val specLabel = ScheduleFormat.formatSpec(job.spec, context.resources, now, zone)
   val nextText = if (job.enabled && job.nextRunAt != null) {
     stringResource(R.string.schedules_next_short, ScheduleFormat.formatTimestamp(job.nextRunAt, now, zone))
@@ -238,7 +239,7 @@ private fun ScheduleRunRow(run: ScheduleRun, onOpenChat: (String) -> Unit) {
   val colors = oopbotColors
   val spacing = OopbotTokens.Spacing
   val now = System.currentTimeMillis()
-  val zone = remember { ZoneId.systemDefault() }
+  val zone = ZoneId.systemDefault()
   val timeText = ScheduleFormat.formatTimestamp(run.startedAt, now, zone)
   val durationText = ScheduleFormat.formatDuration(run.startedAt, run.finishedAt, context.resources)
   val metaText = if (durationText != null) {

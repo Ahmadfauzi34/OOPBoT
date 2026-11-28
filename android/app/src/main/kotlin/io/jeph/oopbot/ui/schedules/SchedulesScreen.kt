@@ -95,6 +95,7 @@ internal fun SchedulesScreen(
   val context = LocalContext.current
   val graph = context.appGraph
   val jobs by graph.scheduleRepository.jobs.collectAsStateWithLifecycle()
+  val hydrated by graph.scheduleRepository.hydrated.collectAsStateWithLifecycle()
   val folders = rememberFolderNames()
   val snackbar = remember { SnackbarStackState() }
   val scope = rememberCoroutineScope()
@@ -121,7 +122,9 @@ internal fun SchedulesScreen(
           HeaderButton(R.drawable.ic_lucide_plus, stringResource(R.string.schedules_add), onClick = onAdd)
         },
       )
-      SchedulesBody(jobs, folders, health, hasActiveJobs = jobs.any { it.enabled }, actions = actions)
+      if (hydrated || jobs.isNotEmpty()) {
+        SchedulesBody(jobs, folders, health, hasActiveJobs = jobs.any { it.enabled }, actions = actions)
+      }
     }
     SnackbarStack(
       snackbar,
@@ -268,7 +271,7 @@ private fun ScheduleJobCard(
   val colors = oopbotColors
   val spacing = OopbotTokens.Spacing
   val now = System.currentTimeMillis()
-  val zone = remember { ZoneId.systemDefault() }
+  val zone = ZoneId.systemDefault()
   val specSummary = ScheduleFormat.formatSpec(job.spec, context.resources, now, zone)
   val nextLabel = if (job.enabled && job.nextRunAt != null) {
     stringResource(R.string.schedules_next_short, ScheduleFormat.formatTimestamp(job.nextRunAt, now, zone))

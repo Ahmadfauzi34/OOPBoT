@@ -1,5 +1,6 @@
 package io.jeph.oopbot.ui.schedules
 
+import androidx.compose.runtime.saveable.SaverScope
 import io.jeph.oopbot.schedule.MisfirePolicy
 import io.jeph.oopbot.schedule.OverlapPolicy
 import io.jeph.oopbot.schedule.ScheduleKind
@@ -120,5 +121,89 @@ class ScheduleDraftTest {
     assertEquals(11, zdt.dayOfMonth)
     assertEquals(8, zdt.hour)
     assertEquals(0, zdt.minute)
+  }
+
+  @Test
+  fun disabledPastOnceJobCanBeEditedAndAutoEnablesWhenRescheduledToFuture() {
+    val completedOnce = ScheduledJob(
+      id = "once-1",
+      name = "One-off",
+      cwd = "/w/app",
+      prompt = "Check logs",
+      spec = ScheduleSpec.Once(triggerAtMillis = baseNow - 60_000L),
+      timezone = "UTC",
+      enabled = false,
+      createdAt = 100L,
+      updatedAt = 200L,
+    )
+    val draft = ScheduleDraft.fromJob(completedOnce, nowMillis = baseNow)
+    assertFalse(draft.enabled)
+    // Editing name/prompt while paused must NOT be blocked by OnceInPast.
+    assertNull(draft.copy(name = "One-off renamed").validate(baseNow, utc))
+    // Enabling without moving trigger into the future IS blocked by OnceInPast.
+    assertEquals(ScheduleDraftError.OnceInPast, draft.copy(enabled = true).validate(baseNow, utc))
+
+    // Picking a future time on a disabled past Once job automatically re-enables it.
+    val rescheduled = draft.withOnceTrigger(baseNow + 900_000L, baseNow)
+    assertTrue(rescheduled.enabled)
+    assertNull(rescheduled.validate(baseNow, utc))
+    val applied = rescheduled.applyTo(completedOnce, baseNow, utc)
+    assertTrue(applied.enabled)
+    assertEquals(ScheduleSpec.Once(baseNow + 900_000L), applied.spec)
+  }
+
+  @Test
+  fun cronZonePreservesValidJobTimezoneAndFallsBackCleanlyOnInvalidTimezone() {
+    val tokyo = ZoneId.of("Asia/Tokyo")
+    val cronJob = ScheduledJob(
+      id = "cron-1",
+      name = "Tokyo morning",
+      cwd = "/w/app",
+      prompt = "Daily check",
+      spec = ScheduleSpec.Cron("0 8 * * *", "Asia/Tokyo"),
+      timezone = "Asia/Tokyo",
+      createdAt = 100L,
+      updatedAt = 200L,
+    )
+    val draft = ScheduleDraft.fromJob(cronJob, nowMillis = baseNow)
+    assertEquals(tokyo, draft.effectiveCronZone(utc))
+    val updated = draft.applyTo(cronJob, baseNow, utc)
+    assertEquals("Asia/Tokyo", updated.timezone)
+    assertEquals(ScheduleSpec.Cron("0 8 * * *", "Asia/Tokyo"), updated.spec)
+
+    // Invalid stored timezone falls back to system zone for both spec and persisted timezone field.
+    val corruptedJob = cronJob.copy(
+      spec = ScheduleSpec.Cron("0 8 * * *", "Invalid/Zone"),
+      timezone = "Invalid/Zone",
+    )
+    val recoveredDraft = ScheduleDraft.fromJob(corruptedJob, nowMillis = baseNow)
+    assertEquals(utc, recoveredDraft.effectiveCronZone(utc))
+    val recovered = recoveredDraft.applyTo(corruptedJob, baseNow, utc)
+    assertEquals("UTC", recovered.timezone)
+    assertEquals(ScheduleSpec.Cron("0 8 * * *", "UTC"), recovered.spec)
+  }
+
+  @Test
+  fun saverRoundTripsFullScheduleDraftState() {
+    val original = ScheduleDraft(
+      name = "Nightly audit",
+      cwd = "/w/repo",
+      prompt = "Run tests and report",
+      kind = ScheduleKind.Cron,
+      intervalMinutesText = "45",
+      cronExpression = "15 2 * * 1-5",
+      cronZoneId = "Asia/Jakarta",
+      onceTriggerAtMillis = baseNow + 3_600_000L,
+      reuseSession = true,
+      reusableSessionPath = "/s/existing.jsonl",
+      overlapPolicy = OverlapPolicy.Queue,
+      misfirePolicy = MisfirePolicy.RunOnce,
+      maxRunSeconds = 1800,
+      enabled = false,
+    )
+    val scope = SaverScope { true }
+    val saved = with(ScheduleDraft.Saver) { scope.save(original) }
+    val restored = ScheduleDraft.Saver.restore(requireNotNull(saved))
+    assertEquals(original, restored)
   }
 }

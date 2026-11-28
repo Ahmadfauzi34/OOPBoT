@@ -48,15 +48,14 @@
     <string name="schedule_editor_name_placeholder">Morning status check</string>
     <string name="schedule_editor_workspace_label">Workspace</string>
     <string name="schedule_editor_workspace_placeholder">/data/data/com.termux/files/home/project</string>
-    <string name="schedule_editor_workspace_custom">Custom path</string>
     <string name="schedule_editor_prompt_label">Prompt</string>
     <string name="schedule_editor_prompt_placeholder">Check git status and summarize any pending changes.</string>
-    <string name="schedule_editor_session_mode">Session</string>
-    <string name="schedule_editor_session_new">New chat each run</string>
     <string name="schedule_editor_session_reuse">Reuse last session</string>
     <string name="schedule_editor_session_reuse_caption">Continues the same conversation transcript across runs.</string>
 
     <string name="schedule_editor_section_when">When</string>
+    <string name="schedule_editor_enabled_label">Enabled</string>
+    <string name="schedule_editor_enabled_caption">Automatically triggers according to the schedule above.</string>
     <string name="schedule_editor_interval_minutes_label">Repeat every (minutes)</string>
     <string name="schedule_editor_interval_caption">Minimum 5 minutes. Runs stay aligned to avoid clock drift.</string>
     <string name="schedule_editor_cron_label">5-field POSIX cron</string>
@@ -65,7 +64,6 @@
     <string name="schedule_editor_cron_preview_label">Upcoming runs</string>
     <string name="schedule_editor_once_date_label">Date</string>
     <string name="schedule_editor_once_time_label">Time</string>
-    <string name="schedule_editor_once_pick_date">Pick date</string>
     <string name="schedule_editor_once_pick_time">Pick time</string>
     <string name="schedule_editor_picker_ok">OK</string>
     <string name="schedule_editor_picker_cancel">Cancel</string>
@@ -126,6 +124,5 @@
     <string name="schedule_runs_section_history">Recent runs</string>
     <string name="schedule_runs_enabled">Enabled</string>
     <string name="schedule_runs_empty">No runs recorded yet.</string>
-    <string name="schedule_runs_open_chat">Open chat</string>
     <string name="schedule_runs_missing">This schedule was deleted.</string>
 </resources>

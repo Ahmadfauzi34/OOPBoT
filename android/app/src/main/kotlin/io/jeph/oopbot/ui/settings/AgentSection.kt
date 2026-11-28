@@ -112,7 +112,7 @@ private fun SchedulesLinkRow(graph: AppGraph, onOpenSchedules: () -> Unit) {
     jobs = jobs,
     resources = context.resources,
     nowMillis = System.currentTimeMillis(),
-    zoneId = remember { ZoneId.systemDefault() },
+    zoneId = ZoneId.systemDefault(),
   )
   SettingsRow(
     title = stringResource(R.string.settings_schedules),

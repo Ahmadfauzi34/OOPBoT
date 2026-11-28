@@ -166,6 +166,19 @@ internal fun RecurrenceEditorSection(
       ScheduleKind.Cron -> CronEditorFields(draft = draft, nowMillis = nowMillis, zoneId = zoneId, onChange = onChange)
       ScheduleKind.Once -> OnceEditorFields(draft = draft, nowMillis = nowMillis, zoneId = zoneId, onChange = onChange)
     }
+    SettingsSection(title = null) {
+      SettingsRow(
+        title = stringResource(R.string.schedule_editor_enabled_label),
+        subtitle = stringResource(R.string.schedule_editor_enabled_caption),
+        modifier = Modifier.toggleable(
+          value = draft.enabled,
+          role = Role.Switch,
+          onValueChange = { onChange(draft.copy(enabled = it)) },
+        ),
+      ) {
+        SettingsSwitch(checked = draft.enabled)
+      }
+    }
   }
 }
 
@@ -218,14 +231,15 @@ private fun CronEditorFields(
   onChange: (ScheduleDraft) -> Unit,
 ) {
   val spacing = OopbotTokens.Spacing
+  val effectiveZone = draft.effectiveCronZone(zoneId)
   val presets = listOf(
     "0 * * * *" to R.string.schedule_preset_hourly,
     "0 8 * * *" to R.string.schedule_preset_daily_8,
     "0 9 * * 1-5" to R.string.schedule_preset_weekdays_9,
     "0 9 * * 1" to R.string.schedule_preset_weekly_mon,
   )
-  val preview = remember(draft.cronExpression, nowMillis, zoneId) {
-    ScheduleDraft.previewCron(draft.cronExpression, nowMillis, zoneId)
+  val preview = remember(draft.cronExpression, nowMillis, effectiveZone) {
+    ScheduleDraft.previewCron(draft.cronExpression, nowMillis, effectiveZone)
   }
   Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
     Row(
@@ -252,7 +266,7 @@ private fun CronEditorFields(
       shape = SettingsFieldShape,
       colors = settingsFieldColors(),
     )
-    SettingsCaption(text = stringResource(R.string.schedule_editor_cron_caption, zoneId.id))
+    SettingsCaption(text = stringResource(R.string.schedule_editor_cron_caption, effectiveZone.id))
     when (preview) {
       is CronPreviewState.Invalid -> SettingsCaption(
         text = stringResource(R.string.schedule_error_cron_invalid, preview.detail),
@@ -262,7 +276,7 @@ private fun CronEditorFields(
       is CronPreviewState.Valid -> CronUpcomingPreview(
         upcomingMillis = preview.upcomingMillis,
         nowMillis = nowMillis,
-        zoneId = zoneId,
+        zoneId = effectiveZone,
       )
     }
   }

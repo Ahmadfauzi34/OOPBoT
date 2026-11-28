@@ -5,11 +5,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +34,7 @@ import io.jeph.oopbot.ui.sidebar.FolderNames
 import io.jeph.oopbot.ui.sidebar.rememberFolderNames
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
+import java.time.DateTimeException
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 
@@ -44,7 +47,7 @@ internal fun ScheduleEditorScreen(jobId: String?, onBack: () -> Unit, onSaved: (
   val folders = rememberFolderNames()
   val snackbar = remember { SnackbarStackState() }
   val scope = rememberCoroutineScope()
-  val zoneId = remember { ZoneId.systemDefault() }
+  val zoneId = ZoneId.systemDefault()
   val state = rememberScheduleEditorState(jobId, workspaces.firstOrNull().orEmpty(), graph)
   val title = stringResource(
     if (jobId == null) R.string.schedule_editor_new_title else R.string.schedule_editor_edit_title,
@@ -58,7 +61,10 @@ internal fun ScheduleEditorScreen(jobId: String?, onBack: () -> Unit, onSaved: (
       SettingsCaption(text = stringResource(R.string.schedule_runs_missing))
       return@SettingsPage
     }
-    ScheduleEditorBody(state.draft, workspaces, folders, nowMillis, zoneId, state.saveError) { state.draft = it }
+    ScheduleEditorBody(state.draft, workspaces, folders, nowMillis, zoneId, state.saveError) { updated ->
+      state.draft = updated
+      state.saveError = null
+    }
     SettingsSaveButton(
       label = stringResource(R.string.schedule_editor_save),
       saving = state.saving,
@@ -85,14 +91,29 @@ internal fun ScheduleEditorScreen(jobId: String?, onBack: () -> Unit, onSaved: (
 }
 
 @Stable
-private class ScheduleEditorState(initialDraft: ScheduleDraft, initiallyHydrated: Boolean) {
+private class ScheduleEditorState(
+  private val draftState: MutableState<ScheduleDraft>,
+  private val draftSeededState: MutableState<Boolean>,
+  initiallyHydrated: Boolean,
+) {
   var existingJob by mutableStateOf<ScheduledJob?>(null)
   var missingJob by mutableStateOf(false)
-  var draft by mutableStateOf(initialDraft)
   var hydrated by mutableStateOf(initiallyHydrated)
   var saving by mutableStateOf(false)
   var confirmDelete by mutableStateOf(false)
   var saveError by mutableStateOf<String?>(null)
+
+  var draft: ScheduleDraft
+    get() = draftState.value
+    set(value) {
+      draftState.value = value
+    }
+
+  var draftSeeded: Boolean
+    get() = draftSeededState.value
+    set(value) {
+      draftSeededState.value = value
+    }
 
   suspend fun save(
     context: Context,
@@ -102,6 +123,7 @@ private class ScheduleEditorState(initialDraft: ScheduleDraft, initiallyHydrated
     onSaved: () -> Unit,
     onDeleted: () -> Unit,
   ) {
+    if (saving) return
     val currentNow = System.currentTimeMillis()
     val error = draft.validate(currentNow, zoneId)
     if (error != null) {
@@ -110,9 +132,7 @@ private class ScheduleEditorState(initialDraft: ScheduleDraft, initiallyHydrated
     }
     saving = true
     saveError = null
-    val outcome = persistDraft(graph, existingJob, draft, currentNow, zoneId)
-    saving = false
-    when (outcome) {
+    when (val outcome = persistDraft(graph, existingJob, draft, currentNow, zoneId)) {
       PersistOutcome.Saved -> onSaved()
 
       PersistOutcome.AlreadyDeleted -> {
@@ -120,18 +140,22 @@ private class ScheduleEditorState(initialDraft: ScheduleDraft, initiallyHydrated
         onDeleted()
       }
 
-      is PersistOutcome.Failed -> saveError = outcome.message
+      is PersistOutcome.Failed -> {
+        saveError = outcome.message
+        saving = false
+      }
     }
   }
 }
 
 @Composable
 private fun rememberScheduleEditorState(jobId: String?, defaultCwd: String, graph: AppGraph): ScheduleEditorState {
+  val draftState = rememberSaveable(jobId, stateSaver = ScheduleDraft.Saver) {
+    mutableStateOf(ScheduleDraft.empty(defaultCwd, System.currentTimeMillis()))
+  }
+  val draftSeededState = rememberSaveable(jobId) { mutableStateOf(jobId == null) }
   val state = remember(jobId) {
-    ScheduleEditorState(
-      initialDraft = ScheduleDraft.empty(defaultCwd, System.currentTimeMillis()),
-      initiallyHydrated = jobId == null,
-    )
+    ScheduleEditorState(draftState, draftSeededState, initiallyHydrated = jobId == null)
   }
   LaunchedEffect(jobId) {
     if (jobId == null) return@LaunchedEffect
@@ -140,7 +164,11 @@ private fun rememberScheduleEditorState(jobId: String?, defaultCwd: String, grap
       state.missingJob = true
     } else {
       state.existingJob = loaded.first
-      state.draft = loaded.second
+      // Preserve unsaved user edits restored via rememberSaveable after rotation/config change.
+      if (!state.draftSeeded) {
+        state.draft = loaded.second
+        state.draftSeeded = true
+      }
     }
     state.hydrated = true
   }
@@ -239,6 +267,8 @@ private suspend fun persistDraft(
     if (updated == null) PersistOutcome.AlreadyDeleted else PersistOutcome.Saved
   }
 } catch (error: IllegalArgumentException) {
+  PersistOutcome.Failed(error.message.orEmpty())
+} catch (error: DateTimeException) {
   PersistOutcome.Failed(error.message.orEmpty())
 }
 

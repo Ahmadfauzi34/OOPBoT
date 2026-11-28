@@ -1,6 +1,8 @@
 package io.jeph.oopbot.ui.schedules
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import io.jeph.oopbot.schedule.CronExpression
 import io.jeph.oopbot.schedule.MisfirePolicy
 import io.jeph.oopbot.schedule.NewScheduledJob
@@ -47,6 +49,7 @@ internal data class ScheduleDraft(
   val kind: ScheduleKind,
   val intervalMinutesText: String,
   val cronExpression: String,
+  val cronZoneId: String?,
   val onceTriggerAtMillis: Long,
   val reuseSession: Boolean,
   val reusableSessionPath: String?,
@@ -55,6 +58,19 @@ internal data class ScheduleDraft(
   val maxRunSeconds: Int,
   val enabled: Boolean,
 ) {
+  /** Resolves the Cron evaluation zone, falling back safely to [fallbackZone] if unset or invalid. */
+  fun effectiveCronZone(fallbackZone: ZoneId): ZoneId =
+    cronZoneId?.takeIf { it.isNotBlank() }?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: fallbackZone
+
+  /**
+   * Updates the one-shot trigger timestamp. Moving a disabled past one-shot job into the future automatically
+   * re-enables it so the *"pick a new time to enable it"* flow saves as enabled without an extra toggle.
+   */
+  fun withOnceTrigger(triggerAtMillis: Long, nowMillis: Long): ScheduleDraft {
+    val autoEnable = !enabled && onceTriggerAtMillis <= nowMillis && triggerAtMillis > nowMillis
+    return copy(onceTriggerAtMillis = triggerAtMillis, enabled = if (autoEnable) true else enabled)
+  }
+
   /** Returns the first validation error blocking save, or `null` when valid. */
   fun validate(nowMillis: Long, zoneId: ZoneId): ScheduleDraftError? = when {
     name.isBlank() -> ScheduleDraftError.NameBlank
@@ -73,27 +89,30 @@ internal data class ScheduleDraft(
       }
     }
 
-    ScheduleKind.Cron -> when (val preview = previewCron(cronExpression, nowMillis, zoneId, count = 1)) {
+    ScheduleKind.Cron -> when (val preview = previewCron(cronExpression, nowMillis, effectiveCronZone(zoneId), 1)) {
       is CronPreviewState.Invalid -> ScheduleDraftError.CronInvalid(preview.detail)
       is CronPreviewState.Valid -> null
     }
 
-    ScheduleKind.Once -> if (onceTriggerAtMillis <= nowMillis) ScheduleDraftError.OnceInPast else null
+    ScheduleKind.Once -> if (enabled && onceTriggerAtMillis <= nowMillis) ScheduleDraftError.OnceInPast else null
   }
 
   /** Converts a validated draft into a [NewScheduledJob] for [io.jeph.oopbot.schedule.ScheduleRepository.createJob]. */
-  fun toNewJob(nowMillis: Long, zoneId: ZoneId): NewScheduledJob = NewScheduledJob(
-    name = name.trim(),
-    cwd = cwd.trim(),
-    sessionPath = if (reuseSession) reusableSessionPath else null,
-    prompt = prompt.trim(),
-    spec = buildSpec(existingSpec = null, nowMillis = nowMillis, zoneId = zoneId),
-    timezone = zoneId.id,
-    enabled = enabled,
-    overlapPolicy = overlapPolicy,
-    misfirePolicy = misfirePolicy,
-    maxRunSeconds = maxRunSeconds,
-  )
+  fun toNewJob(nowMillis: Long, zoneId: ZoneId): NewScheduledJob {
+    val specZone = if (kind == ScheduleKind.Cron) effectiveCronZone(zoneId) else zoneId
+    return NewScheduledJob(
+      name = name.trim(),
+      cwd = cwd.trim(),
+      sessionPath = if (reuseSession) reusableSessionPath else null,
+      prompt = prompt.trim(),
+      spec = buildSpec(existingSpec = null, nowMillis = nowMillis, zoneId = specZone),
+      timezone = specZone.id,
+      enabled = enabled,
+      overlapPolicy = overlapPolicy,
+      misfirePolicy = misfirePolicy,
+      maxRunSeconds = maxRunSeconds,
+    )
+  }
 
   /**
    * Applies edited fields onto [existing], preserving `existing.engine`, keeping `Interval.anchorMillis` when
@@ -101,12 +120,7 @@ internal data class ScheduleDraft(
    * also re-reads under its mutex).
    */
   fun applyTo(existing: ScheduledJob, nowMillis: Long, zoneId: ZoneId): ScheduledJob {
-    val targetZone = if (kind == ScheduleKind.Cron && existing.spec is ScheduleSpec.Cron) {
-      existing.timezone.ifBlank { zoneId.id }
-    } else {
-      zoneId.id
-    }
-    val specZone = runCatching { ZoneId.of(targetZone) }.getOrElse { zoneId }
+    val specZone = if (kind == ScheduleKind.Cron) effectiveCronZone(zoneId) else zoneId
     return existing.copy(
       name = name.trim(),
       cwd = cwd.trim(),
@@ -114,7 +128,7 @@ internal data class ScheduleDraft(
       prompt = prompt.trim(),
       engine = existing.engine,
       spec = buildSpec(existingSpec = existing.spec, nowMillis = nowMillis, zoneId = specZone),
-      timezone = targetZone,
+      timezone = specZone.id,
       enabled = enabled,
       overlapPolicy = overlapPolicy,
       misfirePolicy = misfirePolicy,
@@ -142,6 +156,47 @@ internal data class ScheduleDraft(
     const val DEFAULT_INTERVAL_MINUTES = 60
     const val DEFAULT_CRON_EXPRESSION = "0 8 * * *"
     private const val DEFAULT_ONCE_LEAD_MILLIS = 60 * 60_000L
+    private const val MORNING_HOUR = 8
+
+    /** [Saver] so unsaved editor form state survives configuration changes and process death. */
+    val Saver: Saver<ScheduleDraft, Any> = listSaver(
+      save = { draft ->
+        listOf(
+          draft.name,
+          draft.cwd,
+          draft.prompt,
+          draft.kind.name,
+          draft.intervalMinutesText,
+          draft.cronExpression,
+          draft.cronZoneId,
+          draft.onceTriggerAtMillis,
+          draft.reuseSession,
+          draft.reusableSessionPath,
+          draft.overlapPolicy.name,
+          draft.misfirePolicy.name,
+          draft.maxRunSeconds,
+          draft.enabled,
+        )
+      },
+      restore = { saved ->
+        ScheduleDraft(
+          name = saved[0] as String,
+          cwd = saved[1] as String,
+          prompt = saved[2] as String,
+          kind = ScheduleKind.valueOf(saved[3] as String),
+          intervalMinutesText = saved[4] as String,
+          cronExpression = saved[5] as String,
+          cronZoneId = saved[6] as String?,
+          onceTriggerAtMillis = saved[7] as Long,
+          reuseSession = saved[8] as Boolean,
+          reusableSessionPath = saved[9] as String?,
+          overlapPolicy = OverlapPolicy.valueOf(saved[10] as String),
+          misfirePolicy = MisfirePolicy.valueOf(saved[11] as String),
+          maxRunSeconds = saved[12] as Int,
+          enabled = saved[13] as Boolean,
+        )
+      },
+    )
 
     fun empty(defaultCwd: String, nowMillis: Long): ScheduleDraft = ScheduleDraft(
       name = "",
@@ -150,7 +205,8 @@ internal data class ScheduleDraft(
       kind = ScheduleKind.Interval,
       intervalMinutesText = DEFAULT_INTERVAL_MINUTES.toString(),
       cronExpression = DEFAULT_CRON_EXPRESSION,
-      onceTriggerAtMillis = roundUpToMinute(nowMillis + DEFAULT_ONCE_LEAD_MILLIS),
+      cronZoneId = null,
+      onceTriggerAtMillis = truncateToMinute(nowMillis + DEFAULT_ONCE_LEAD_MILLIS),
       reuseSession = false,
       reusableSessionPath = null,
       overlapPolicy = OverlapPolicy.Skip,
@@ -160,8 +216,10 @@ internal data class ScheduleDraft(
     )
 
     fun fromJob(job: ScheduledJob, nowMillis: Long, latestRunSessionPath: String? = null): ScheduleDraft {
-      val defaultOnce = roundUpToMinute(nowMillis + DEFAULT_ONCE_LEAD_MILLIS)
+      val defaultOnce = truncateToMinute(nowMillis + DEFAULT_ONCE_LEAD_MILLIS)
       val reusable = job.sessionPath ?: latestRunSessionPath
+      val cronZone = (job.spec as? ScheduleSpec.Cron)?.zoneId?.takeIf { it.isNotBlank() }
+        ?: job.timezone.takeIf { it.isNotBlank() }
       return ScheduleDraft(
         name = job.name,
         cwd = job.cwd,
@@ -170,6 +228,7 @@ internal data class ScheduleDraft(
         intervalMinutesText = (job.spec as? ScheduleSpec.Interval)?.everyMinutes?.toString()
           ?: DEFAULT_INTERVAL_MINUTES.toString(),
         cronExpression = (job.spec as? ScheduleSpec.Cron)?.expression ?: DEFAULT_CRON_EXPRESSION,
+        cronZoneId = cronZone,
         onceTriggerAtMillis = (job.spec as? ScheduleSpec.Once)?.triggerAtMillis ?: defaultOnce,
         reuseSession = job.sessionPath != null,
         reusableSessionPath = reusable,
@@ -211,9 +270,7 @@ internal data class ScheduleDraft(
       .toInstant()
       .toEpochMilli()
 
-    private fun roundUpToMinute(epochMillis: Long): Long =
+    private fun truncateToMinute(epochMillis: Long): Long =
       Instant.ofEpochMilli(epochMillis).truncatedTo(ChronoUnit.MINUTES).toEpochMilli()
-
-    private const val MORNING_HOUR = 8
   }
 }

@@ -57,30 +57,17 @@ internal fun OnceEditorFields(
     Instant.ofEpochMilli(draft.onceTriggerAtMillis).atZone(zoneId)
   }
 
+  val onPickTrigger: (Long) -> Unit = { onChange(draft.withOnceTrigger(it, System.currentTimeMillis())) }
+
   Column(verticalArrangement = Arrangement.spacedBy(OopbotTokens.Spacing.s8)) {
-    OnceQuickPresets(zoneId = zoneId, onSelectMillis = { onChange(draft.copy(onceTriggerAtMillis = it)) })
-    SettingsSection(title = null) {
-      SettingsRow(
-        title = stringResource(R.string.schedule_editor_once_date_label),
-        onClick = { showDatePicker = true },
-      ) {
-        SmallButton(
-          label = ScheduleFormat.formatDate(draft.onceTriggerAtMillis, zoneId),
-          onClick = { showDatePicker = true },
-        )
-      }
-      SettingsDivider()
-      SettingsRow(
-        title = stringResource(R.string.schedule_editor_once_time_label),
-        onClick = { showTimePicker = true },
-      ) {
-        SmallButton(
-          label = ScheduleFormat.formatClock(draft.onceTriggerAtMillis, zoneId),
-          onClick = { showTimePicker = true },
-        )
-      }
-    }
-    if (draft.onceTriggerAtMillis <= nowMillis) {
+    OnceQuickPresets(zoneId = zoneId, onSelectMillis = onPickTrigger)
+    OnceDateTimeSection(
+      triggerAtMillis = draft.onceTriggerAtMillis,
+      zoneId = zoneId,
+      onPickDate = { showDatePicker = true },
+      onPickTime = { showTimePicker = true },
+    )
+    if (draft.enabled && draft.onceTriggerAtMillis <= nowMillis) {
       SettingsCaption(text = stringResource(R.string.schedule_error_once_past), color = oopbotColors.destructive)
     }
   }
@@ -91,7 +78,7 @@ internal fun OnceEditorFields(
       currentTime = zdt.toLocalTime(),
       zoneId = zoneId,
       onSelected = { epochMillis ->
-        onChange(draft.copy(onceTriggerAtMillis = epochMillis))
+        onPickTrigger(epochMillis)
         showDatePicker = false
       },
       onDismiss = { showDatePicker = false },
@@ -103,11 +90,29 @@ internal fun OnceEditorFields(
       initialTime = zdt.toLocalTime(),
       zoneId = zoneId,
       onSelected = { epochMillis ->
-        onChange(draft.copy(onceTriggerAtMillis = epochMillis))
+        onPickTrigger(epochMillis)
         showTimePicker = false
       },
       onDismiss = { showTimePicker = false },
     )
+  }
+}
+
+@Composable
+private fun OnceDateTimeSection(
+  triggerAtMillis: Long,
+  zoneId: ZoneId,
+  onPickDate: () -> Unit,
+  onPickTime: () -> Unit,
+) {
+  SettingsSection(title = null) {
+    SettingsRow(title = stringResource(R.string.schedule_editor_once_date_label), onClick = onPickDate) {
+      SmallButton(label = ScheduleFormat.formatDate(triggerAtMillis, zoneId), onClick = onPickDate)
+    }
+    SettingsDivider()
+    SettingsRow(title = stringResource(R.string.schedule_editor_once_time_label), onClick = onPickTime) {
+      SmallButton(label = ScheduleFormat.formatClock(triggerAtMillis, zoneId), onClick = onPickTime)
+    }
   }
 }
 

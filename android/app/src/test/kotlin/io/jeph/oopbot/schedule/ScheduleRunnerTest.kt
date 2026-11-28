@@ -205,6 +205,39 @@ class ScheduleRunnerTest {
   }
 
   @Test
+  fun pausedQueueJobRunsFollowUpWhenTriggeredManuallyViaRunNow() = runTest {
+    val firstStarted = CompletableDeferred<Unit>()
+    val firstGate = CompletableDeferred<Unit>()
+    val executions = AtomicInteger(0)
+
+    val harness = createHarness(this) { _, _ ->
+      val n = executions.incrementAndGet()
+      if (n == 1) {
+        firstStarted.complete(Unit)
+        firstGate.await()
+      }
+      JobExecutionResult(ScheduleRunStatus.Succeeded, summary = "manual-$n")
+    }
+
+    assertEquals(false, harness.repository.hydrated.value)
+    val job = harness.repository.createJob(
+      intervalDraft("paused-queue", everyMinutes = 10, anchorMillis = 100_000L, overlap = OverlapPolicy.Queue),
+    )
+    assertEquals(true, harness.repository.hydrated.value)
+    harness.repository.setEnabled(job.id, false)
+
+    assertEquals(RunNowOutcome.Started, harness.runner.runNow(job.id))
+    runCurrent()
+    firstStarted.await()
+    assertEquals(RunNowOutcome.Queued, harness.runner.runNow(job.id))
+    firstGate.complete(Unit)
+    runCurrent()
+
+    assertEquals(2, executions.get())
+    assertEquals(KeepAliveMode.Off, harness.keepAlive.mode)
+  }
+
+  @Test
   fun enforcesGlobalConcurrencyCapTimeoutSessionCaptureAndUnexpectedExceptions() = runTest {
     val active = AtomicInteger(0)
     val peak = AtomicInteger(0)

@@ -52,7 +52,7 @@ internal class ScheduleRunner(
   private val concurrency = Semaphore(maxConcurrentRuns.coerceAtLeast(1))
   private val stateLock = Any()
   private val runningJobIds = HashSet<String>()
-  private val queuedJobIds = HashSet<String>()
+  private val queuedRequireEnabled = HashMap<String, Boolean>()
 
   /**
    * Claims and dispatches all jobs due at [nowMillis]. Takes ownership of [initialHold] (acquired synchronously inside
@@ -110,7 +110,7 @@ internal class ScheduleRunner(
 
   private fun launchJob(job: ScheduledJob, requireEnabled: Boolean): RunNowOutcome {
     if (!scope.isActive) return RunNowOutcome.Skipped
-    when (decideOverlap(job)) {
+    when (decideOverlap(job, requireEnabled)) {
       OverlapAction.Queued -> return RunNowOutcome.Queued
 
       OverlapAction.Skip -> {
@@ -146,7 +146,7 @@ internal class ScheduleRunner(
       if (entered.compareAndSet(false, true)) {
         synchronized(stateLock) {
           runningJobIds.remove(job.id)
-          queuedJobIds.remove(job.id)
+          queuedRequireEnabled.remove(job.id)
         }
         jobHold.close()
       }
@@ -154,10 +154,11 @@ internal class ScheduleRunner(
     return RunNowOutcome.Started
   }
 
-  private fun decideOverlap(job: ScheduledJob): OverlapAction = synchronized(stateLock) {
+  private fun decideOverlap(job: ScheduledJob, requireEnabled: Boolean): OverlapAction = synchronized(stateLock) {
     if (job.id in runningJobIds) {
       if (job.overlapPolicy == OverlapPolicy.Queue) {
-        queuedJobIds.add(job.id)
+        val existing = queuedRequireEnabled[job.id]
+        queuedRequireEnabled[job.id] = if (existing == null) requireEnabled else (existing && requireEnabled)
         OverlapAction.Queued
       } else {
         OverlapAction.Skip
@@ -170,15 +171,15 @@ internal class ScheduleRunner(
 
   private suspend fun finishJobAndMaybeRunFollowUp(job: ScheduledJob, jobHold: AutoCloseable) {
     try {
-      val runFollowUp = synchronized(stateLock) {
+      val followUpRequireEnabled = synchronized(stateLock) {
         runningJobIds.remove(job.id)
-        queuedJobIds.remove(job.id)
+        queuedRequireEnabled.remove(job.id)
       }
-      if (runFollowUp && scope.isActive) {
+      if (followUpRequireEnabled != null && scope.isActive) {
         val latest = runCatching { withContext(NonCancellable) { repository.getJob(job.id) } }.getOrNull()
-        if (latest != null && latest.enabled && scope.isActive) {
+        if (latest != null && (!followUpRequireEnabled || latest.enabled) && scope.isActive) {
           // Acquire queued run's hold before closing this run's hold so Active stays seamless.
-          launchJob(latest, requireEnabled = true)
+          launchJob(latest, requireEnabled = followUpRequireEnabled)
         }
       }
     } finally {
