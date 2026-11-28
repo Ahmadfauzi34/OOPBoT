@@ -276,7 +276,7 @@ class ScheduleRunnerTest {
     }
 
     harness.now = 5_000L
-    val holder = harness.repository.createJob(intervalDraft("holder", everyMinutes = 10, anchorMillis = 10_000L))
+    val holder = harness.repository.createJob(intervalDraft("holder", everyMinutes = 10, anchorMillis = 9_000L))
     val queued = harness.repository.createJob(intervalDraft("queued", everyMinutes = 10, anchorMillis = 10_000L))
 
     harness.runner.dispatchDueJobs(nowMillis = 10_000L)
