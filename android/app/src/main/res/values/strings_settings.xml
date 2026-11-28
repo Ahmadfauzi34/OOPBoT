@@ -114,6 +114,8 @@
 
     <string name="settings_running_agents">Running agents</string>
     <string name="settings_running_agents_summary">How many run at once, and when idle ones stop</string>
+    <string name="settings_schedules">Schedules</string>
+    <string name="settings_schedules_summary">Run agent prompts automatically</string>
     <string name="settings_running_chats">Running chats</string>
     <string name="settings_running_chats_fewer">Fewer running chats</string>
     <string name="settings_running_chats_more">More running chats</string>

@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="schedules_title">Schedules</string>
+    <string name="schedules_add">New schedule</string>
+    <string name="schedules_edit">Edit</string>
+    <string name="schedules_run_now">Run now</string>
+    <string name="schedules_empty_title">No schedules yet</string>
+    <string name="schedules_empty_body">Run agent prompts automatically on an interval, cron schedule, or one-time trigger.</string>
+
+    <plurals name="schedules_active_count">
+        <item quantity="one">%d active</item>
+        <item quantity="other">%d active</item>
+    </plurals>
+    <string name="schedules_all_paused">All paused</string>
+    <string name="schedules_next_short">Next %1$s</string>
+    <string name="schedules_paused">Paused</string>
+
+    <string name="schedules_battery_banner_title">Battery optimization active</string>
+    <string name="schedules_battery_banner_body">Android may delay or pause background schedules while OOPBoT or Termux is battery-optimized.</string>
+    <string name="schedules_battery_banner_action">Permissions</string>
+    <string name="schedules_play_banner_title">Play Store Termux</string>
+    <string name="schedules_play_banner_body">Keep the Termux helper running so background schedules can wake the agent while the screen is off.</string>
+
+    <string name="schedules_run_started">Started %1$s</string>
+    <string name="schedules_run_queued">Queued %1$s after current run</string>
+    <string name="schedules_run_already_running">%1$s is already running</string>
+    <string name="schedules_run_not_found">Schedule no longer exists</string>
+    <string name="schedules_once_past_hint">One-time trigger is in the past; pick a new time to enable it.</string>
+    <string name="schedules_once_past_action">Edit</string>
+    <string name="schedules_deleted_notice">Schedule was already deleted</string>
+
+    <string name="schedule_status_never">Never run</string>
+    <string name="schedule_status_running">Running</string>
+    <string name="schedule_status_succeeded">Succeeded</string>
+    <string name="schedule_status_failed">Failed</string>
+    <string name="schedule_status_skipped">Skipped</string>
+    <string name="schedule_status_missed">Missed</string>
+    <string name="schedule_status_timed_out">Timed out</string>
+
+    <string name="schedule_kind_interval">Interval</string>
+    <string name="schedule_kind_cron">Cron</string>
+    <string name="schedule_kind_once">One-time</string>
+
+    <string name="schedule_editor_new_title">New schedule</string>
+    <string name="schedule_editor_edit_title">Edit schedule</string>
+    <string name="schedule_editor_section_task">Task</string>
+    <string name="schedule_editor_name_label">Name</string>
+    <string name="schedule_editor_name_placeholder">Morning status check</string>
+    <string name="schedule_editor_workspace_label">Workspace</string>
+    <string name="schedule_editor_workspace_placeholder">/data/data/com.termux/files/home/project</string>
+    <string name="schedule_editor_prompt_label">Prompt</string>
+    <string name="schedule_editor_prompt_placeholder">Check git status and summarize any pending changes.</string>
+    <string name="schedule_editor_session_reuse">Reuse last session</string>
+    <string name="schedule_editor_session_reuse_caption">Continues the same conversation transcript across runs.</string>
+
+    <string name="schedule_editor_section_when">When</string>
+    <string name="schedule_editor_enabled_label">Enabled</string>
+    <string name="schedule_editor_enabled_caption">Automatically triggers according to the schedule above.</string>
+    <string name="schedule_editor_interval_minutes_label">Repeat every (minutes)</string>
+    <string name="schedule_editor_interval_caption">Minimum 5 minutes. Runs stay aligned to avoid clock drift.</string>
+    <string name="schedule_editor_cron_label">5-field POSIX cron</string>
+    <string name="schedule_editor_cron_placeholder">0 8 * * *</string>
+    <string name="schedule_editor_cron_caption">Format: minute hour day-of-month month day-of-week (evaluated in %1$s).</string>
+    <string name="schedule_editor_cron_preview_label">Upcoming runs</string>
+    <string name="schedule_editor_once_date_label">Date</string>
+    <string name="schedule_editor_once_time_label">Time</string>
+    <string name="schedule_editor_once_pick_time">Pick time</string>
+    <string name="schedule_editor_picker_ok">OK</string>
+    <string name="schedule_editor_picker_cancel">Cancel</string>
+
+    <string name="schedule_preset_15m">15m</string>
+    <string name="schedule_preset_30m">30m</string>
+    <string name="schedule_preset_1h">1h</string>
+    <string name="schedule_preset_6h">6h</string>
+    <string name="schedule_preset_12h">12h</string>
+    <string name="schedule_preset_24h">24h</string>
+    <string name="schedule_preset_hourly">Hourly</string>
+    <string name="schedule_preset_daily_8">Daily 08:00</string>
+    <string name="schedule_preset_weekdays_9">Weekdays 09:00</string>
+    <string name="schedule_preset_weekly_mon">Mon 09:00</string>
+    <string name="schedule_preset_plus_15m">+15m</string>
+    <string name="schedule_preset_plus_1h">+1h</string>
+    <string name="schedule_preset_tomorrow_8">Tomorrow 08:00</string>
+
+    <string name="schedule_editor_advanced_title">Advanced options</string>
+    <string name="schedule_editor_overlap_label">If previous run is still active</string>
+    <string name="schedule_editor_overlap_skip">Skip</string>
+    <string name="schedule_editor_overlap_queue">Queue once</string>
+    <string name="schedule_editor_misfire_label">If trigger is missed</string>
+    <string name="schedule_editor_misfire_skip">Skip</string>
+    <string name="schedule_editor_misfire_run_once">Run once</string>
+    <string name="schedule_editor_max_run_label">Maximum run time</string>
+    <string name="schedule_editor_max_run_5m">5 min</string>
+    <string name="schedule_editor_max_run_15m">15 min</string>
+    <string name="schedule_editor_max_run_30m">30 min</string>
+    <string name="schedule_editor_max_run_60m">60 min</string>
+
+    <string name="schedule_editor_save">Save schedule</string>
+    <string name="schedule_editor_delete">Delete schedule</string>
+    <string name="schedule_editor_delete_title">Delete schedule?</string>
+    <string name="schedule_editor_delete_body">Removes %1$s and its run history. Existing chat transcripts remain untouched.</string>
+    <string name="schedule_editor_delete_confirm">Delete</string>
+
+    <string name="schedule_error_name_blank">Enter a schedule name.</string>
+    <string name="schedule_error_cwd_blank">Choose or enter a workspace folder.</string>
+    <string name="schedule_error_prompt_blank">Enter a prompt for the agent.</string>
+    <string name="schedule_error_interval_bounds">Interval must be between 5 and 525,600 minutes.</string>
+    <string name="schedule_error_cron_invalid">Invalid cron expression: %1$s</string>
+    <string name="schedule_error_once_past">Choose a time in the future.</string>
+
+    <string name="schedule_format_every_minutes">Every %1$d min</string>
+    <string name="schedule_format_every_hours">Every %1$d hr</string>
+    <string name="schedule_format_every_hour">Every hour</string>
+    <string name="schedule_format_every_days">Every %1$d days</string>
+    <string name="schedule_format_daily">Daily</string>
+    <string name="schedule_format_daily_at">Daily at %1$s</string>
+    <string name="schedule_format_weekdays_at">Weekdays at %1$s</string>
+    <string name="schedule_format_cron">Cron: %1$s</string>
+    <string name="schedule_format_once">Once · %1$s</string>
+    <string name="schedule_format_duration_seconds">%1$ds</string>
+    <string name="schedule_format_duration_minutes">%1$dm %2$ds</string>
+
+    <string name="schedule_runs_section_details">Schedule</string>
+    <string name="schedule_runs_section_history">Recent runs</string>
+    <string name="schedule_runs_enabled">Enabled</string>
+    <string name="schedule_runs_empty">No runs recorded yet.</string>
+    <string name="schedule_runs_missing">This schedule was deleted.</string>
+</resources>

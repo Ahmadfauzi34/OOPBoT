@@ -21,7 +21,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -178,8 +177,8 @@ class ScheduleRunnerTest {
       intervalDraft("queue-job", everyMinutes = 10, anchorMillis = 100_000L, overlap = OverlapPolicy.Queue),
     )
 
-    assertTrue(harness.runner.runNow(skipJob.id))
-    assertTrue(harness.runner.runNow(skipJob.id))
+    assertEquals(RunNowOutcome.Started, harness.runner.runNow(skipJob.id))
+    assertEquals(RunNowOutcome.Skipped, harness.runner.runNow(skipJob.id))
     runCurrent()
     skipGate.complete(Unit)
     runCurrent()
@@ -188,13 +187,13 @@ class ScheduleRunnerTest {
     assertEquals(setOf(ScheduleRunStatus.Succeeded, ScheduleRunStatus.Skipped), skipStatuses)
 
     harness.modeTransitions.clear()
-    assertTrue(harness.runner.runNow(queueJob.id))
+    assertEquals(RunNowOutcome.Started, harness.runner.runNow(queueJob.id))
     runCurrent()
     queueFirstStarted.await()
     // Fire 3 overlapping triggers while first run is active -> coalesced into ONE follow-up run.
-    assertTrue(harness.runner.runNow(queueJob.id))
-    assertTrue(harness.runner.runNow(queueJob.id))
-    assertTrue(harness.runner.runNow(queueJob.id))
+    assertEquals(RunNowOutcome.Queued, harness.runner.runNow(queueJob.id))
+    assertEquals(RunNowOutcome.Queued, harness.runner.runNow(queueJob.id))
+    assertEquals(RunNowOutcome.Queued, harness.runner.runNow(queueJob.id))
     queueFirstGate.complete(Unit)
     runCurrent()
 
@@ -203,6 +202,39 @@ class ScheduleRunnerTest {
     assertEquals(listOf(KeepAliveMode.Active, KeepAliveMode.Off), harness.modeTransitions)
     // runNow never modified nextRunAt.
     assertEquals(100_000L, harness.repository.getJob(queueJob.id)?.nextRunAt)
+  }
+
+  @Test
+  fun pausedQueueJobRunsFollowUpWhenTriggeredManuallyViaRunNow() = runTest {
+    val firstStarted = CompletableDeferred<Unit>()
+    val firstGate = CompletableDeferred<Unit>()
+    val executions = AtomicInteger(0)
+
+    val harness = createHarness(this) { _, _ ->
+      val n = executions.incrementAndGet()
+      if (n == 1) {
+        firstStarted.complete(Unit)
+        firstGate.await()
+      }
+      JobExecutionResult(ScheduleRunStatus.Succeeded, summary = "manual-$n")
+    }
+
+    assertEquals(false, harness.repository.hydrated.value)
+    val job = harness.repository.createJob(
+      intervalDraft("paused-queue", everyMinutes = 10, anchorMillis = 100_000L, overlap = OverlapPolicy.Queue),
+    )
+    assertEquals(true, harness.repository.hydrated.value)
+    harness.repository.setEnabled(job.id, false)
+
+    assertEquals(RunNowOutcome.Started, harness.runner.runNow(job.id))
+    runCurrent()
+    firstStarted.await()
+    assertEquals(RunNowOutcome.Queued, harness.runner.runNow(job.id))
+    firstGate.complete(Unit)
+    runCurrent()
+
+    assertEquals(2, executions.get())
+    assertEquals(KeepAliveMode.Off, harness.keepAlive.mode)
   }
 
   @Test
@@ -262,7 +294,7 @@ class ScheduleRunnerTest {
     assertEquals("boom", crashRun.error)
     assertEquals(KeepAliveMode.Off, harness.keepAlive.mode)
 
-    assertFalse(harness.runner.runNow("non-existent-id"))
+    assertEquals(RunNowOutcome.NotFound, harness.runner.runNow("non-existent-id"))
   }
 
   @Test

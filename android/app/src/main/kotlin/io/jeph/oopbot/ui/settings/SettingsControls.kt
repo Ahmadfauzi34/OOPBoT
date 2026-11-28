@@ -56,15 +56,15 @@ private val SECTION_LABEL_SIZE = 11.5.sp
 private val SECTION_LABEL_TRACKING = 0.06.em
 
 /**
- * A settings switch. Its row is the toggleable target, so the switch only shows the state. The unchecked thumb takes
- * the muted text colour, since Material's outline-coloured one all but vanishes on the surface3 track.
+ * A settings switch. When placed inside a full-row toggleable [SettingsRow], omit [onCheckedChange] (`null`) so the
+ * row handles clicks; pass [onCheckedChange] when the switch toggles independently inside a card.
  */
 @Composable
-internal fun SettingsSwitch(checked: Boolean) {
+internal fun SettingsSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)? = null) {
   val colors = oopbotColors
   Switch(
     checked = checked,
-    onCheckedChange = null,
+    onCheckedChange = onCheckedChange,
     colors = SwitchDefaults.colors(
       checkedThumbColor = colors.accentForeground,
       checkedTrackColor = colors.accent,

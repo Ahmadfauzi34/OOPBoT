@@ -15,6 +15,14 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
+/** Outcome of a manual [ScheduleRunner.runNow] request so UI feedback matches overlap behavior. */
+internal enum class RunNowOutcome {
+  Started,
+  Queued,
+  Skipped,
+  NotFound,
+}
+
 /** Outcome of executing one scheduled job via [ScheduledJobExecutor]. */
 internal data class JobExecutionResult(
   val status: ScheduleRunStatus,
@@ -44,7 +52,7 @@ internal class ScheduleRunner(
   private val concurrency = Semaphore(maxConcurrentRuns.coerceAtLeast(1))
   private val stateLock = Any()
   private val runningJobIds = HashSet<String>()
-  private val queuedJobIds = HashSet<String>()
+  private val queuedRequireEnabled = HashMap<String, Boolean>()
 
   /**
    * Claims and dispatches all jobs due at [nowMillis]. Takes ownership of [initialHold] (acquired synchronously inside
@@ -93,18 +101,17 @@ internal class ScheduleRunner(
     return launched
   }
 
-  /** Manually executes [jobId] immediately without modifying its `nextRunAt` schedule. Returns false if not found. */
-  suspend fun runNow(jobId: String): Boolean {
+  /** Manually executes [jobId] immediately without modifying its `nextRunAt` schedule. */
+  suspend fun runNow(jobId: String): RunNowOutcome {
     repository.ensureInitialized()
-    val job = repository.getJob(jobId) ?: return false
-    launchJob(job, requireEnabled = false)
-    return true
+    val job = repository.getJob(jobId) ?: return RunNowOutcome.NotFound
+    return launchJob(job, requireEnabled = false)
   }
 
-  private fun launchJob(job: ScheduledJob, requireEnabled: Boolean) {
-    if (!scope.isActive) return
-    when (decideOverlap(job)) {
-      OverlapAction.Queued -> return
+  private fun launchJob(job: ScheduledJob, requireEnabled: Boolean): RunNowOutcome {
+    if (!scope.isActive) return RunNowOutcome.Skipped
+    when (decideOverlap(job, requireEnabled)) {
+      OverlapAction.Queued -> return RunNowOutcome.Queued
 
       OverlapAction.Skip -> {
         scope.launch {
@@ -116,7 +123,7 @@ internal class ScheduleRunner(
             error = OVERLAP_SKIP_ERROR,
           )
         }
-        return
+        return RunNowOutcome.Skipped
       }
 
       OverlapAction.Start -> Unit
@@ -139,17 +146,19 @@ internal class ScheduleRunner(
       if (entered.compareAndSet(false, true)) {
         synchronized(stateLock) {
           runningJobIds.remove(job.id)
-          queuedJobIds.remove(job.id)
+          queuedRequireEnabled.remove(job.id)
         }
         jobHold.close()
       }
     }
+    return RunNowOutcome.Started
   }
 
-  private fun decideOverlap(job: ScheduledJob): OverlapAction = synchronized(stateLock) {
+  private fun decideOverlap(job: ScheduledJob, requireEnabled: Boolean): OverlapAction = synchronized(stateLock) {
     if (job.id in runningJobIds) {
       if (job.overlapPolicy == OverlapPolicy.Queue) {
-        queuedJobIds.add(job.id)
+        val existing = queuedRequireEnabled[job.id]
+        queuedRequireEnabled[job.id] = if (existing == null) requireEnabled else (existing && requireEnabled)
         OverlapAction.Queued
       } else {
         OverlapAction.Skip
@@ -162,15 +171,15 @@ internal class ScheduleRunner(
 
   private suspend fun finishJobAndMaybeRunFollowUp(job: ScheduledJob, jobHold: AutoCloseable) {
     try {
-      val runFollowUp = synchronized(stateLock) {
+      val followUpRequireEnabled = synchronized(stateLock) {
         runningJobIds.remove(job.id)
-        queuedJobIds.remove(job.id)
+        queuedRequireEnabled.remove(job.id)
       }
-      if (runFollowUp && scope.isActive) {
+      if (followUpRequireEnabled != null && scope.isActive) {
         val latest = runCatching { withContext(NonCancellable) { repository.getJob(job.id) } }.getOrNull()
-        if (latest != null && latest.enabled && scope.isActive) {
+        if (latest != null && (!followUpRequireEnabled || latest.enabled) && scope.isActive) {
           // Acquire queued run's hold before closing this run's hold so Active stays seamless.
-          launchJob(latest, requireEnabled = true)
+          launchJob(latest, requireEnabled = followUpRequireEnabled)
         }
       }
     } finally {

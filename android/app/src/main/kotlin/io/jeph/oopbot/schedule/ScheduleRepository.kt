@@ -43,7 +43,11 @@ internal class ScheduleRepository(
 
   /** Null until [ensureInitialized] loads persisted jobs so component-enable watchers never see a spurious false. */
   private val loadedJobs = MutableStateFlow<List<ScheduledJob>?>(null)
+  private val hydratedState = MutableStateFlow(false)
   private val jobsState = MutableStateFlow<List<ScheduledJob>>(emptyList())
+
+  /** True once the initial SQLite load completes so UI screens don't flash empty/deleted state on process restore. */
+  val hydrated: StateFlow<Boolean> = hydratedState.asStateFlow()
 
   /** Current list of configured jobs for UI observers. */
   val jobs: StateFlow<List<ScheduledJob>> = jobsState.asStateFlow()
@@ -320,6 +324,7 @@ internal class ScheduleRepository(
     val all = store.listJobs()
     loadedJobs.value = all
     jobsState.value = all
+    hydratedState.value = true
   }
 
   private companion object {

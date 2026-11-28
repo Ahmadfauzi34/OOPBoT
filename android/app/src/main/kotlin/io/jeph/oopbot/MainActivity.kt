@@ -46,6 +46,9 @@ import io.jeph.oopbot.ui.archive.ArchivedChatScreen
 import io.jeph.oopbot.ui.components.LoadingPill
 import io.jeph.oopbot.ui.onboarding.OnboardingScreen
 import io.jeph.oopbot.ui.onboarding.PermissionsScreen
+import io.jeph.oopbot.ui.schedules.ScheduleEditorScreen
+import io.jeph.oopbot.ui.schedules.ScheduleRunsScreen
+import io.jeph.oopbot.ui.schedules.SchedulesScreen
 import io.jeph.oopbot.ui.settings.AddModelsScreen
 import io.jeph.oopbot.ui.settings.AddProviderScreen
 import io.jeph.oopbot.ui.settings.BackupsScreen
@@ -59,6 +62,7 @@ import io.jeph.oopbot.ui.settings.ProvidersScreen
 import io.jeph.oopbot.ui.settings.RemoteHostEditorScreen
 import io.jeph.oopbot.ui.settings.RemoteHostsScreen
 import io.jeph.oopbot.ui.settings.RunningAgentsScreen
+import io.jeph.oopbot.ui.settings.SettingsLinks
 import io.jeph.oopbot.ui.settings.SettingsScreen
 import io.jeph.oopbot.ui.settings.SubscriptionScreen
 import io.jeph.oopbot.ui.settings.ownsDraft
@@ -200,6 +204,9 @@ private fun Screen(
     Destination.LocalModels, Destination.Licenses, is Destination.License,
     -> SettingsPages(top, navigator)
 
+    Destination.Schedules, is Destination.ScheduleEditor, is Destination.ScheduleRuns ->
+      SchedulesPages(top, navigator, requestedChat)
+
     Destination.RemoteHosts, is Destination.RemoteHostEditor -> RemoteHostPages(top, navigator, actions)
 
     Destination.Providers -> ProvidersScreen(
@@ -305,14 +312,50 @@ private fun SettingsPages(top: Destination, navigator: AppNavigator) {
 
     is Destination.License -> LicenseScreen(path = top.path, onBack = { navigator.pop() })
 
-    else -> SettingsScreen(
+    else -> {
+      val links = remember(navigator) {
+        SettingsLinks(
+          onOpenProviders = { navigator.push(Destination.Providers) },
+          onOpenRunningAgents = { navigator.push(Destination.RunningAgents) },
+          onOpenSchedules = { navigator.push(Destination.Schedules) },
+          onOpenPermissions = { navigator.push(Destination.Permissions) },
+          onOpenRemoteHosts = { navigator.push(Destination.RemoteHosts) },
+          onOpenBackups = { navigator.push(Destination.Backups) },
+          onOpenLicenses = { navigator.push(Destination.Licenses) },
+        )
+      }
+      SettingsScreen(onBack = { navigator.pop() }, links = links)
+    }
+  }
+}
+
+/**
+ * The schedules list, a job's editor, or a job's run history. Tapping a run with a session sets [requestedChat], whose
+ * collector in [OopbotApp] pops back to [Destination.Main] and opens the transcript.
+ */
+@Composable
+private fun SchedulesPages(top: Destination, navigator: AppNavigator, requestedChat: MutableStateFlow<ChatLocation?>) {
+  when (top) {
+    is Destination.ScheduleEditor -> ScheduleEditorScreen(
+      jobId = top.id,
       onBack = { navigator.pop() },
-      onOpenProviders = { navigator.push(Destination.Providers) },
-      onOpenRunningAgents = { navigator.push(Destination.RunningAgents) },
+      onSaved = { navigator.pop() },
+      onDeleted = { navigator.popTo(Destination.Schedules) },
+    )
+
+    is Destination.ScheduleRuns -> ScheduleRunsScreen(
+      jobId = top.jobId,
+      onBack = { navigator.pop() },
+      onEdit = { navigator.push(Destination.ScheduleEditor(it)) },
+      onOpenChat = { requestedChat.value = it },
+    )
+
+    else -> SchedulesScreen(
+      onBack = { navigator.pop() },
+      onAdd = { navigator.push(Destination.ScheduleEditor(null)) },
+      onEdit = { navigator.push(Destination.ScheduleEditor(it)) },
+      onOpenRuns = { navigator.push(Destination.ScheduleRuns(it)) },
       onOpenPermissions = { navigator.push(Destination.Permissions) },
-      onOpenRemoteHosts = { navigator.push(Destination.RemoteHosts) },
-      onOpenBackups = { navigator.push(Destination.Backups) },
-      onOpenLicenses = { navigator.push(Destination.Licenses) },
     )
   }
 }
