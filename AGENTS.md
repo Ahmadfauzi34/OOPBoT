@@ -1,4 +1,4 @@
-Graph FRAMEWORK CONTRACTS & RAIL (INTELLIGENT REPOSITORY RAIL)
+GRAPH FRAMEWORK CONTRACTS & RAIL (INTELLIGENT REPOSITORY RAIL)
 
 This repository follows the **graph (Documentation-as-Contract)** hierarchical system to enforce global development coherence and absolute quality standards across all folders.
 
