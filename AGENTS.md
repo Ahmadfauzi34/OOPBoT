@@ -6,7 +6,7 @@ This repository follows the **graph (Documentation-as-Contract)** hierarchical s
 - **Durable Hierarchies:** `AGENTS.md` files located in directory subtrees hold binding work contracts, runtime side-effects, and quality specifications for that domain. All edits and code increments within a subtree must trace direct authority from its closest governing `AGENTS.md`.
 - **The graph Pass Process:**
   1. **Read-Before-Edit:** Before modifying any files, always recursively trace the exact path from repository root to your target directory, reading every `AGENTS.md` document encountered along the parent chain.
-  2. **Reflect-and-Update:** Whenever behavior, data design, or functional dependencies are modified, immediately verify and update the nearest subtree `AGENTS.md` to keep rules fresh and aligned. Remove contradiction or staled operational records dynamically.
+  2. **Reflect-and-Update:** Whenever behavior, data design, or functional dependencies are modified, immediately verify and update the nearest subtree `AGENTS.md` to keep rules fresh and aligned. Remove contradiction or staled operational records dynamically,treat it like a skill.
 - **Unified Section Schema:**
   - **Purpose:** Broad architectural role of this subdirectory tree.
   - **Ownership:** Responsible modules, sub-agents, or core operators.
