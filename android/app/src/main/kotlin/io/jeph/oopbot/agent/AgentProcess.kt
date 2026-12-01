@@ -544,7 +544,7 @@ internal class AgentProcess(
     pending.timerJob?.cancel()
     timeline.dismissDialog(requestId)
     if (pending.connection.closing || connection !== pending.connection) return false
-    return processScope.async {
+    return processScope.async(Dispatchers.IO) {
       executeScheduleDecision(requestId, pending, answer)
     }.await()
   }

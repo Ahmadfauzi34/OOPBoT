@@ -186,7 +186,7 @@ class AgentProcessScheduleProposalTest {
     sendPropose(fixture.peer, "sched-nav", sampleCronJson("Survive nav", "0 7 * * *"))
     awaitUntil { fixture.process.timeline.state.value.pendingUi?.id == "sched-nav" }
 
-    val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val uiJob = uiScope.launch { fixture.process.respondUi("sched-nav", UiAnswer.Confirmed(true)) }
     awaitUntil { entered.isCompleted }
     uiScope.cancel()
