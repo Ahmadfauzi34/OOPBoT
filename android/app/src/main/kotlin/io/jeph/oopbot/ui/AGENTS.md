@@ -6,7 +6,7 @@ Contains the entire Jetpack Compose presentation layer, app navigation, theme to
 ## Ownership & Feature Placement Rules
 Place every UI file strictly in its matching feature folder:
 - **Shell & Root Navigation:** `MainScreen.kt`, `AppNavigator.kt`, `PaneRow.kt`, `WorkspacePane.kt`, `ShellActions.kt`, `StackTransition.kt`, `ChatInboxPill.kt`.
-- **Chat & Conversation View (`ui/chat/`):** Message stream, input composer, slash commands, model picker sheet, extension widgets/tabs, tool cards, export sheets.
+- **Chat & Conversation View (`ui/chat/`):** Message stream, input composer, slash commands, model picker sheet, extension widgets/tabs, tool cards, approval cards (`ExtensionUiCard`, `ScheduleProposalCard`), export sheets.
 - **Shared Design Primitives (`ui/components/`):** Cross-feature reusable composables (`Primitives.kt`, `ScrollFades.kt`, `SearchField.kt`, `SelectionCircle.kt`, `SimmeringPot.kt`, `SnackbarStack.kt`, `SwipeAway.kt`, Markdown/code highlighting blocks).
 - **Files & Markdown Preview (`ui/files/`):** File explorer, source code viewer (`FileScreen.kt`), Markdown preview.
 - **Git Diff & Commit Viewer (`ui/git/`):** Changes pane, commit viewer, diff renderer (`DiffDocument.kt`, `DiffView.kt`), git workspace.

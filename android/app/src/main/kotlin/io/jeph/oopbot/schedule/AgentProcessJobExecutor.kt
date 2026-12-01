@@ -33,6 +33,9 @@ internal interface ScheduledAgentSession {
   suspend fun abort()
 
   suspend fun stopBackgroundTasks()
+
+  /** Acquires a ref-counted lease blocking agent-initiated schedule proposals during headless scheduled runs. */
+  fun suppressScheduleProposals(): AutoCloseable = AutoCloseable {}
 }
 
 /** Narrow opener/cleanup surface bridging [AgentProcessJobExecutor] to [AgentRegistry]. */
@@ -75,7 +78,9 @@ internal class AgentProcessJobExecutor(
 
     return try {
       session.sessionFile.value?.let(onSessionPath)
-      runOnSession(session, job, onSessionPath)
+      session.suppressScheduleProposals().use {
+        runOnSession(session, job, onSessionPath)
+      }
     } catch (cancelled: CancellationException) {
       withContext(NonCancellable) {
         abortSession(session)
@@ -291,4 +296,6 @@ private class ProcessSessionAdapter(val process: AgentProcess) : ScheduledAgentS
   override suspend fun abort() = process.abort()
 
   override suspend fun stopBackgroundTasks() = process.stopBackgroundTasks()
+
+  override fun suppressScheduleProposals(): AutoCloseable = process.suppressScheduleProposals()
 }

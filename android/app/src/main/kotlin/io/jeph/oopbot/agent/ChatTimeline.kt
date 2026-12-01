@@ -329,6 +329,15 @@ class ChatTimeline(
     }
   }
 
+  /** Enqueues a blocking UI dialog (such as `schedule_proposal`), deduplicating any prior entry with the same id. */
+  fun enqueueDialog(request: ExtensionUiRequest) {
+    synchronized(lock) {
+      dialogs.removeAll { it.id == request.id }
+      dialogs += request
+      publish()
+    }
+  }
+
   /** Drops dialog [id] once it is answered, or once Pi stopped waiting on it; other dialogs stay queued. */
   fun dismissDialog(id: String) {
     synchronized(lock) {
@@ -840,7 +849,11 @@ private fun pendingTool(key: String, id: String, toolName: String) =
   ToolCall(key, id, toolName, null, null, false, ToolStatus.Pending)
 
 /** The argument a tool call's chat row shows (see `toolPresentation`). */
-private fun rowArgument(toolName: String) = if (toolName == "bash") "command" else "path"
+private fun rowArgument(toolName: String) = when (toolName) {
+  "bash" -> "command"
+  "propose_schedule" -> "name"
+  else -> "path"
+}
 
 /** Ends streaming on a run that settled: nothing is still typing or executing. */
 private fun settle(item: TimelineItem): TimelineItem = when {

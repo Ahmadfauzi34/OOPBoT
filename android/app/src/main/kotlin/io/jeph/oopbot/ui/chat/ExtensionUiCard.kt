@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.jeph.oopbot.R
+import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.agent.ExtensionUiRequest
 import io.jeph.oopbot.agent.SubagentAsker
 import io.jeph.oopbot.agent.SubagentRun
@@ -145,6 +146,9 @@ internal fun ExtensionUiCard(
         )
 
         "input", "editor" -> TextCard(request, header, askerRoom, onAnswer, cardModifier)
+
+        AgentProcess.SCHEDULE_PROPOSAL_METHOD ->
+          request.scheduleProposal?.let { ScheduleProposalCard(it, header, askerRoom, onAnswer, cardModifier) }
       }
     }
   }
@@ -160,7 +164,7 @@ internal fun ExtensionUiCard(
  * split the room the same way. The floors make the card's min intrinsic height, so [ChatStack] can make room for them.
  */
 @Composable
-private fun CardLayout(
+internal fun CardLayout(
   header: @Composable () -> Unit,
   askerRoom: Int,
   answers: @Composable () -> Unit,
@@ -269,6 +273,7 @@ private fun CardHeader(request: ExtensionUiRequest, asker: SubagentAsker, number
     when (request.method) {
       "select" -> R.string.chat_choose
       "confirm" -> R.string.chat_confirm_title
+      AgentProcess.SCHEDULE_PROPOSAL_METHOD -> R.string.chat_schedule_proposal_title
       else -> R.string.chat_input_title
     },
   )
@@ -291,7 +296,9 @@ private fun CardHeader(request: ExtensionUiRequest, asker: SubagentAsker, number
         )
       }
       Text(text = title, color = colors.foreground, style = LocalTextStyle.current.merge(TITLE_STYLE))
-      request.message?.let { Text(text = it, color = colors.foregroundMuted, fontSize = 13.5.sp, lineHeight = 20.sp) }
+      if (request.scheduleProposal == null) {
+        request.message?.let { Text(text = it, color = colors.foregroundMuted, fontSize = 13.5.sp, lineHeight = 20.sp) }
+      }
     }
     request.expiresAt?.let { SecondsLeft(it) }
     if (count > 1) {

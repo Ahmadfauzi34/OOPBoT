@@ -29,6 +29,7 @@ impl RpcRuntime {
 
         let pending = Arc::clone(&self.pending_approvals);
         let pending_ui = Arc::clone(&self.pending_ui_requests);
+        let pending_schedules = Arc::clone(&self.pending_schedule_requests);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
         let reader_thread = std::thread::spawn(move || {
@@ -39,6 +40,10 @@ impl RpcRuntime {
                     Ok(0) => {
                         pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
                         pending_ui.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                        pending_schedules
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clear();
                         break;
                     }
                     Ok(_) => {
@@ -101,6 +106,20 @@ impl RpcRuntime {
                                 }
                                 continue;
                             }
+                            if msg_type == "oopbot_channel" && val["topic"] == "schedules" {
+                                if let Some((req_id, result)) =
+                                    super::parse_schedule_channel_response(&val["data"])
+                                {
+                                    if let Some(sender) = pending_schedules
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .remove(&req_id)
+                                    {
+                                        let _ = sender.send(result);
+                                    }
+                                }
+                                continue;
+                            }
                         }
                         if tx.send(line.clone()).is_err() {
                             break;
@@ -109,6 +128,10 @@ impl RpcRuntime {
                     Err(_) => {
                         pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
                         pending_ui.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                        pending_schedules
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clear();
                         break;
                     }
                 }

@@ -42,7 +42,7 @@ Core Rust crate (`oopbot`) compiled as both the Termux CLI/daemon binary (`oopbo
 - Release cross-check (in CI `.github/workflows/build-termux.yml`): `cargo build --release --locked --target aarch64-linux-android`
 
 ## Child graph Index
-- [src/plugins/AGENTS.md](plugins/AGENTS.md) — Modular `Plugin` trait, built-in `todo`, `web_search`/`fetch_page`, `background`, `interact`, and `subagents` plugins.
+- [src/plugins/AGENTS.md](plugins/AGENTS.md) — Modular `Plugin` trait, built-in `todo`, `web_search`/`fetch_page`, `background`, `interact`, `schedules`, and `subagents` plugins.
 - [src/interfaces/rpc/AGENTS.md](interfaces/rpc/AGENTS.md) — JSONL `--mode rpc` daemon, queue serialization, background auto-wakeup, UI dialog prompts, compaction, and session JSONL persistence.
 - [src/interfaces/host/AGENTS.md](interfaces/host/AGENTS.md) — Native Termux `oopbot host <mode> <port>` TCP bridge replacing Node.js host scripts.
 - [src/interfaces/acp/AGENTS.md](interfaces/acp/AGENTS.md) — Agent Client Protocol (JSON-RPC 2.0 stdio) client & OOPBoT RPC bridge for external CLI engines.

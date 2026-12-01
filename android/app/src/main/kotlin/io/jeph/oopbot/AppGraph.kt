@@ -36,12 +36,16 @@ import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.localmodel.LocalModels
 import io.jeph.oopbot.schedule.AgentProcessJobExecutor
 import io.jeph.oopbot.schedule.AlarmScheduler
+import io.jeph.oopbot.schedule.NewScheduledJob
+import io.jeph.oopbot.schedule.ScheduleProposalApprover
 import io.jeph.oopbot.schedule.ScheduleRepository
 import io.jeph.oopbot.schedule.ScheduleRunner
+import io.jeph.oopbot.schedule.ScheduledJob
 import io.jeph.oopbot.terminal.TerminalRegistry
 import io.jeph.oopbot.ui.chat.ChatViews
 import io.jeph.oopbot.ui.files.ExplorerTrees
 import io.jeph.oopbot.ui.git.GitWorkspaces
+import io.jeph.oopbot.ui.schedules.ScheduleFormat
 import io.jeph.oopbot.ui.sidebar.folderNames
 import io.jeph.oopbot.workspace.OpenTabs
 import io.jeph.oopbot.workspace.Panes
@@ -92,6 +96,18 @@ internal class AppGraph(private val application: Application) {
   val chatsOnScreen = MutableStateFlow<Set<AgentProcess>>(emptySet())
   val chatInbox = ChatInbox(database)
   private val turnNotifications = TurnNotifications(application, visibility, chatInbox) { folderNames() }
+  val alarmScheduler = AlarmScheduler(application)
+  val scheduleRepository = ScheduleRepository(
+    database.schedules,
+    alarmScheduler,
+    preferences.exactScheduleAlarms,
+    scope,
+  )
+  private val scheduleProposalApprover = object : ScheduleProposalApprover {
+    override suspend fun createJob(draft: NewScheduledJob): ScheduledJob = scheduleRepository.createJob(draft)
+
+    override suspend fun deleteJob(jobId: String) = scheduleRepository.deleteJob(jobId)
+  }
   val registry: AgentRegistry<AgentProcess> =
     AgentRegistry(
       scope,
@@ -114,6 +130,11 @@ internal class AppGraph(private val application: Application) {
         preferences.disabledExtensions,
         preferences.activeEngine,
         launchOptions = options,
+        scheduleApprover = scheduleProposalApprover,
+        knownWorkspaces = preferences.workspaces,
+        scheduleSpecFormatter = { proposal, nowMillis, zone ->
+          ScheduleFormat.formatProposalSummary(proposal, application.resources, nowMillis, zone)
+        },
       )
     }
   val accountRepository = AccountRepository(hostClient, registry, keepAlive)
@@ -132,13 +153,6 @@ internal class AppGraph(private val application: Application) {
   val commits = CommitTabRegistry(gitHost, tabs, preferences.trustedRepositories, scope)
   val layout = WorkspaceLayout(this)
   val localModels = LocalModels(application, scope, keepAlive, accountRepository, preferences)
-  val alarmScheduler = AlarmScheduler(application)
-  val scheduleRepository = ScheduleRepository(
-    database.schedules,
-    alarmScheduler,
-    preferences.exactScheduleAlarms,
-    scope,
-  )
   val scheduleRunner = ScheduleRunner(
     scheduleRepository,
     keepAlive,

@@ -3,6 +3,10 @@ package io.jeph.oopbot.ui.schedules
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import io.jeph.oopbot.R
+import io.jeph.oopbot.agent.ScheduleProposalUi
+import io.jeph.oopbot.schedule.ParsedScheduleProposal
+import io.jeph.oopbot.schedule.ParsedScheduleSpec
+import io.jeph.oopbot.schedule.ScheduleKind
 import io.jeph.oopbot.schedule.ScheduleRunStatus
 import io.jeph.oopbot.schedule.ScheduleSpec
 import io.jeph.oopbot.schedule.ScheduledJob
@@ -155,6 +159,41 @@ internal object ScheduleFormat {
 
       is CronDisplay.Custom -> resources.getString(R.string.schedule_format_cron, display.expression)
     }
+  }
+
+  /** Formats a [ScheduleProposalUi] recurrence using [formatSpec]. */
+  fun formatProposalSpec(proposal: ScheduleProposalUi, resources: Resources, nowMillis: Long, zoneId: ZoneId): String {
+    val spec = when (ScheduleKind.fromWire(proposal.kind)) {
+      ScheduleKind.Interval -> ScheduleSpec.Interval(
+        everyMinutes = proposal.everyMinutes ?: ScheduleSpec.MIN_INTERVAL_MINUTES,
+        anchorMillis = nowMillis,
+      )
+
+      ScheduleKind.Cron -> ScheduleSpec.Cron(
+        expression = proposal.cronExpression.orEmpty(),
+        zoneId = proposal.timezone,
+      )
+
+      ScheduleKind.Once -> ScheduleSpec.Once(
+        triggerAtMillis = proposal.onceTriggerAtMillis ?: nowMillis,
+      )
+    }
+    return formatSpec(spec, resources, nowMillis, zoneId)
+  }
+
+  /** Builds a single-line `"<name> · <spec>"` message for dialog notifications and inbox summaries. */
+  fun formatProposalSummary(
+    proposal: ParsedScheduleProposal,
+    resources: Resources,
+    nowMillis: Long,
+    zoneId: ZoneId,
+  ): String {
+    val spec = when (val s = proposal.spec) {
+      is ParsedScheduleSpec.Interval -> ScheduleSpec.Interval(s.everyMinutes, nowMillis)
+      is ParsedScheduleSpec.Cron -> ScheduleSpec.Cron(s.expression, s.zoneId)
+      is ParsedScheduleSpec.Once -> ScheduleSpec.Once(s.triggerAtMillis)
+    }
+    return proposal.name + resources.getString(R.string.separator_dot) + formatSpec(spec, resources, nowMillis, zoneId)
   }
 
   fun formatDuration(startedAt: Long, finishedAt: Long?, resources: Resources): String? =

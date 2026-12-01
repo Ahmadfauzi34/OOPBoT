@@ -15,11 +15,23 @@ import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.RemoteFailure
 import io.jeph.oopbot.host.objects
 import io.jeph.oopbot.host.strings
+import io.jeph.oopbot.schedule.ParsedScheduleProposal
+import io.jeph.oopbot.schedule.ScheduleJobBuildResult
+import io.jeph.oopbot.schedule.ScheduleProposalApprover
+import io.jeph.oopbot.schedule.ScheduleProposalParseResult
+import io.jeph.oopbot.schedule.ScheduleProposalParser
 import java.io.IOException
+import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.delay
@@ -102,6 +114,18 @@ internal class AgentProcess(
   private val activeEngine: StateFlow<String?> = MutableStateFlow(null),
   /** Optional launch policy for background wakeups or per-run engine overrides. */
   private val launchOptions: ProcessLaunchOptions = ProcessLaunchOptions(),
+  /** Approver persisting user-accepted schedule proposals from `propose_schedule`. */
+  private val scheduleApprover: ScheduleProposalApprover? = null,
+  /** Registered workspace paths allowed as explicit `cwd` targets in `propose_schedule`. */
+  private val knownWorkspaces: StateFlow<List<String>> = MutableStateFlow(emptyList()),
+  /** Injectable wall clock for schedule proposal parsing and approval-time anchoring. */
+  private val scheduleClock: () -> Long = System::currentTimeMillis,
+  /** Injectable system timezone for schedule proposal parsing and formatting. */
+  private val scheduleZone: () -> ZoneId = ZoneId::systemDefault,
+  /** Formats a proposal into a concise summary line for dialog notifications and inbox alerts. */
+  private val scheduleSpecFormatter: (ParsedScheduleProposal, Long, ZoneId) -> String = { proposal, _, _ ->
+    "${proposal.name} · ${proposal.specSummaryFallback()}"
+  },
 ) : ManagedProcess {
   private class Connection(val channel: HostChannel) {
     val rpc = RpcClient(channel::send)
@@ -122,6 +146,11 @@ internal class AgentProcess(
     }
   }
 
+  private class PendingScheduleProposal(val connection: Connection, val proposal: ParsedScheduleProposal) {
+    @Volatile
+    var timerJob: Job? = null
+  }
+
   private val job = SupervisorJob(scope.coroutineContext[Job])
   private val processScope = CoroutineScope(scope.coroutineContext + job)
   private val stateFlow = MutableStateFlow<AgentProcessState>(AgentProcessState.Starting)
@@ -134,6 +163,8 @@ internal class AgentProcess(
   private val contextUsageState = MutableStateFlow<ContextUsage?>(null)
   private val contextUsageRequests = Channel<Unit>(Channel.CONFLATED)
   private val indexRequests = Channel<Unit>(Channel.CONFLATED)
+  private val scheduledRunSuppressionCount = AtomicInteger(0)
+  private val pendingScheduleProposals = ConcurrentHashMap<String, PendingScheduleProposal>()
 
   /**
    * How many of the `oopbot-background` extension's tasks run in this Pi, as it last said over OOPBoT's channel. Not
@@ -469,8 +500,26 @@ internal class AgentProcess(
     return data.optJSONArray("steering").strings() + data.optJSONArray("followUp").strings()
   }
 
+  /**
+   * Acquires a ref-counted lease suppressing agent-initiated schedule proposals while a headless scheduled job executes
+   * on this process (even when pooled/reused by `AgentRegistry`). Idempotent on repeated [AutoCloseable.close].
+   */
+  fun suppressScheduleProposals(): AutoCloseable {
+    scheduledRunSuppressionCount.incrementAndGet()
+    val released = AtomicBoolean(false)
+    return AutoCloseable {
+      if (released.compareAndSet(false, true)) {
+        scheduledRunSuppressionCount.decrementAndGet()
+      }
+    }
+  }
+
   /** Answers dialog [id] and drops it from the timeline. False when Pi is no longer reachable. */
   suspend fun respondUi(id: String, answer: UiAnswer): Boolean {
+    val pendingSchedule = pendingScheduleProposals.remove(id)
+    if (pendingSchedule != null) {
+      return respondScheduleProposal(id, pendingSchedule, answer)
+    }
     timeline.dismissDialog(id)
     val response = JSONObject().put("type", "extension_ui_response").put("id", id)
     when (answer) {
@@ -481,6 +530,106 @@ internal class AgentProcess(
     val channel = connection?.channel ?: return false
     return try {
       channel.send(response)
+      true
+    } catch (_: IOException) {
+      false
+    }
+  }
+
+  private suspend fun respondScheduleProposal(
+    requestId: String,
+    pending: PendingScheduleProposal,
+    answer: UiAnswer,
+  ): Boolean {
+    pending.timerJob?.cancel()
+    timeline.dismissDialog(requestId)
+    if (pending.connection.closing || connection !== pending.connection) return false
+    return processScope.async(Dispatchers.IO) {
+      executeScheduleDecision(requestId, pending, answer)
+    }.await()
+  }
+
+  @Suppress("ReturnCount", "TooGenericExceptionCaught")
+  private suspend fun executeScheduleDecision(
+    requestId: String,
+    pending: PendingScheduleProposal,
+    answer: UiAnswer,
+  ): Boolean {
+    val target = pending.connection
+    if (answer !is UiAnswer.Confirmed || !answer.confirmed) {
+      val reason = if (answer == UiAnswer.Cancelled) {
+        "Schedule proposal cancelled"
+      } else {
+        "User rejected the schedule proposal"
+      }
+      return sendScheduleResponse(target, requestId, status = "rejected", error = reason)
+    }
+
+    val approver = scheduleApprover
+      ?: return sendScheduleResponse(target, requestId, status = "invalid", error = "Scheduling is unavailable")
+    val built = pending.proposal.toNewScheduledJob(
+      approvalNowMillis = scheduleClock(),
+      activeSessionFile = sessionFileState.value,
+    )
+    if (built is ScheduleJobBuildResult.Invalid) {
+      return sendScheduleResponse(target, requestId, status = "invalid", error = built.error)
+    }
+    val draft = (built as ScheduleJobBuildResult.Ready).draft
+    val created = try {
+      approver.createJob(draft)
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: Exception) {
+      return sendScheduleResponse(
+        targetConnection = target,
+        requestId = requestId,
+        status = "invalid",
+        error = error.message ?: "Failed to save schedule",
+      )
+    }
+    return withContext(NonCancellable) {
+      if (!created.enabled || created.nextRunAt == null) {
+        runCatching { approver.deleteJob(created.id) }
+        sendScheduleResponse(
+          targetConnection = target,
+          requestId = requestId,
+          status = "invalid",
+          error = "Scheduled trigger is no longer in the future",
+        )
+      } else {
+        sendScheduleResponse(
+          targetConnection = target,
+          requestId = requestId,
+          status = "approved",
+          jobId = created.id,
+          nextRunAt = created.nextRunAt,
+        )
+      }
+    }
+  }
+
+  private suspend fun sendScheduleResponse(
+    targetConnection: Connection,
+    requestId: String,
+    status: String,
+    jobId: String? = null,
+    nextRunAt: Long? = null,
+    error: String? = null,
+  ): Boolean {
+    if (targetConnection.closing || connection !== targetConnection) return false
+    val data = JSONObject()
+      .put("kind", "response")
+      .put("requestId", requestId)
+      .put("status", status)
+      .put("jobId", jobId ?: JSONObject.NULL)
+      .put("nextRunAt", nextRunAt ?: JSONObject.NULL)
+      .put("error", error ?: JSONObject.NULL)
+    val line = JSONObject()
+      .put("type", HostProtocol.CHANNEL)
+      .put("topic", SCHEDULES_TOPIC)
+      .put("data", data)
+    return try {
+      targetConnection.channel.sendLine(line.toString())
       true
     } catch (_: IOException) {
       false
@@ -725,7 +874,7 @@ internal class AgentProcess(
       HostProtocol.isExit(type) -> current.exit = line
 
       // A line from a connection already replaced can't tell what the current Pi runs.
-      HostProtocol.isChannel(type) -> if (connection === current) onChannel(line)
+      HostProtocol.isChannel(type) -> if (connection === current) onChannel(current, line)
 
       HostProtocol.isResult(type) -> HostRejected.from(line)?.let { rejection ->
         current.rejection = rejection
@@ -737,7 +886,7 @@ internal class AgentProcess(
   }
 
   /** A message from one of OOPBoT's bundled extensions; topics the app doesn't know are left alone. */
-  private fun onChannel(line: JSONObject) {
+  private fun onChannel(current: Connection, line: JSONObject) {
     val data = line.optJSONObject("data") ?: return
     when (line.optString("topic")) {
       BACKGROUND_TOPIC -> backgroundTasksState.value = data.optInt("active")
@@ -752,6 +901,8 @@ internal class AgentProcess(
       }
 
       RemoteOutages.TOPIC -> remoteOutages.onMessage(data)
+
+      SCHEDULES_TOPIC -> handleScheduleChannel(current, data)
     }
   }
 
@@ -759,7 +910,120 @@ internal class AgentProcess(
   private fun forgetChannel() {
     backgroundTasksState.value = 0
     remoteOutages.clear()
+    clearPendingScheduleProposals()
     clearSubagents()
+  }
+
+  private fun clearPendingScheduleProposals() {
+    val entries = pendingScheduleProposals.entries.toList()
+    pendingScheduleProposals.clear()
+    for ((_, pending) in entries) {
+      pending.timerJob?.cancel()
+    }
+  }
+
+  private fun handleScheduleChannel(current: Connection, data: JSONObject) {
+    val requestId = (data.opt("requestId") as? String)?.trim().orEmpty()
+    if (requestId.isEmpty()) return
+    when (data.optString("kind")) {
+      "cancel" -> {
+        val existing = pendingScheduleProposals[requestId] ?: return
+        if (existing.connection === current && pendingScheduleProposals.remove(requestId, existing)) {
+          existing.timerJob?.cancel()
+          timeline.dismissDialog(requestId)
+        }
+      }
+
+      "propose" -> handleScheduleProposal(current, requestId, data)
+    }
+  }
+
+  @Suppress("ReturnCount")
+  private fun handleScheduleProposal(current: Connection, requestId: String, data: JSONObject) {
+    if (scheduledRunSuppressionCount.get() > 0) {
+      rejectScheduleProposalAsync(current, requestId, "Schedule proposals are disabled during automated scheduled runs")
+      return
+    }
+    if (scheduleApprover == null) {
+      rejectScheduleProposalAsync(current, requestId, "Scheduling is unavailable")
+      return
+    }
+    val proposalJson = data.optJSONObject("proposal")
+    if (proposalJson == null) {
+      rejectScheduleProposalAsync(current, requestId, "Missing schedule proposal payload")
+      return
+    }
+    val now = scheduleClock()
+    val zone = scheduleZone()
+    val parsed = ScheduleProposalParser.parse(
+      proposalJson = proposalJson,
+      processCwd = cwd,
+      knownWorkspaces = knownWorkspaces.value,
+      nowMillis = now,
+      systemZoneId = zone,
+    )
+    if (parsed is ScheduleProposalParseResult.Invalid) {
+      rejectScheduleProposalAsync(current, requestId, parsed.error)
+      return
+    }
+    val proposal = (parsed as ScheduleProposalParseResult.Valid).proposal
+    val timeoutMillis = (data.opt("timeout") as? Number)?.toLong()?.takeIf { it > 0L }
+    enqueueScheduleProposal(current, requestId, proposal, timeoutMillis, now, zone)
+  }
+
+  private fun rejectScheduleProposalAsync(current: Connection, requestId: String, error: String) {
+    processScope.launch {
+      sendScheduleResponse(targetConnection = current, requestId = requestId, status = "invalid", error = error)
+    }
+  }
+
+  private fun enqueueScheduleProposal(
+    current: Connection,
+    requestId: String,
+    proposal: ParsedScheduleProposal,
+    timeoutMillis: Long?,
+    nowMillis: Long,
+    zone: ZoneId,
+  ) {
+    if (current.closing || connection !== current) return
+    val entry = PendingScheduleProposal(current, proposal)
+    val timerJob = timeoutMillis?.let { waitMillis ->
+      processScope.launch {
+        delay(waitMillis)
+        if (pendingScheduleProposals.remove(requestId, entry)) {
+          timeline.dismissDialog(requestId)
+          sendScheduleResponse(
+            targetConnection = current,
+            requestId = requestId,
+            status = "rejected",
+            error = "Timed out waiting for user approval",
+          )
+        }
+      }
+    }
+    entry.timerJob = timerJob
+    pendingScheduleProposals.put(requestId, entry)?.timerJob?.cancel()
+    timeline.enqueueDialog(
+      ExtensionUiRequest(
+        id = requestId,
+        method = SCHEDULE_PROPOSAL_METHOD,
+        title = AppStrings.get(R.string.chat_schedule_proposal_title),
+        message = scheduleSpecFormatter(proposal, nowMillis, zone),
+        options = emptyList(),
+        placeholder = null,
+        prefill = null,
+        expiresAt = timeoutMillis?.let { nowMillis + it },
+        scheduleProposal = proposal.toUiModel(),
+      ),
+    )
+    if (current.closing || connection !== current) {
+      pendingScheduleProposals.remove(requestId, entry)
+      timerJob?.cancel()
+      val active = pendingScheduleProposals[requestId]
+      if (active == null || active === entry) {
+        timeline.dismissDialog(requestId)
+      }
+    }
   }
 
   /** Forgets what the last connection's Pi said about its subagents, noting when the active ones were cut off. */
@@ -954,11 +1218,17 @@ internal class AgentProcess(
     return rpc.call(command, params, timeoutMillis)
   }
 
-  private companion object {
+  internal companion object {
     const val TAG = "OopbotAgent"
 
     /** The `oopbot-background` extension's topic on OOPBoT's channel. */
     const val BACKGROUND_TOPIC = "background"
+
+    /** The `oopbot-schedules` extension's topic on OOPBoT's channel. */
+    const val SCHEDULES_TOPIC = "schedules"
+
+    /** Dialog method rendered by `ScheduleProposalCard` above the chat composer. */
+    const val SCHEDULE_PROPOSAL_METHOD = "schedule_proposal"
 
     /** How long [holdsPi] stays true once nothing holds Pi; OOPBoT's channel and Pi's output arrive milliseconds apart. */
     const val HOLD_GRACE_MILLIS = 2_000L

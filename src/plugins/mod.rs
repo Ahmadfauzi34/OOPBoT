@@ -10,12 +10,17 @@
 
 pub mod background;
 pub mod interact;
+pub mod schedules;
 pub mod todo;
 pub mod web_access;
 
 pub use background::{BackgroundPlugin, BackgroundTool, BgCompletionEvent, BgTaskInfo};
 pub use interact::{
     AskCallback, InteractPlugin, NotifyCallback, UiDialogAnswer, UiDialogKind, UiDialogRequest,
+};
+pub use schedules::{
+    ProposeScheduleTool, SchedulePlugin, ScheduleProposal, ScheduleProposalCallback,
+    ScheduleProposalResult, DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS,
 };
 pub use todo::{
     NO_TODOS_MESSAGE, TODO_STATE_ENTRY, TODO_WIDGET_KEY, TaskItem, TaskStatus, TodoDetails,
@@ -132,6 +137,7 @@ impl PluginRegistry {
         registry.register(Arc::new(BackgroundPlugin::new()));
         registry.register(Arc::new(SubagentsPlugin::new()));
         registry.register(Arc::new(InteractPlugin::new()));
+        registry.register(Arc::new(SchedulePlugin::new()));
         registry
     }
 
@@ -404,7 +410,14 @@ mod tests {
 
         let mut tools = ToolRegistry::with_defaults();
         let mut plugins = PluginRegistry::with_defaults();
-        for id in ["todo", "web-access", "background", "subagents", "interact"] {
+        for id in [
+            "todo",
+            "web-access",
+            "background",
+            "subagents",
+            "interact",
+            "schedules",
+        ] {
             assert!(plugins.activate(id), "failed to activate plugin {}", id);
         }
         plugins.register_active_tools(&mut tools);

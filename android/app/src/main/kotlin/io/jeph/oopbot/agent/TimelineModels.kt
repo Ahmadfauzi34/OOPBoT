@@ -216,8 +216,28 @@ data class SavedNotice(
 enum class ToolStatus { Pending, Running, Done }
 
 /**
- * A blocking `extension_ui_request` dialog (`select`, `confirm`, `input` or `editor`) awaiting an answer. [expiresAt]
- * is when Pi stops waiting and answers with its default ([System.currentTimeMillis]); null when it waits for good.
+ * Compose-stable schedule proposal details carried by an [ExtensionUiRequest] (`method = "schedule_proposal"`).
+ */
+@Immutable
+data class ScheduleProposalUi(
+  val name: String,
+  val cwd: String,
+  val prompt: String,
+  val kind: String,
+  val everyMinutes: Int?,
+  val cronExpression: String?,
+  val onceTriggerAtMillis: Long?,
+  val timezone: String,
+  val reuseSession: Boolean,
+  val overlapPolicy: String,
+  val misfirePolicy: String,
+  val maxRunSeconds: Int,
+)
+
+/**
+ * A blocking `extension_ui_request` dialog (`select`, `confirm`, `input`, `editor`, or `schedule_proposal`) awaiting
+ * an answer. [expiresAt] is when Pi stops waiting and answers with its default ([System.currentTimeMillis]); null when
+ * it waits for good.
  */
 @Immutable
 data class ExtensionUiRequest(
@@ -229,6 +249,7 @@ data class ExtensionUiRequest(
   val placeholder: String?,
   val prefill: String?,
   val expiresAt: Long? = null,
+  val scheduleProposal: ScheduleProposalUi? = null,
 )
 
 /**
