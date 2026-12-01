@@ -20,7 +20,7 @@ mod tests;
 
 pub use approver::{PendingApprovals, RpcApprover};
 pub use events::RpcEventSink;
-pub use runtime::{PendingUiRequests, QueueMode, RpcRuntime};
+pub use runtime::{PendingScheduleRequests, PendingUiRequests, QueueMode, RpcRuntime};
 pub use session_store::{RpcUiState, TokenTotals};
 
 use events::*;

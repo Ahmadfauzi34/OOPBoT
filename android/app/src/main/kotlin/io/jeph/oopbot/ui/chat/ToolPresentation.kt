@@ -63,6 +63,15 @@ internal fun toolPresentation(item: TimelineItem.ToolCall): ToolPresentation {
       item.isError,
     )
 
+    "propose_schedule" -> ToolPresentation(
+      R.drawable.ic_lucide_bell,
+      stringResource(R.string.chat_tool_propose_schedule),
+      args?.stringOrNull("name"),
+      running,
+      item.isError,
+      code = false,
+    )
+
     else -> ToolPresentation(R.drawable.ic_lucide_wrench, item.toolName, path, running, item.isError)
   }
   return presentation.copy(figure = item.figure)

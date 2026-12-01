@@ -31,6 +31,12 @@ internal enum class BundledExtension(val id: String, val switch: Switch?) {
     Switch(R.string.settings_extension_subagents, R.string.settings_extension_subagents_summary),
   ),
 
+  /** Lets the agent propose new scheduled runs through an approval card in chat. */
+  Schedules(
+    "oopbot-schedules",
+    Switch(R.string.settings_extension_schedules, R.string.settings_extension_schedules_summary),
+  ),
+
   /**
    * Remote workspace mode indicator; sent only when needed by remote workspaces, so there's no switch.
    */

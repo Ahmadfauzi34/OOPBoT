@@ -189,6 +189,14 @@
     <!-- Read by screen readers for the label above a dialog's title naming the subagent that asked it; %1$s is the
          agent's name and the few words describing its task, such as "General · fix users.ts". -->
     <string name="chat_dialog_from_subagent">Asked by subagent %1$s</string>
+    <string name="chat_tool_propose_schedule">Propose schedule</string>
+    <string name="chat_schedule_proposal_title">Allow new schedule?</string>
+    <string name="chat_schedule_proposal_allow">Allow</string>
+    <string name="chat_schedule_proposal_reject">Reject</string>
+    <string name="chat_schedule_proposal_reuse_session">Reuses this chat</string>
+    <string name="chat_schedule_proposal_overlap_queue">Queue overlap</string>
+    <string name="chat_schedule_proposal_misfire_run_once">Run if missed</string>
+    <string name="chat_schedule_proposal_max_run">Max %1$d min</string>
 
     <!-- Extension widgets -->
     <string name="chat_widget_open">Open widget</string>

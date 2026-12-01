@@ -23,7 +23,7 @@ Implements the asynchronous JSONL agent daemon (`oopbot --mode rpc`) used by the
 - **Defer Settlement & Auto-Wakeup Serialization:** Background task completion wakeups (`trigger_background_wakeup`) and queued prompts (`steering_queue`, `follow_up_queue`, `wakeup_queue`) MUST respect `defer_settled` and never start overlapping LLM turns.
 - **Background Wakeup Queue Isolation & Ghost-Wakeup Gate:** System background wakeups MUST stay in `wakeup_queue` (NEVER pushed to user `steering_queue`/`follow_up_queue`, NEVER emitted in `queue_update`, and NEVER returned by `clear_queue` so they cannot leak into Android's `STEERING` card). Dismissed task IDs MUST be recorded in `dismissed_bg_wakeups` via `dismiss_background_wakeups` (and cleared on `abort` / `background: stop`) to suppress delayed/race ghost wakeups, guarded by `gate_*` tests in `src/interfaces/rpc/tests/queues_wakeup.rs`.
 - **Output Sink Routing:** All protocol output MUST pass through `RpcRuntime::send_line` / `send_channel` so TCP host wrappers (`OUTPUT_SINK`) and test harnesses capture frames cleanly. Any unit test overriding `OUTPUT_SINK` MUST hold `output_sink_test_mutex()`.
-- **Non-Blocking UI & Approval Cleanup:** Interactive dialog futures (`request_ui_dialog`) and tool approvals (`PendingApprovals`) MUST clean up map entries on timeout/drop (`PendingUiRequestGuard`) so orphaned requests cannot leak memory or wedge turns.
+- **Non-Blocking UI, Approval & Schedule Proposal Cleanup:** Interactive dialog futures (`request_ui_dialog`), tool approvals (`PendingApprovals`), and schedule proposals (`PendingScheduleRequests` / `request_schedule_proposal` over `oopbot_channel` topic `"schedules"`) MUST resolve on the stdin reader fast-path in `dispatch.rs` (with non-stdin fallback in `session_ops.rs`), clear all pending maps on EOF/read error, and clean up map entries on timeout/drop (`PendingUiRequestGuard`, `PendingScheduleRequestGuard` emitting `kind: "cancel"` after releasing its mutex) so orphaned requests cannot leak memory, wedge turns, or leave zombie cards on Android.
 - **Config & Auth Security:** `auth.json` entries MUST be written atomically with restrictive permissions (`0o600`) via `src/config/store.rs`, and JSONL session files MUST preserve valid parent/leaf chains (`active_branch_entries`).
 - **Session Context Resilience Gates:**
   - Mid-turn LLM errors after tool execution or steer injection MUST commit partial `history` in `AgentHarness` and retry via `continue_turn_cancellable` without duplicating the initial user prompt (`gate_mid_turn_tool_and_steer_context_preserved_across_http_retry`).
@@ -33,7 +33,7 @@ Implements the asynchronous JSONL agent daemon (`oopbot --mode rpc`) used by the
 
 ## Work Guidance
 - Keep JSON field names in camelCase matching Android Kotlin deserializers (`sessionFile`, `sessionId`, `isStreaming`, `isCompacting`, `extension_ui_request`, `oopbot_channel`).
-- Install plugin callbacks (`BackgroundPlugin` completion notifier, `InteractPlugin` notify/ask handlers) via `Arc::downgrade` in `install_plugin_callbacks` to avoid `Arc<RpcRuntime>` reference cycles.
+- Install plugin callbacks (`BackgroundPlugin` completion notifier, `InteractPlugin` notify/ask handlers, `SchedulePlugin` proposal handler) via `Arc::downgrade` in `install_plugin_callbacks` to avoid `Arc<RpcRuntime>` reference cycles.
 
 ## Verification
 - `cargo test --locked interfaces::rpc:: -- --test-threads=2`

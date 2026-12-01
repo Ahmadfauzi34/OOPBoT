@@ -11,8 +11,9 @@ use crate::common::BoxError;
 use crate::config::ModelCatalog;
 use crate::llm::{LlmClient, DEFAULT_GEMINI_BASE_URL};
 use crate::plugins::{
-    BackgroundPlugin, InteractPlugin, PluginRegistry, UiDialogAnswer, UiDialogKind,
-    UiDialogRequest,
+    BackgroundPlugin, InteractPlugin, PluginRegistry, SchedulePlugin, ScheduleProposal,
+    ScheduleProposalResult, UiDialogAnswer, UiDialogKind, UiDialogRequest,
+    DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS,
 };
 use crate::tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -24,6 +25,8 @@ use std::sync::{Arc, Mutex};
 
 pub type PendingUiRequests =
     Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<UiDialogAnswer>>>>;
+pub type PendingScheduleRequests =
+    Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<ScheduleProposalResult>>>>;
 pub(super) type ResumeTx = tokio::sync::mpsc::UnboundedSender<(
     QueuedPrompt,
     tokio::sync::watch::Receiver<bool>,
@@ -121,6 +124,74 @@ impl Drop for PendingUiRequestGuard {
             }
         }
     }
+}
+
+struct PendingScheduleRequestGuard {
+    pending: PendingScheduleRequests,
+    req_id: String,
+    active: bool,
+}
+
+impl Drop for PendingScheduleRequestGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let removed = {
+                let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                map.remove(&self.req_id).is_some()
+            };
+            if removed {
+                RpcRuntime::send_channel(
+                    "schedules",
+                    json!({
+                        "kind": "cancel",
+                        "requestId": self.req_id,
+                    }),
+                );
+            }
+        }
+    }
+}
+
+pub(super) fn parse_schedule_channel_response(
+    data: &Value,
+) -> Option<(String, ScheduleProposalResult)> {
+    if data["kind"].as_str() != Some("response") {
+        return None;
+    }
+    let req_id = data["requestId"]
+        .as_str()
+        .or_else(|| data["request_id"].as_str())
+        .unwrap_or_default()
+        .trim();
+    if req_id.is_empty() {
+        return None;
+    }
+    let status = data["status"].as_str().unwrap_or_default();
+    let result = match status {
+        "approved" => ScheduleProposalResult::Approved {
+            job_id: data["jobId"].as_str().unwrap_or_default().to_string(),
+            next_run_at: data["nextRunAt"].as_i64(),
+        },
+        "rejected" => ScheduleProposalResult::Rejected {
+            reason: data["error"]
+                .as_str()
+                .or_else(|| data["reason"].as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("User rejected the schedule proposal")
+                .to_string(),
+        },
+        "invalid" => ScheduleProposalResult::Invalid {
+            error: data["error"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Invalid schedule proposal")
+                .to_string(),
+        },
+        other => ScheduleProposalResult::Invalid {
+            error: format!("Unexpected schedule response status: '{}'", other),
+        },
+    };
+    Some((req_id.to_string(), result))
 }
 
 pub(super) struct ResumeTxSlotGuard {
@@ -242,7 +313,9 @@ pub struct RpcRuntime {
     pub ui_state: Arc<Mutex<RpcUiState>>,
     pub pending_approvals: PendingApprovals,
     pub pending_ui_requests: PendingUiRequests,
+    pub pending_schedule_requests: PendingScheduleRequests,
     pub(super) ui_req_counter: AtomicU64,
+    pub(super) schedule_req_counter: AtomicU64,
     pub(super) resume_tx_slot: Arc<Mutex<Option<ResumeTx>>>,
     pub(super) defer_settled: Arc<AtomicBool>,
     pub(super) mutable: Mutex<RpcMutableState>,
@@ -365,6 +438,8 @@ impl RpcRuntime {
 
         let pending_approvals: PendingApprovals = Arc::new(Mutex::new(HashMap::new()));
         let pending_ui_requests: PendingUiRequests = Arc::new(Mutex::new(HashMap::new()));
+        let pending_schedule_requests: PendingScheduleRequests =
+            Arc::new(Mutex::new(HashMap::new()));
         let ui_state = Arc::new(Mutex::new(RpcUiState::from_loaded_session(loaded)));
         let defer_settled = Arc::new(AtomicBool::new(false));
 
@@ -428,7 +503,9 @@ impl RpcRuntime {
             ui_state,
             pending_approvals,
             pending_ui_requests,
+            pending_schedule_requests,
             ui_req_counter: AtomicU64::new(1),
+            schedule_req_counter: AtomicU64::new(1),
             resume_tx_slot: Arc::new(Mutex::new(None)),
             defer_settled,
             mutable: Mutex::new(mutable),
@@ -496,6 +573,25 @@ impl RpcRuntime {
                             return Err("Runtime RPC sudah dihentikan".to_string());
                         };
                         rt.request_ui_dialog(req).await
+                    })
+                }));
+            }
+        }
+
+        if let Some(plugin) = self.plugins.get_plugin("oopbot-schedules") {
+            if let Some(schedules) = plugin
+                .as_any()
+                .and_then(|a| a.downcast_ref::<SchedulePlugin>())
+            {
+                schedules.set_runtime_cwd(self.cwd.clone());
+                let weak_rt = Arc::downgrade(self);
+                schedules.set_propose_handler(Arc::new(move |proposal: ScheduleProposal| {
+                    let weak_rt = weak_rt.clone();
+                    Box::pin(async move {
+                        let Some(rt) = weak_rt.upgrade() else {
+                            return Err("Runtime RPC sudah dihentikan".to_string());
+                        };
+                        rt.request_schedule_proposal(proposal).await
                     })
                 }));
             }
@@ -586,6 +682,83 @@ impl RpcRuntime {
                 Err("Koneksi UI terputus saat menunggu jawaban user".to_string())
             }
             Err(_) => Ok(UiDialogAnswer::TimedOut),
+        }
+    }
+
+    pub(super) async fn request_schedule_proposal(
+        &self,
+        proposal: ScheduleProposal,
+    ) -> Result<ScheduleProposalResult, String> {
+        self.request_schedule_proposal_with_timeout(
+            proposal,
+            std::time::Duration::from_millis(DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS),
+        )
+        .await
+    }
+
+    pub(super) async fn request_schedule_proposal_with_timeout(
+        &self,
+        proposal: ScheduleProposal,
+        timeout: std::time::Duration,
+    ) -> Result<ScheduleProposalResult, String> {
+        let id_num = self.schedule_req_counter.fetch_add(1, Ordering::SeqCst);
+        let req_id = format!("sched-{}", id_num);
+        let (tx, rx) = tokio::sync::oneshot::channel::<ScheduleProposalResult>();
+
+        {
+            let mut pending = self
+                .pending_schedule_requests
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            pending.insert(req_id.clone(), tx);
+        }
+        let mut guard = PendingScheduleRequestGuard {
+            pending: Arc::clone(&self.pending_schedule_requests),
+            req_id: req_id.clone(),
+            active: true,
+        };
+
+        let timeout_ms = timeout.as_millis().min(u64::MAX as u128) as u64;
+        Self::send_channel(
+            "schedules",
+            json!({
+                "kind": "propose",
+                "requestId": req_id,
+                "timeout": timeout_ms,
+                "proposal": proposal.to_wire_json(),
+            }),
+        );
+
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(result)) => {
+                guard.active = false;
+                Ok(result)
+            }
+            Ok(Err(_)) => {
+                guard.active = false;
+                Err("Koneksi UI terputus saat menunggu persetujuan jadwal".to_string())
+            }
+            Err(_) => Ok(ScheduleProposalResult::Rejected {
+                reason: "Timed out waiting for user approval".to_string(),
+            }),
+        }
+    }
+
+    pub(super) fn resolve_schedule_proposal(
+        &self,
+        request_id: &str,
+        result: ScheduleProposalResult,
+    ) -> bool {
+        let sender = self
+            .pending_schedule_requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(request_id);
+        if let Some(tx) = sender {
+            let _ = tx.send(result);
+            true
+        } else {
+            false
         }
     }
 

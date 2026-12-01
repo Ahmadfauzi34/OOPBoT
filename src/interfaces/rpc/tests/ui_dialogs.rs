@@ -716,3 +716,257 @@ async fn interact_notify_and_ask_user_roundtrip_and_abort_over_rpc() {
     mock_handle.abort();
 }
 
+struct OutputSinkGuard;
+
+impl OutputSinkGuard {
+    fn capture(raw: Arc<Mutex<Vec<u8>>>) -> Self {
+        struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+        impl io::Write for SharedBuf {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().write(buf)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.0.lock().unwrap().flush()
+            }
+        }
+        let output_buf = Arc::new(Mutex::new(
+            Box::new(SharedBuf(raw)) as Box<dyn io::Write + Send + Sync>
+        ));
+        set_output_sink(Some(output_buf));
+        Self
+    }
+}
+
+impl Drop for OutputSinkGuard {
+    fn drop(&mut self) {
+        set_output_sink(None);
+    }
+}
+
+#[tokio::test]
+async fn test_rpc_schedule_proposal_stdin_roundtrip_and_no_spurious_cancel() {
+    let _sink_guard = output_sink_test_mutex().lock().await;
+    let tmp = TempConfigGuard::new("oopbot_sched_roundtrip");
+    let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let _reset = OutputSinkGuard::capture(Arc::clone(&raw));
+
+    let server = RpcServer::new_in_dir_with_cwd(
+        tmp.path().to_path_buf(),
+        tmp.path().to_path_buf(),
+        None,
+        None,
+        vec!["oopbot-schedules".to_string()],
+    )
+    .unwrap();
+    assert!(server.plugins.is_active("oopbot-schedules"));
+
+    let proposal = crate::plugins::ScheduleProposal {
+        name: "Morning git check".into(),
+        prompt: "Check git status".into(),
+        kind: "cron".into(),
+        every_minutes: None,
+        expression: Some("0 8 * * *".into()),
+        trigger_at: None,
+        timezone: Some("Asia/Jakarta".into()),
+        cwd: None,
+        reuse_session: false,
+        overlap_policy: "skip".into(),
+        misfire_policy: "skip".into(),
+        max_run_minutes: 15,
+    };
+
+    // 1. Approved via handle_channel_message fallback (non-stdin unit test path)
+    let rt_clone = Arc::clone(&server.runtime);
+    let prop_clone = proposal.clone();
+    let fut = tokio::spawn(async move {
+        rt_clone
+            .request_schedule_proposal_with_timeout(
+                prop_clone,
+                std::time::Duration::from_secs(2),
+            )
+            .await
+    });
+
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        if !server.pending_schedule_requests.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    let req_id = server
+        .pending_schedule_requests
+        .lock()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    server.handle_channel_message(
+        "schedules",
+        &json!({
+            "kind": "response",
+            "requestId": req_id,
+            "status": "approved",
+            "jobId": "job-abc",
+            "nextRunAt": 1796198400000_i64,
+            "error": null
+        }),
+    );
+
+    let res = fut.await.unwrap().unwrap();
+    assert_eq!(
+        res,
+        crate::plugins::ScheduleProposalResult::Approved {
+            job_id: "job-abc".into(),
+            next_run_at: Some(1796198400000),
+        }
+    );
+    assert!(server.pending_schedule_requests.lock().unwrap().is_empty());
+
+    // Ensure propose frame was sent and NO cancel frame was emitted after normal response.
+    let output_str = String::from_utf8_lossy(&raw.lock().unwrap()).to_string();
+    let frames: Vec<Value> = output_str
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    assert!(frames.iter().any(|f| {
+        f["type"] == "oopbot_channel"
+            && f["topic"] == "schedules"
+            && f["data"]["kind"] == "propose"
+            && f["data"]["requestId"] == req_id
+            && f["data"]["proposal"]["name"] == "Morning git check"
+    }));
+    assert!(!frames.iter().any(|f| {
+        f["type"] == "oopbot_channel"
+            && f["topic"] == "schedules"
+            && f["data"]["kind"] == "cancel"
+    }));
+}
+
+#[tokio::test]
+async fn test_rpc_loop_schedules_channel_stdin_fast_path_and_eof_cleanup() {
+    let _sink_guard = output_sink_test_mutex().lock().await;
+    let tmp = TempConfigGuard::new("oopbot_sched_stdin");
+    let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let _reset = OutputSinkGuard::capture(Arc::clone(&raw));
+
+    let mut server = RpcServer::new_in_dir_with_cwd(
+        tmp.path().to_path_buf(),
+        tmp.path().to_path_buf(),
+        None,
+        None,
+        vec!["oopbot-schedules".to_string()],
+    )
+    .unwrap();
+
+    // Pre-insert two pending schedule requests: one answered on stdin (rejected), one orphaned until EOF.
+    let (tx_rej, rx_rej) = tokio::sync::oneshot::channel();
+    let (tx_eof, rx_eof) = tokio::sync::oneshot::channel();
+    {
+        let mut map = server.pending_schedule_requests.lock().unwrap();
+        map.insert("sched-rej".into(), tx_rej);
+        map.insert("sched-eof".into(), tx_eof);
+    }
+
+    let input = b"{\"type\":\"oopbot_channel\",\"topic\":\"schedules\",\"data\":{\"kind\":\"response\",\"requestId\":\"sched-rej\",\"status\":\"rejected\",\"error\":\"User clicked reject\"}}\n";
+    server.run_loop_with_input(Cursor::new(input)).await.unwrap();
+
+    assert_eq!(
+        rx_rej.await.unwrap(),
+        crate::plugins::ScheduleProposalResult::Rejected {
+            reason: "User clicked reject".into()
+        }
+    );
+    // EOF must clear remaining pending_schedule_requests so waiter receives Err (dropped sender).
+    assert!(rx_eof.await.is_err());
+    assert!(server.pending_schedule_requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_rpc_schedule_proposal_timeout_and_abort_emit_cancel_once() {
+    let _sink_guard = output_sink_test_mutex().lock().await;
+    let tmp = TempConfigGuard::new("oopbot_sched_cancel");
+    let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let _reset = OutputSinkGuard::capture(Arc::clone(&raw));
+
+    let server = RpcServer::new_in_dir_with_cwd(
+        tmp.path().to_path_buf(),
+        tmp.path().to_path_buf(),
+        None,
+        None,
+        vec!["schedules".to_string()],
+    )
+    .unwrap();
+
+    let proposal = crate::plugins::ScheduleProposal {
+        name: "Timeout test".into(),
+        prompt: "Ping".into(),
+        kind: "interval".into(),
+        every_minutes: Some(15),
+        expression: None,
+        trigger_at: None,
+        timezone: None,
+        cwd: None,
+        reuse_session: false,
+        overlap_policy: "skip".into(),
+        misfire_policy: "skip".into(),
+        max_run_minutes: 10,
+    };
+
+    // 1. Timeout -> returns Rejected AND Drop emits exactly one cancel frame.
+    let res = server
+        .request_schedule_proposal_with_timeout(
+            proposal.clone(),
+            std::time::Duration::from_millis(30),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        res,
+        crate::plugins::ScheduleProposalResult::Rejected { .. }
+    ));
+    assert!(server.pending_schedule_requests.lock().unwrap().is_empty());
+
+    // 2. External abort (drop future) -> Drop removes pending entry AND emits cancel frame.
+    let rt_clone = Arc::clone(&server.runtime);
+    let handle = tokio::spawn(async move {
+        let _ = rt_clone
+            .request_schedule_proposal_with_timeout(
+                proposal,
+                std::time::Duration::from_secs(30),
+            )
+            .await;
+    });
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        if !server.pending_schedule_requests.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    let aborted_req_id = server
+        .pending_schedule_requests
+        .lock()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    handle.abort();
+    let _ = handle.await;
+
+    assert!(server.pending_schedule_requests.lock().unwrap().is_empty());
+
+    let output_str = String::from_utf8_lossy(&raw.lock().unwrap()).to_string();
+    let cancel_ids: Vec<String> = output_str
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|f| {
+            f["type"] == "oopbot_channel"
+                && f["topic"] == "schedules"
+                && f["data"]["kind"] == "cancel"
+        })
+        .filter_map(|f| f["data"]["requestId"].as_str().map(String::from))
+        .collect();
+    assert_eq!(cancel_ids.len(), 2);
+    assert!(cancel_ids.contains(&aborted_req_id));
+}

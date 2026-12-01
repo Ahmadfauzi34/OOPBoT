@@ -417,6 +417,11 @@ impl RpcRuntime {
                     }
                 }
             }
+            "schedules" => {
+                if let Some((req_id, result)) = super::parse_schedule_channel_response(data) {
+                    self.resolve_schedule_proposal(&req_id, result);
+                }
+            }
             _ => {}
         }
     }

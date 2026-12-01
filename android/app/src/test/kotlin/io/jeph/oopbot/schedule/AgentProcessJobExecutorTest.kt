@@ -335,6 +335,8 @@ class AgentProcessJobExecutorTest {
     var onPrompt: suspend (String) -> String = { "started" }
     var aborted = false
     var stoppedBackground = false
+    var activeSuppressionLeases = 0
+    var maxSuppressionLeases = 0
 
     fun appendItem(item: TimelineItem) {
       val current = timelineState.value
@@ -363,5 +365,30 @@ class AgentProcessJobExecutorTest {
     override suspend fun stopBackgroundTasks() {
       stoppedBackground = true
     }
+
+    override fun suppressScheduleProposals(): AutoCloseable {
+      activeSuppressionLeases++
+      if (activeSuppressionLeases > maxSuppressionLeases) maxSuppressionLeases = activeSuppressionLeases
+      return AutoCloseable { activeSuppressionLeases-- }
+    }
+  }
+
+  @Test
+  fun holdsAndReleasesScheduleProposalSuppressionLeaseAcrossRunAndCancel() = runTest {
+    val session = FakeAgentSession(initialState = AgentProcessState.Ready)
+    var leasesDuringPrompt = 0
+    session.onPrompt = {
+      leasesDuringPrompt = session.activeSuppressionLeases
+      session.appendItem(TimelineItem.User(key = "u1", text = "hi", images = emptyList(), timestamp = 1L))
+      session.appendItem(TimelineItem.AssistantText(key = "a1", markdown = "ok", streaming = false, timestamp = 2L))
+      session.settleRun()
+      "started"
+    }
+    val executor = AgentProcessJobExecutor(FakeAgentOpener(session), errorText = ::formatCause)
+    val result = executor.execute(sampleJob()) {}
+    assertEquals(ScheduleRunStatus.Succeeded, result.status)
+    assertEquals(1, leasesDuringPrompt)
+    assertEquals(1, session.maxSuppressionLeases)
+    assertEquals(0, session.activeSuppressionLeases)
   }
 }
