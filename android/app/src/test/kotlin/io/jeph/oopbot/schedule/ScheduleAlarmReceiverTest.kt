@@ -4,6 +4,8 @@ import android.app.AlarmManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import io.jeph.oopbot.OopbotApplication
 import io.jeph.oopbot.agent.AgentService
@@ -12,6 +14,7 @@ import io.jeph.oopbot.agent.StubResourcesShadow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -21,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
@@ -38,6 +42,7 @@ class ScheduleAlarmReceiverTest {
     app = ApplicationProvider.getApplicationContext()
     app.graph.preferences.setSetupComplete(false)
     app.graph.preferences.setBackgroundStandby(false)
+    app.graph.preferences.setExactScheduleAlarms(false)
     runBlocking {
       app.graph.scheduleRepository.ensureInitialized()
       for (job in app.graph.scheduleRepository.jobs.value) {
@@ -57,6 +62,8 @@ class ScheduleAlarmReceiverTest {
     }
     app.graph.preferences.setSetupComplete(false)
     app.graph.preferences.setBackgroundStandby(false)
+    app.graph.preferences.setExactScheduleAlarms(false)
+    ShadowAlarmManager.setCanScheduleExactAlarms(false)
     ShadowLooper.idleMainLooper()
   }
 
@@ -132,6 +139,46 @@ class ScheduleAlarmReceiverTest {
     receiver.onReceive(app, Intent(Intent.ACTION_TIME_CHANGED))
     awaitUntil { shadowAlarm.peekNextScheduledAlarm() != null }
     assertNotNull(shadowAlarm.peekNextScheduledAlarm())
+  }
+
+  @Test
+  fun exactAlarmPermissionBroadcastRearmsWakeAlarmWhenOptedIn() {
+    val futureTrigger = System.currentTimeMillis() + 60 * 60_000L
+    app.graph.preferences.setExactScheduleAlarms(true)
+    ShadowAlarmManager.setCanScheduleExactAlarms(false)
+    runBlocking {
+      app.graph.scheduleRepository.createJob(
+        NewScheduledJob(
+          name = "Exact job",
+          cwd = "/w/app",
+          prompt = "Check status",
+          spec = ScheduleSpec.Once(futureTrigger),
+          timezone = "UTC",
+        ),
+      )
+    }
+    val alarmManager = app.getSystemService(AlarmManager::class.java)
+    val shadowAlarm = Shadows.shadowOf(alarmManager)
+    assertFalse(app.graph.alarmScheduler.canScheduleExactAlarms())
+    shadowAlarm.scheduledAlarms.clear()
+
+    ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    assertTrue(app.graph.alarmScheduler.canScheduleExactAlarms())
+    val receiver = ScheduleAlarmReceiver()
+    receiver.onReceive(app, Intent(AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED))
+
+    awaitUntil { shadowAlarm.peekNextScheduledAlarm() != null }
+    assertEquals(futureTrigger, shadowAlarm.peekNextScheduledAlarm()?.triggerAtMs)
+  }
+
+  @Test
+  fun exactAlarmSettingsIntentTargetsPackageOnlyOnApi31Plus() {
+    val intent = exactAlarmSettingsIntent(app, sdkInt = Build.VERSION_CODES.S)
+    assertNotNull(intent)
+    assertEquals(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, intent?.action)
+    assertEquals("package:${app.packageName}", intent?.dataString)
+
+    assertNull(exactAlarmSettingsIntent(app, sdkInt = Build.VERSION_CODES.R))
   }
 
   private fun awaitUntil(timeoutMillis: Long = 3_000L, predicate: () -> Boolean) {

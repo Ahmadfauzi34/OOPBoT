@@ -1,11 +1,14 @@
 package io.jeph.oopbot.schedule
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
+import androidx.core.net.toUri
 
 /** Low-level alarm driver abstracted for deterministic unit testing. */
 internal interface AlarmDriver {
@@ -81,3 +84,12 @@ private class AndroidAlarmDriver(private val context: Context) : AlarmDriver {
     const val ALARM_REQUEST_CODE = 40
   }
 }
+
+/** Returns the system "Alarms & reminders" request intent on Android 12+ (API 31+), or null on older versions. */
+@SuppressLint("InlinedApi")
+internal fun exactAlarmSettingsIntent(context: Context, sdkInt: Int = Build.VERSION.SDK_INT): Intent? =
+  if (sdkInt >= Build.VERSION_CODES.S) {
+    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri())
+  } else {
+    null
+  }

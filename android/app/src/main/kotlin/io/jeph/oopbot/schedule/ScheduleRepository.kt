@@ -299,7 +299,8 @@ internal class ScheduleRepository(
     return timezone to normalizedSpec
   }
 
-  private suspend fun resyncAlarm() = mutex.withLock {
+  /** Re-syncs the wake alarm (exact vs inexact) without recomputing `nextRunAt` values. */
+  suspend fun resyncAlarm() = mutex.withLock {
     ensureInitializedLocked()
     withContext(ioDispatcher) {
       alarmScheduler.sync(store.nextTriggerAt(), preferExactAlarms.value)
