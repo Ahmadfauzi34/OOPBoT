@@ -144,9 +144,12 @@ private fun proposalBadges(proposal: ScheduleProposalUi): List<String> = buildLi
   if (proposal.timezone != ZoneId.systemDefault().id) {
     add(proposal.timezone)
   }
-  if (proposal.reuseSession) {
-    add(stringResource(R.string.chat_schedule_proposal_reuse_session))
+  val targetBadgeRes = if (proposal.reuseSession) {
+    R.string.chat_schedule_proposal_reuse_session
+  } else {
+    R.string.chat_schedule_proposal_new_chat
   }
+  add(stringResource(targetBadgeRes))
   if (OverlapPolicy.fromWire(proposal.overlapPolicy) == OverlapPolicy.Queue) {
     add(stringResource(R.string.chat_schedule_proposal_overlap_queue))
   }

@@ -195,6 +195,7 @@
     <string name="chat_schedule_proposal_allow">Allow</string>
     <string name="chat_schedule_proposal_reject">Reject</string>
     <string name="chat_schedule_proposal_reuse_session">Reuses this chat</string>
+    <string name="chat_schedule_proposal_new_chat">New chat</string>
     <string name="chat_schedule_proposal_overlap_queue">Queue overlap</string>
     <string name="chat_schedule_proposal_misfire_run_once">Run if missed</string>
     <string name="chat_schedule_proposal_max_run">Max %1$d min</string>
