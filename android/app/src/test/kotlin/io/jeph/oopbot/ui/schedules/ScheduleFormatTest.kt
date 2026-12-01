@@ -52,4 +52,12 @@ class ScheduleFormatTest {
     assertEquals("Jun 3, 2026", ScheduleFormat.formatDate(sameYear, utc, Locale.US))
     assertEquals("09:15", ScheduleFormat.formatClock(sameYear, utc, Locale.US))
   }
+
+  @Test
+  fun appendsNonLocalCronTimezoneSuffixOnlyWhenDifferentFromDisplayZone() {
+    val jakarta = ZoneId.of("Asia/Jakarta")
+    assertEquals("Daily at 08:00 (UTC)", ScheduleFormat.formatCronZoneSuffix("Daily at 08:00", "UTC", jakarta))
+    assertEquals("Daily at 08:00", ScheduleFormat.formatCronZoneSuffix("Daily at 08:00", "Asia/Jakarta", jakarta))
+    assertEquals("Daily at 08:00", ScheduleFormat.formatCronZoneSuffix("Daily at 08:00", "", jakarta))
+  }
 }

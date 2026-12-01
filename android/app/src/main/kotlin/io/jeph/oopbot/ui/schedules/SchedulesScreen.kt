@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.data.OopbotSqlException
 import io.jeph.oopbot.schedule.AlarmScheduler
 import io.jeph.oopbot.schedule.OverlapPolicy
 import io.jeph.oopbot.schedule.RunNowOutcome
@@ -68,8 +69,12 @@ import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val MINUTE_MILLIS = 60_000L
 
 @Immutable
 private data class ScheduleEnvironmentHealth(
@@ -105,6 +110,7 @@ internal fun SchedulesScreen(
   val folders = rememberFolderNames()
   val snackbar = remember { SnackbarStackState() }
   val scope = rememberCoroutineScope()
+  val nowMillis = rememberMinuteClockMillis()
   val health = rememberEnvironmentHealth(context, graph.alarmScheduler)
   val exactTiming = ExactTimingControls(
     status = ExactAlarmStatus.evaluate(preferExact, health.canScheduleExact),
@@ -134,14 +140,7 @@ internal fun SchedulesScreen(
         },
       )
       if (hydrated || jobs.isNotEmpty()) {
-        SchedulesBody(
-          jobs = jobs,
-          folders = folders,
-          health = health,
-          hasActiveJobs = jobs.any { it.enabled },
-          exactTiming = exactTiming,
-          actions = actions,
-        )
+        SchedulesBody(jobs, folders, health, nowMillis, exactTiming, actions)
       }
     }
     SnackbarStack(
@@ -156,14 +155,11 @@ private fun SchedulesBody(
   jobs: List<ScheduledJob>,
   folders: FolderNames,
   health: ScheduleEnvironmentHealth,
-  hasActiveJobs: Boolean,
+  nowMillis: Long,
   exactTiming: ExactTimingControls,
   actions: ScheduleListActions,
 ) {
-  if (jobs.isEmpty()) {
-    EmptySchedulesView(onAdd = actions.onAdd)
-    return
-  }
+  val hasActiveJobs = jobs.any { it.enabled }
   val spacing = OopbotTokens.Spacing
   LazyColumn(
     modifier = Modifier.fillMaxSize().navigationBarsPadding(),
@@ -188,24 +184,25 @@ private fun SchedulesBody(
           icon = R.drawable.ic_lucide_info,
           title = stringResource(R.string.schedules_play_banner_title),
           body = stringResource(R.string.schedules_play_banner_body),
-          actionLabel = null,
-          onAction = null,
         )
       }
     }
-    items(items = jobs, key = { it.id }, contentType = { "schedule" }) { job ->
-      ScheduleJobCard(
-        job = job,
-        workspaceName = folders.name(job.cwd),
-        onOpenRuns = { actions.onOpenRuns(job.id) },
-        onEdit = { actions.onEdit(job.id) },
-        onToggle = { enabled -> actions.onToggle(job, enabled) },
-        onRunNow = { actions.onRunNow(job) },
-      )
+    if (jobs.isEmpty()) {
+      item(key = "empty-schedules", contentType = "empty") { EmptySchedulesView(onAdd = actions.onAdd) }
+    } else {
+      items(items = jobs, key = { it.id }, contentType = { "schedule" }) { job ->
+        ScheduleJobCard(
+          job = job,
+          workspaceName = folders.name(job.cwd),
+          nowMillis = nowMillis,
+          onOpenRuns = { actions.onOpenRuns(job.id) },
+          onEdit = { actions.onEdit(job.id) },
+          onToggle = { enabled -> actions.onToggle(job, enabled) },
+          onRunNow = { actions.onRunNow(job) },
+        )
+      }
     }
-    item(key = "exact-timing", contentType = "exact-timing") {
-      ExactTimingSection(controls = exactTiming)
-    }
+    item(key = "exact-timing", contentType = "exact-timing") { ExactTimingSection(controls = exactTiming) }
   }
 }
 
@@ -213,40 +210,44 @@ private fun SchedulesBody(
 private fun EmptySchedulesView(onAdd: () -> Unit) {
   val colors = oopbotColors
   val spacing = OopbotTokens.Spacing
-  Box(
-    modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(spacing.s24),
-    contentAlignment = Alignment.Center,
+  Column(
+    modifier = SettingsItemWidth
+      .clip(RoundedCornerShape(OopbotTokens.Radius.xl))
+      .background(colors.surface1)
+      .padding(spacing.s24),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(spacing.s12),
   ) {
-    Column(
-      modifier = SettingsItemWidth,
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(spacing.s12),
+    Box(
+      modifier = Modifier.size(48.dp).clip(CircleShape).background(colors.surface2),
+      contentAlignment = Alignment.Center,
     ) {
-      Box(
-        modifier = Modifier.size(48.dp).clip(CircleShape).background(colors.surface1),
-        contentAlignment = Alignment.Center,
-      ) {
-        LucideIcon(icon = R.drawable.ic_lucide_bell, contentDescription = null, tint = colors.foregroundMuted)
-      }
-      Text(
-        text = stringResource(R.string.schedules_empty_title),
-        color = colors.foreground,
-        fontSize = OopbotTokens.FontSize.lg,
-        fontWeight = FontWeight.SemiBold,
-      )
-      Text(
-        text = stringResource(R.string.schedules_empty_body),
-        color = colors.foregroundMuted,
-        fontSize = OopbotTokens.FontSize.sm,
-      )
-      Spacer(modifier = Modifier.height(spacing.s4))
-      SmallButton(label = stringResource(R.string.schedules_add), onClick = onAdd)
+      LucideIcon(icon = R.drawable.ic_lucide_bell, contentDescription = null, tint = colors.foregroundMuted)
     }
+    Text(
+      text = stringResource(R.string.schedules_empty_title),
+      color = colors.foreground,
+      fontSize = OopbotTokens.FontSize.lg,
+      fontWeight = FontWeight.SemiBold,
+    )
+    Text(
+      text = stringResource(R.string.schedules_empty_body),
+      color = colors.foregroundMuted,
+      fontSize = OopbotTokens.FontSize.sm,
+    )
+    Spacer(modifier = Modifier.height(spacing.s4))
+    SmallButton(label = stringResource(R.string.schedules_add), onClick = onAdd)
   }
 }
 
 @Composable
-private fun ContextualBanner(icon: Int, title: String, body: String, actionLabel: String?, onAction: (() -> Unit)?) {
+private fun ContextualBanner(
+  icon: Int,
+  title: String,
+  body: String,
+  actionLabel: String? = null,
+  onAction: (() -> Unit)? = null,
+) {
   val colors = oopbotColors
   val spacing = OopbotTokens.Spacing
   Row(
@@ -284,6 +285,7 @@ private fun ContextualBanner(icon: Int, title: String, body: String, actionLabel
 private fun ScheduleJobCard(
   job: ScheduledJob,
   workspaceName: String,
+  nowMillis: Long,
   onOpenRuns: () -> Unit,
   onEdit: () -> Unit,
   onToggle: (Boolean) -> Unit,
@@ -292,11 +294,10 @@ private fun ScheduleJobCard(
   val context = LocalContext.current
   val colors = oopbotColors
   val spacing = OopbotTokens.Spacing
-  val now = System.currentTimeMillis()
   val zone = ZoneId.systemDefault()
-  val specSummary = ScheduleFormat.formatSpec(job.spec, context.resources, now, zone)
+  val specSummary = ScheduleFormat.formatSpec(job.spec, context.resources, nowMillis, zone)
   val nextLabel = if (job.enabled && job.nextRunAt != null) {
-    stringResource(R.string.schedules_next_short, ScheduleFormat.formatTimestamp(job.nextRunAt, now, zone))
+    stringResource(R.string.schedules_next_short, ScheduleFormat.formatTimestamp(job.nextRunAt, nowMillis, zone))
   } else {
     stringResource(R.string.schedules_paused)
   }
@@ -402,6 +403,19 @@ internal fun ScheduleStatusChip(status: ScheduleRunStatus) {
   }
 }
 
+/** Wall-clock millis updated once per minute boundary so relative schedule times and Once expiry stay fresh. */
+@Composable
+internal fun rememberMinuteClockMillis(): Long {
+  val now by produceState(initialValue = System.currentTimeMillis()) {
+    while (true) {
+      val current = System.currentTimeMillis()
+      value = current
+      delay(MINUTE_MILLIS - (current % MINUTE_MILLIS))
+    }
+  }
+  return now
+}
+
 internal suspend fun toggleScheduleEnabled(
   context: Context,
   graph: AppGraph,
@@ -410,7 +424,18 @@ internal suspend fun toggleScheduleEnabled(
   enabled: Boolean,
   onEdit: (String) -> Unit,
 ) {
-  val updated = graph.scheduleRepository.setEnabled(job.id, enabled)
+  val result = graph.scope.async(Dispatchers.IO) {
+    try {
+      Result.success(graph.scheduleRepository.setEnabled(job.id, enabled))
+    } catch (error: OopbotSqlException) {
+      Result.failure(error)
+    }
+  }.await()
+  if (result.isFailure) {
+    snackbar.show(context.getString(R.string.schedules_action_failed))
+    return
+  }
+  val updated = result.getOrNull()
   if (enabled && updated != null && !updated.enabled) {
     val openEditor = snackbar.show(
       message = context.getString(R.string.schedules_once_past_hint),
@@ -439,6 +464,7 @@ internal suspend fun runScheduleNow(
 private fun rememberEnvironmentHealth(context: Context, alarmScheduler: AlarmScheduler): ScheduleEnvironmentHealth {
   val settled = LocalTransitionSettled.current
   val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val initialCanExact = remember(alarmScheduler) { alarmScheduler.canScheduleExactAlarms() }
   var resumeTick by remember { mutableIntStateOf(0) }
   DisposableEffect(lifecycle) {
     val observer = LifecycleEventObserver { _, event ->
@@ -447,7 +473,8 @@ private fun rememberEnvironmentHealth(context: Context, alarmScheduler: AlarmSch
     lifecycle.addObserver(observer)
     onDispose { lifecycle.removeObserver(observer) }
   }
-  val state by produceState(ScheduleEnvironmentHealth(), context, alarmScheduler, settled, resumeTick) {
+  val initial = remember(initialCanExact) { ScheduleEnvironmentHealth(canScheduleExact = initialCanExact) }
+  val state by produceState(initial, context, alarmScheduler, settled, resumeTick) {
     if (!settled) return@produceState
     value = withContext(Dispatchers.IO) {
       val power = context.getSystemService(PowerManager::class.java)

@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,8 @@ import io.jeph.oopbot.ui.theme.OopbotFonts
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
 import java.time.ZoneId
+
+private const val SECONDS_PER_MINUTE = 60
 
 @Composable
 internal fun TaskEditorSection(
@@ -80,7 +83,7 @@ internal fun TaskEditorSection(
       shape = SettingsFieldShape,
       colors = settingsFieldColors(),
     )
-    if (draft.reusableSessionPath != null) {
+    if (draft.canReuseSession) {
       SettingsSection(title = null) {
         SettingsRow(
           title = stringResource(R.string.schedule_editor_session_reuse),
@@ -194,6 +197,7 @@ private fun IntervalEditorFields(draft: ScheduleDraft, onChange: (ScheduleDraft)
     1440 to R.string.schedule_preset_24h,
   )
   val currentMinutes = draft.intervalMinutesText.trim().toIntOrNull()
+  val isInvalid = !draft.isIntervalValid
   Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
     Row(
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -215,13 +219,28 @@ private fun IntervalEditorFields(draft: ScheduleDraft, onChange: (ScheduleDraft)
       modifier = Modifier.fillMaxWidth(),
       label = { Text(stringResource(R.string.schedule_editor_interval_minutes_label)) },
       singleLine = true,
+      isError = isInvalid,
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
       shape = SettingsFieldShape,
       colors = settingsFieldColors(),
     )
-    SettingsCaption(text = stringResource(R.string.schedule_editor_interval_caption))
+    if (isInvalid) {
+      SettingsCaption(
+        text = stringResource(R.string.schedule_error_interval_bounds),
+        color = oopbotColors.destructive,
+      )
+    } else {
+      SettingsCaption(text = stringResource(R.string.schedule_editor_interval_caption))
+    }
   }
 }
+
+private val CRON_PRESETS = listOf(
+  "0 * * * *" to R.string.schedule_preset_hourly,
+  "0 8 * * *" to R.string.schedule_preset_daily_8,
+  "0 9 * * 1-5" to R.string.schedule_preset_weekdays_9,
+  "0 9 * * 1" to R.string.schedule_preset_weekly_mon,
+)
 
 @Composable
 private fun CronEditorFields(
@@ -232,12 +251,6 @@ private fun CronEditorFields(
 ) {
   val spacing = OopbotTokens.Spacing
   val effectiveZone = draft.effectiveCronZone(zoneId)
-  val presets = listOf(
-    "0 * * * *" to R.string.schedule_preset_hourly,
-    "0 8 * * *" to R.string.schedule_preset_daily_8,
-    "0 9 * * 1-5" to R.string.schedule_preset_weekdays_9,
-    "0 9 * * 1" to R.string.schedule_preset_weekly_mon,
-  )
   val preview = remember(draft.cronExpression, nowMillis, effectiveZone) {
     ScheduleDraft.previewCron(draft.cronExpression, nowMillis, effectiveZone)
   }
@@ -246,7 +259,7 @@ private fun CronEditorFields(
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(spacing.s8),
     ) {
-      presets.forEach { (expr, labelRes) ->
+      CRON_PRESETS.forEach { (expr, labelRes) ->
         PresetChip(
           label = stringResource(labelRes),
           selected = draft.cronExpression.trim() == expr,
@@ -267,6 +280,13 @@ private fun CronEditorFields(
       colors = settingsFieldColors(),
     )
     SettingsCaption(text = stringResource(R.string.schedule_editor_cron_caption, effectiveZone.id))
+    if (effectiveZone.id != zoneId.id) {
+      PresetChip(
+        label = stringResource(R.string.schedule_editor_cron_use_local_zone, zoneId.id),
+        selected = false,
+        onClick = { onChange(draft.withDeviceCronZone(zoneId)) },
+      )
+    }
     when (preview) {
       is CronPreviewState.Invalid -> SettingsCaption(
         text = stringResource(R.string.schedule_error_cron_invalid, preview.detail),
@@ -294,7 +314,7 @@ private fun CronUpcomingPreview(upcomingMillis: List<Long>, nowMillis: Long, zon
 
 @Composable
 internal fun AdvancedEditorSection(draft: ScheduleDraft, onChange: (ScheduleDraft) -> Unit) {
-  var expanded by remember { mutableStateOf(false) }
+  var expanded by rememberSaveable { mutableStateOf(false) }
   val maxRunOptions = listOf(
     300 to R.string.schedule_editor_max_run_5m,
     900 to R.string.schedule_editor_max_run_15m,
@@ -381,6 +401,7 @@ private fun <T> PolicySegmentRow(
 @Composable
 private fun MaxRunRow(selectedSeconds: Int, options: List<Pair<Int, Int>>, onSelect: (Int) -> Unit) {
   val spacing = OopbotTokens.Spacing
+  val isCustom = options.none { it.first == selectedSeconds }
   Column(
     modifier = Modifier.fillMaxWidth().padding(spacing.s16),
     verticalArrangement = Arrangement.spacedBy(spacing.s8),
@@ -395,6 +416,14 @@ private fun MaxRunRow(selectedSeconds: Int, options: List<Pair<Int, Int>>, onSel
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(spacing.s8),
     ) {
+      if (isCustom) {
+        val customMinutes = (selectedSeconds / SECONDS_PER_MINUTE).coerceAtLeast(1)
+        PresetChip(
+          label = stringResource(R.string.schedule_editor_max_run_custom, customMinutes),
+          selected = true,
+          onClick = { onSelect(selectedSeconds) },
+        )
+      }
       options.forEach { (seconds, labelRes) ->
         PresetChip(
           label = stringResource(labelRes),

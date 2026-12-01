@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.data.OopbotSqlException
 import io.jeph.oopbot.schedule.ScheduledJob
 import io.jeph.oopbot.ui.chat.ConfirmDialog
 import io.jeph.oopbot.ui.components.LucideIcon
@@ -36,6 +37,8 @@ import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
 import java.time.DateTimeException
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /** Create (`jobId == null`) or edit (`jobId != null`) a persistent [ScheduledJob]. */
@@ -52,7 +55,7 @@ internal fun ScheduleEditorScreen(jobId: String?, onBack: () -> Unit, onSaved: (
   val title = stringResource(
     if (jobId == null) R.string.schedule_editor_new_title else R.string.schedule_editor_edit_title,
   )
-  val nowMillis = System.currentTimeMillis()
+  val nowMillis = rememberMinuteClockMillis()
   val canSave = !state.saving && state.draft.validate(nowMillis, zoneId) == null
 
   SettingsPage(title = title, onBack = onBack, snackbar = snackbar) {
@@ -80,14 +83,29 @@ internal fun ScheduleEditorScreen(jobId: String?, onBack: () -> Unit, onSaved: (
       job = targetToDelete,
       onConfirm = {
         state.confirmDelete = false
-        scope.launch {
-          graph.scheduleRepository.deleteJob(targetToDelete.id)
-          onDeleted()
-        }
+        scope.launch { deleteScheduleJob(context, graph, snackbar, targetToDelete.id, onDeleted) }
       },
       onDismiss = { state.confirmDelete = false },
     )
   }
+}
+
+private suspend fun deleteScheduleJob(
+  context: Context,
+  graph: AppGraph,
+  snackbar: SnackbarStackState,
+  jobId: String,
+  onDeleted: () -> Unit,
+) {
+  val deleted = graph.scope.async(Dispatchers.IO) {
+    try {
+      graph.scheduleRepository.deleteJob(jobId)
+      true
+    } catch (_: OopbotSqlException) {
+      false
+    }
+  }.await()
+  if (deleted) onDeleted() else snackbar.show(context.getString(R.string.schedules_action_failed))
 }
 
 @Stable
@@ -132,7 +150,8 @@ private class ScheduleEditorState(
     }
     saving = true
     saveError = null
-    when (val outcome = persistDraft(graph, existingJob, draft, currentNow, zoneId)) {
+    val fallbackError = context.getString(R.string.schedule_editor_save_failed)
+    when (val outcome = persistDraft(graph, existingJob, draft, currentNow, zoneId, fallbackError)) {
       PersistOutcome.Saved -> onSaved()
 
       PersistOutcome.AlreadyDeleted -> {
@@ -258,19 +277,24 @@ private suspend fun persistDraft(
   draft: ScheduleDraft,
   nowMillis: Long,
   zoneId: ZoneId,
-): PersistOutcome = try {
-  if (existing == null) {
-    graph.scheduleRepository.createJob(draft.toNewJob(nowMillis, zoneId))
-    PersistOutcome.Saved
-  } else {
-    val updated = graph.scheduleRepository.updateJob(draft.applyTo(existing, nowMillis, zoneId))
-    if (updated == null) PersistOutcome.AlreadyDeleted else PersistOutcome.Saved
+  fallbackError: String,
+): PersistOutcome = graph.scope.async(Dispatchers.IO) {
+  try {
+    if (existing == null) {
+      graph.scheduleRepository.createJob(draft.toNewJob(nowMillis, zoneId))
+      PersistOutcome.Saved
+    } else {
+      val updated = graph.scheduleRepository.updateJob(draft.applyTo(existing, nowMillis, zoneId))
+      if (updated == null) PersistOutcome.AlreadyDeleted else PersistOutcome.Saved
+    }
+  } catch (error: IllegalArgumentException) {
+    PersistOutcome.Failed(error.message?.takeIf { it.isNotBlank() } ?: fallbackError)
+  } catch (error: DateTimeException) {
+    PersistOutcome.Failed(error.message?.takeIf { it.isNotBlank() } ?: fallbackError)
+  } catch (error: OopbotSqlException) {
+    PersistOutcome.Failed(error.message?.takeIf { it.isNotBlank() } ?: fallbackError)
   }
-} catch (error: IllegalArgumentException) {
-  PersistOutcome.Failed(error.message.orEmpty())
-} catch (error: DateTimeException) {
-  PersistOutcome.Failed(error.message.orEmpty())
-}
+}.await()
 
 private fun formatDraftError(context: Context, error: ScheduleDraftError): String = when (error) {
   ScheduleDraftError.NameBlank -> context.getString(R.string.schedule_error_name_blank)
