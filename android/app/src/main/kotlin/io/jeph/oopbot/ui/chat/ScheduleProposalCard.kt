@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -71,10 +72,11 @@ private fun ScheduleProposalDetails(proposal: ScheduleProposalUi) {
   val spacing = OopbotTokens.Spacing
   val folders = rememberFolderNames()
   val zone = runCatching { ZoneId.of(proposal.timezone) }.getOrElse { ZoneId.systemDefault() }
+  val nowMillis = remember(proposal) { System.currentTimeMillis() }
   val formattedSpec = ScheduleFormat.formatProposalSpec(
     proposal = proposal,
     resources = context.resources,
-    nowMillis = System.currentTimeMillis(),
+    nowMillis = nowMillis,
     zoneId = zone,
   )
   val subtitle = formattedSpec + stringResource(R.string.separator_dot) + folders.name(proposal.cwd)
@@ -139,6 +141,9 @@ private fun ScheduleProposalSummaryBox(proposal: ScheduleProposalUi, subtitle: S
 
 @Composable
 private fun proposalBadges(proposal: ScheduleProposalUi): List<String> = buildList {
+  if (proposal.timezone != ZoneId.systemDefault().id) {
+    add(proposal.timezone)
+  }
   if (proposal.reuseSession) {
     add(stringResource(R.string.chat_schedule_proposal_reuse_session))
   }

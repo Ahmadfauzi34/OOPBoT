@@ -21,15 +21,17 @@ import io.jeph.oopbot.schedule.ScheduleProposalApprover
 import io.jeph.oopbot.schedule.ScheduleProposalParseResult
 import io.jeph.oopbot.schedule.ScheduleProposalParser
 import java.io.IOException
-import java.time.DateTimeException
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.delay
@@ -144,7 +146,10 @@ internal class AgentProcess(
     }
   }
 
-  private data class PendingScheduleProposal(val proposal: ParsedScheduleProposal, val timerJob: Job?)
+  private class PendingScheduleProposal(val connection: Connection, val proposal: ParsedScheduleProposal) {
+    @Volatile
+    var timerJob: Job? = null
+  }
 
   private val job = SupervisorJob(scope.coroutineContext[Job])
   private val processScope = CoroutineScope(scope.coroutineContext + job)
@@ -531,7 +536,6 @@ internal class AgentProcess(
     }
   }
 
-  @Suppress("ReturnCount")
   private suspend fun respondScheduleProposal(
     requestId: String,
     pending: PendingScheduleProposal,
@@ -539,59 +543,80 @@ internal class AgentProcess(
   ): Boolean {
     pending.timerJob?.cancel()
     timeline.dismissDialog(requestId)
-    if (connection?.channel == null) return false
+    if (pending.connection.closing || connection !== pending.connection) return false
+    return processScope.async {
+      executeScheduleDecision(requestId, pending, answer)
+    }.await()
+  }
 
+  @Suppress("ReturnCount", "TooGenericExceptionCaught")
+  private suspend fun executeScheduleDecision(
+    requestId: String,
+    pending: PendingScheduleProposal,
+    answer: UiAnswer,
+  ): Boolean {
+    val target = pending.connection
     if (answer !is UiAnswer.Confirmed || !answer.confirmed) {
       val reason = if (answer == UiAnswer.Cancelled) {
         "Schedule proposal cancelled"
       } else {
         "User rejected the schedule proposal"
       }
-      return sendScheduleResponse(requestId, status = "rejected", error = reason)
+      return sendScheduleResponse(target, requestId, status = "rejected", error = reason)
     }
 
     val approver = scheduleApprover
-      ?: return sendScheduleResponse(requestId, status = "invalid", error = "Scheduling is unavailable")
-    val approvalNow = scheduleClock()
+      ?: return sendScheduleResponse(target, requestId, status = "invalid", error = "Scheduling is unavailable")
     val built = pending.proposal.toNewScheduledJob(
-      approvalNowMillis = approvalNow,
+      approvalNowMillis = scheduleClock(),
       activeSessionFile = sessionFileState.value,
     )
     if (built is ScheduleJobBuildResult.Invalid) {
-      return sendScheduleResponse(requestId, status = "invalid", error = built.error)
+      return sendScheduleResponse(target, requestId, status = "invalid", error = built.error)
     }
     val draft = (built as ScheduleJobBuildResult.Ready).draft
     val created = try {
       approver.createJob(draft)
-    } catch (error: IllegalArgumentException) {
-      return sendScheduleResponse(requestId, status = "invalid", error = error.message ?: "Invalid schedule")
-    } catch (error: DateTimeException) {
-      return sendScheduleResponse(requestId, status = "invalid", error = error.message ?: "Invalid schedule timezone")
-    }
-    if (!created.enabled || created.nextRunAt == null) {
-      approver.deleteJob(created.id)
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: Exception) {
       return sendScheduleResponse(
-        requestId,
+        targetConnection = target,
+        requestId = requestId,
         status = "invalid",
-        error = "Scheduled trigger is no longer in the future",
+        error = error.message ?: "Failed to save schedule",
       )
     }
-    return sendScheduleResponse(
-      requestId = requestId,
-      status = "approved",
-      jobId = created.id,
-      nextRunAt = created.nextRunAt,
-    )
+    return withContext(NonCancellable) {
+      if (!created.enabled || created.nextRunAt == null) {
+        runCatching { approver.deleteJob(created.id) }
+        sendScheduleResponse(
+          targetConnection = target,
+          requestId = requestId,
+          status = "invalid",
+          error = "Scheduled trigger is no longer in the future",
+        )
+      } else {
+        sendScheduleResponse(
+          targetConnection = target,
+          requestId = requestId,
+          status = "approved",
+          jobId = created.id,
+          nextRunAt = created.nextRunAt,
+        )
+      }
+    }
   }
 
   private suspend fun sendScheduleResponse(
+    targetConnection: Connection,
     requestId: String,
     status: String,
     jobId: String? = null,
     nextRunAt: Long? = null,
     error: String? = null,
   ): Boolean {
-    val channel = connection?.channel ?: return false
+    if (targetConnection.closing || connection !== targetConnection) return false
     val data = JSONObject()
       .put("kind", "response")
       .put("requestId", requestId)
@@ -604,7 +629,7 @@ internal class AgentProcess(
       .put("topic", SCHEDULES_TOPIC)
       .put("data", data)
     return try {
-      channel.sendLine(line.toString())
+      targetConnection.channel.sendLine(line.toString())
       true
     } catch (_: IOException) {
       false
@@ -849,7 +874,7 @@ internal class AgentProcess(
       HostProtocol.isExit(type) -> current.exit = line
 
       // A line from a connection already replaced can't tell what the current Pi runs.
-      HostProtocol.isChannel(type) -> if (connection === current) onChannel(line)
+      HostProtocol.isChannel(type) -> if (connection === current) onChannel(current, line)
 
       HostProtocol.isResult(type) -> HostRejected.from(line)?.let { rejection ->
         current.rejection = rejection
@@ -861,7 +886,7 @@ internal class AgentProcess(
   }
 
   /** A message from one of OOPBoT's bundled extensions; topics the app doesn't know are left alone. */
-  private fun onChannel(line: JSONObject) {
+  private fun onChannel(current: Connection, line: JSONObject) {
     val data = line.optJSONObject("data") ?: return
     when (line.optString("topic")) {
       BACKGROUND_TOPIC -> backgroundTasksState.value = data.optInt("active")
@@ -877,7 +902,7 @@ internal class AgentProcess(
 
       RemoteOutages.TOPIC -> remoteOutages.onMessage(data)
 
-      SCHEDULES_TOPIC -> handleScheduleChannel(data)
+      SCHEDULES_TOPIC -> handleScheduleChannel(current, data)
     }
   }
 
@@ -897,32 +922,35 @@ internal class AgentProcess(
     }
   }
 
-  private fun handleScheduleChannel(data: JSONObject) {
+  private fun handleScheduleChannel(current: Connection, data: JSONObject) {
     val requestId = (data.opt("requestId") as? String)?.trim().orEmpty()
     if (requestId.isEmpty()) return
     when (data.optString("kind")) {
       "cancel" -> {
-        pendingScheduleProposals.remove(requestId)?.timerJob?.cancel()
-        timeline.dismissDialog(requestId)
+        val existing = pendingScheduleProposals[requestId] ?: return
+        if (existing.connection === current && pendingScheduleProposals.remove(requestId, existing)) {
+          existing.timerJob?.cancel()
+          timeline.dismissDialog(requestId)
+        }
       }
 
-      "propose" -> handleScheduleProposal(requestId, data)
+      "propose" -> handleScheduleProposal(current, requestId, data)
     }
   }
 
   @Suppress("ReturnCount")
-  private fun handleScheduleProposal(requestId: String, data: JSONObject) {
+  private fun handleScheduleProposal(current: Connection, requestId: String, data: JSONObject) {
     if (scheduledRunSuppressionCount.get() > 0) {
-      rejectScheduleProposalAsync(requestId, "Schedule proposals are disabled during automated scheduled runs")
+      rejectScheduleProposalAsync(current, requestId, "Schedule proposals are disabled during automated scheduled runs")
       return
     }
     if (scheduleApprover == null) {
-      rejectScheduleProposalAsync(requestId, "Scheduling is unavailable")
+      rejectScheduleProposalAsync(current, requestId, "Scheduling is unavailable")
       return
     }
     val proposalJson = data.optJSONObject("proposal")
     if (proposalJson == null) {
-      rejectScheduleProposalAsync(requestId, "Missing schedule proposal payload")
+      rejectScheduleProposalAsync(current, requestId, "Missing schedule proposal payload")
       return
     }
     val now = scheduleClock()
@@ -935,33 +963,37 @@ internal class AgentProcess(
       systemZoneId = zone,
     )
     if (parsed is ScheduleProposalParseResult.Invalid) {
-      rejectScheduleProposalAsync(requestId, parsed.error)
+      rejectScheduleProposalAsync(current, requestId, parsed.error)
       return
     }
     val proposal = (parsed as ScheduleProposalParseResult.Valid).proposal
     val timeoutMillis = (data.opt("timeout") as? Number)?.toLong()?.takeIf { it > 0L }
-    enqueueScheduleProposal(requestId, proposal, timeoutMillis, now, zone)
+    enqueueScheduleProposal(current, requestId, proposal, timeoutMillis, now, zone)
   }
 
-  private fun rejectScheduleProposalAsync(requestId: String, error: String) {
+  private fun rejectScheduleProposalAsync(current: Connection, requestId: String, error: String) {
     processScope.launch {
-      sendScheduleResponse(requestId = requestId, status = "invalid", error = error)
+      sendScheduleResponse(targetConnection = current, requestId = requestId, status = "invalid", error = error)
     }
   }
 
   private fun enqueueScheduleProposal(
+    current: Connection,
     requestId: String,
     proposal: ParsedScheduleProposal,
     timeoutMillis: Long?,
     nowMillis: Long,
     zone: ZoneId,
   ) {
+    if (current.closing || connection !== current) return
+    val entry = PendingScheduleProposal(current, proposal)
     val timerJob = timeoutMillis?.let { waitMillis ->
       processScope.launch {
         delay(waitMillis)
-        if (pendingScheduleProposals.remove(requestId) != null) {
+        if (pendingScheduleProposals.remove(requestId, entry)) {
           timeline.dismissDialog(requestId)
           sendScheduleResponse(
+            targetConnection = current,
             requestId = requestId,
             status = "rejected",
             error = "Timed out waiting for user approval",
@@ -969,7 +1001,8 @@ internal class AgentProcess(
         }
       }
     }
-    pendingScheduleProposals.put(requestId, PendingScheduleProposal(proposal, timerJob))?.timerJob?.cancel()
+    entry.timerJob = timerJob
+    pendingScheduleProposals.put(requestId, entry)?.timerJob?.cancel()
     timeline.enqueueDialog(
       ExtensionUiRequest(
         id = requestId,
@@ -983,6 +1016,14 @@ internal class AgentProcess(
         scheduleProposal = proposal.toUiModel(),
       ),
     )
+    if (current.closing || connection !== current) {
+      pendingScheduleProposals.remove(requestId, entry)
+      timerJob?.cancel()
+      val active = pendingScheduleProposals[requestId]
+      if (active == null || active === entry) {
+        timeline.dismissDialog(requestId)
+      }
+    }
   }
 
   /** Forgets what the last connection's Pi said about its subagents, noting when the active ones were cut off. */

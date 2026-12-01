@@ -451,6 +451,22 @@ impl Tool for ProposeScheduleTool {
         })
     }
 
+    fn preview(&self, args: &Value) -> String {
+        let kind = args["kind"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("schedule");
+        let name = args["name"].as_str().map(str::trim).unwrap_or("");
+        if name.is_empty() {
+            format!("propose_schedule ({})", kind)
+        } else {
+            let truncated: String = name.chars().take(60).collect();
+            let suffix = if name.chars().count() > 60 { "..." } else { "" };
+            format!("propose_schedule ({}): {}{}", kind, truncated, suffix)
+        }
+    }
+
     async fn execute(&self, args: &Value) -> Result<Value, String> {
         let runtime_cwd = self.state.runtime_cwd();
         let proposal = parse_proposal_args(args, runtime_cwd.as_ref())?;
@@ -633,5 +649,26 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err, "Invalid cron expression");
+    }
+
+    #[test]
+    fn preview_formats_concise_kind_and_name() {
+        let plugin = SchedulePlugin::new();
+        let mut reg = ToolRegistry::new();
+        plugin.register_tools(&mut reg);
+        let tool = reg.get("propose_schedule").unwrap();
+
+        assert_eq!(
+            tool.preview(&json!({"kind": "cron", "name": "Morning check"})),
+            "propose_schedule (cron): Morning check"
+        );
+        assert_eq!(
+            tool.preview(&json!({"kind": "interval"})),
+            "propose_schedule (interval)"
+        );
+        let long_name = "a".repeat(80);
+        let truncated = tool.preview(&json!({"kind": "once", "name": long_name}));
+        assert!(truncated.starts_with("propose_schedule (once): "));
+        assert!(truncated.ends_with("..."));
     }
 }

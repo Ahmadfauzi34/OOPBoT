@@ -41,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -169,6 +170,44 @@ class AgentProcessScheduleProposalTest {
     assertTrue(fixture.process.respondUi("sched-6", UiAnswer.Cancelled))
     awaitUntil { findScheduleResponse(fixture.inbound, "sched-6") != null }
     assertEquals("rejected", findScheduleResponse(fixture.inbound, "sched-6")?.optString("status"))
+  }
+
+  @Test
+  fun approvalSurvivesUiScopeCancelAndUnexpectedPersistenceErrorRepliesInvalid() = runBlocking {
+    val fixture = createFixture()
+    val entered = CompletableDeferred<Unit>()
+    val gate = CompletableDeferred<Unit>()
+    fixture.approver.beforeCreate = {
+      entered.complete(Unit)
+      gate.await()
+    }
+
+    // 1. User taps Allow on a UI scope that is cancelled mid-persist (e.g., screen navigation).
+    sendPropose(fixture.peer, "sched-nav", sampleCronJson("Survive nav", "0 7 * * *"))
+    awaitUntil { fixture.process.timeline.state.value.pendingUi?.id == "sched-nav" }
+
+    val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val uiJob = uiScope.launch { fixture.process.respondUi("sched-nav", UiAnswer.Confirmed(true)) }
+    awaitUntil { entered.isCompleted }
+    uiScope.cancel()
+    awaitUntil { uiJob.isCompleted }
+    fixture.approver.beforeCreate = null
+    gate.complete(Unit)
+
+    awaitUntil { findScheduleResponse(fixture.inbound, "sched-nav") != null }
+    val approved = requireNotNull(findScheduleResponse(fixture.inbound, "sched-nav"))
+    assertEquals("approved", approved.optString("status"))
+    assertEquals(1, fixture.approver.jobs.size)
+
+    // 2. Unexpected persistence error still replies invalid instead of hanging Rust until timeout.
+    fixture.approver.failNextWith = IllegalStateException("database is locked")
+    sendPropose(fixture.peer, "sched-err", sampleCronJson("DB error", "0 8 * * *"))
+    awaitUntil { fixture.process.timeline.state.value.pendingUi?.id == "sched-err" }
+    assertTrue(fixture.process.respondUi("sched-err", UiAnswer.Confirmed(true)))
+    awaitUntil { findScheduleResponse(fixture.inbound, "sched-err") != null }
+    val errResp = requireNotNull(findScheduleResponse(fixture.inbound, "sched-err"))
+    assertEquals("invalid", errResp.optString("status"))
+    assertTrue(errResp.optString("error").contains("database is locked"))
   }
 
   private suspend fun createFixture(): Fixture {
@@ -360,7 +399,18 @@ class AgentProcessScheduleProposalTest {
   private class FakeScheduleApprover(private val clock: () -> Long) : ScheduleProposalApprover {
     val jobs = ConcurrentHashMap<String, ScheduledJob>()
 
+    @Volatile
+    var beforeCreate: (suspend () -> Unit)? = null
+
+    @Volatile
+    var failNextWith: RuntimeException? = null
+
     override suspend fun createJob(draft: NewScheduledJob): ScheduledJob {
+      beforeCreate?.invoke()
+      failNextWith?.let { error ->
+        failNextWith = null
+        throw error
+      }
       val now = clock()
       ScheduleCalculator.validate(draft.spec, draft.timezone)
       val nextRunAt = if (draft.enabled) ScheduleCalculator.nextTriggerAfter(draft.spec, now) else null
