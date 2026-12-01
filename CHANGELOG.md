@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.24] - 2026-12-01
+
+### Added
+- **Agent-Driven Scheduling (`propose_schedule` + `ScheduleProposalCard`, Phase 2D — #71):**
+  - Added built-in Rust `SchedulePlugin` (`oopbot-schedules`) with Gemini-compatible `propose_schedule` tool, `Tool::preview()`, CLI fallback error, and `oopbot_channel` topic `"schedules"` (`propose` / `response` / `cancel`) RPC bridge with RAII `PendingScheduleRequestGuard` cancellation.
+  - Added Android `ScheduleProposalParser`, `ScheduleProposalCard` approval dialog above the chat composer (with non-local timezone badge, deferred `Interval` anchoring at Allow time, approval-time `Once` expiry verification, and workspace/session guardrails), `processScope` + `NonCancellable` connection-bound approval delivery, and ref-counted `suppressScheduleProposals()` lease during headless scheduled runs.
+- **Persistent Agent Scheduler, UI & Exact Timing (Phases 2A–2C — #66, #68, #69, #70):**
+  - Added KeepAlive-gated background Termux RPC launch bridge (`ProcessLaunchOptions`, `AgentProcess.promoteToBackground()`, `HostClient` background launch authorization).
+  - Added SQLite-backed persistent scheduler core (`ScheduleDbStore`, `ScheduleCalculator`, `ScheduleRepository`, `AlarmScheduler`, `ScheduleRunner`, `AgentProcessJobExecutor`) supporting interval, cron, and one-shot jobs with overlap/misfire policies, boot recovery, and per-run timeouts.
+  - Added Schedules management screen, job editor, run history UI, and opt-in Exact timing (`SCHEDULE_EXACT_ALARM`) toggle in Settings.
+- **3-State Standby Foreground Mode & Smart WakeLock (#65):**
+  - Split `AgentService` / `KeepAlive` into `Active` (foreground + partial wake lock) and `Standby` (foreground with zero wake lock) modes with `StandbyBootReceiver` auto-restore.
+
+### Performance
+- **Fast-Path Git Diff & Persistent `ExplorerCache` (#64):** Added persistent explorer cache and uncommitted git diff fast-path across Android Explorer and native Termux host.
+
 ## [0.5.23] - 2026-11-26
 
 ### Performance & Reliability

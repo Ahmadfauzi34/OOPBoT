@@ -7,6 +7,7 @@ import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.agent.KeepAlive
 import io.jeph.oopbot.agent.KeepAliveMode
 import io.jeph.oopbot.agent.StubResourcesShadow
+import io.jeph.oopbot.termux.TermuxSetup
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -80,7 +81,7 @@ class HostClientBackgroundLaunchTest {
     val clientSocket = Socket("127.0.0.1", server.localPort).also { closables += it }
     acceptThread.join(2_000)
     val peerSocket = runBlocking { withTimeout(2_000) { accepted.await() } }.also { closables += it }
-    val hello = JSONObject().put("mode", mode).put("oopbotVersion", "0.5.23")
+    val hello = JSONObject().put("mode", mode).put("oopbotVersion", TermuxSetup.DEFAULT_OOPBOT_VERSION)
     val channel = HostChannel(clientSocket, LineReader(clientSocket.getInputStream()), hello, scope)
     closables += AutoCloseable { channel.close() }
     return LoopbackPair(channel, BufferedReader(InputStreamReader(peerSocket.getInputStream())), peerSocket)
