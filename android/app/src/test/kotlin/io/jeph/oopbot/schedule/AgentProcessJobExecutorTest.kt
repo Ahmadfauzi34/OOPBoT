@@ -415,7 +415,8 @@ class AgentProcessJobExecutorTest {
 
     executor.execute(sampleJob()) {}
     val wrapped = captured.single()
-    assertTrue(wrapped.startsWith("[Scheduled: Test job]\n"))
+    assertTrue(wrapped.startsWith("[Scheduled: Nightly]\n"))
+    assertTrue(wrapped.contains("- Trigger: interval (every 60m · UTC)\n"))
     assertTrue(wrapped.contains("Automated scheduled run"))
     assertEquals("Run checks", ScheduledPromptEnvelope.parse(wrapped)?.prompt)
 
