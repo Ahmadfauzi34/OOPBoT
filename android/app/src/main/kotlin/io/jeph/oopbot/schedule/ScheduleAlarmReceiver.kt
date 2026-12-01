@@ -1,5 +1,7 @@
 package io.jeph.oopbot.schedule
 
+import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -12,10 +14,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
- * Receives wake alarms from [AlarmScheduler] and system clock/boot broadcasts to re-arm schedules.
+ * Receives wake alarms from [AlarmScheduler] and system clock/boot/permission broadcasts to re-arm schedules.
  *
  * Disabled by default in `AndroidManifest.xml` and dynamically enabled via [follow] only when at least one enabled
- * schedule exists, so reboot/time broadcasts never cold-start OOPBoT for users without active schedules.
+ * schedule exists, so reboot/time/permission broadcasts never cold-start OOPBoT for users without active schedules.
  */
 class ScheduleAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
@@ -46,6 +48,17 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
         }
       }
 
+      ACTION_EXACT_ALARM_STATE_CHANGED -> {
+        val pendingResult = goAsync()
+        graph.scope.launch(Dispatchers.IO) {
+          try {
+            graph.scheduleRepository.resyncAlarm()
+          } finally {
+            pendingResult?.finish()
+          }
+        }
+      }
+
       Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
         val timezoneChanged = action == Intent.ACTION_TIMEZONE_CHANGED
         val pendingResult = goAsync()
@@ -63,10 +76,15 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
   companion object {
     const val ACTION_RUN_DUE = "io.jeph.oopbot.action.RUN_DUE_SCHEDULES"
 
+    @SuppressLint("InlinedApi")
+    private const val ACTION_EXACT_ALARM_STATE_CHANGED =
+      AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+
     private val HANDLED_ACTIONS = setOf(
       ACTION_RUN_DUE,
       Intent.ACTION_BOOT_COMPLETED,
       Intent.ACTION_MY_PACKAGE_REPLACED,
+      ACTION_EXACT_ALARM_STATE_CHANGED,
       Intent.ACTION_TIME_CHANGED,
       Intent.ACTION_TIMEZONE_CHANGED,
     )

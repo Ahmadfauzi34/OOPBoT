@@ -125,4 +125,13 @@
     <string name="schedule_runs_enabled">Enabled</string>
     <string name="schedule_runs_empty">No runs recorded yet.</string>
     <string name="schedule_runs_missing">This schedule was deleted.</string>
+
+    <string name="schedules_exact_timing">Exact timing</string>
+    <string name="schedules_exact_timing_summary">Trigger on time instead of batching in Doze</string>
+    <string name="schedules_exact_permission_needed">Allow Alarms &amp; reminders in system settings so scheduled prompts aren\'t delayed.</string>
+    <string name="schedules_exact_open_settings">Open settings</string>
+    <string name="schedules_exact_settings_unavailable">Exact alarm settings aren\'t available on this device</string>
+    <string name="schedules_exact_caption_off">Off by default to save battery. Scheduled runs use inexact alarms and may arrive several minutes late.</string>
+    <string name="schedules_exact_caption_active">Uses exact Android alarms with a 5-minute misfire window.</string>
+    <string name="schedules_exact_caption_pending">Waiting for system permission; currently falling back to inexact alarms.</string>
 </resources>

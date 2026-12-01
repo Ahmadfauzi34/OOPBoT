@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.schedule.AlarmScheduler
 import io.jeph.oopbot.schedule.OverlapPolicy
 import io.jeph.oopbot.schedule.RunNowOutcome
 import io.jeph.oopbot.schedule.ScheduleRunStatus
@@ -71,7 +72,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Immutable
-private data class ScheduleEnvironmentHealth(val batteryOptimized: Boolean = false, val isPlayTermux: Boolean = false)
+private data class ScheduleEnvironmentHealth(
+  val batteryOptimized: Boolean = false,
+  val isPlayTermux: Boolean = false,
+  val canScheduleExact: Boolean = true,
+)
 
 @Immutable
 private data class ScheduleListActions(
@@ -96,10 +101,16 @@ internal fun SchedulesScreen(
   val graph = context.appGraph
   val jobs by graph.scheduleRepository.jobs.collectAsStateWithLifecycle()
   val hydrated by graph.scheduleRepository.hydrated.collectAsStateWithLifecycle()
+  val preferExact by graph.preferences.exactScheduleAlarms.collectAsStateWithLifecycle()
   val folders = rememberFolderNames()
   val snackbar = remember { SnackbarStackState() }
   val scope = rememberCoroutineScope()
-  val health = rememberEnvironmentHealth(context)
+  val health = rememberEnvironmentHealth(context, graph.alarmScheduler)
+  val exactTiming = ExactTimingControls(
+    status = ExactAlarmStatus.evaluate(preferExact, health.canScheduleExact),
+    onToggle = graph.preferences::setExactScheduleAlarms,
+    onOpenSettings = { openExactAlarmSettings(context, snackbar, scope) },
+  )
   val actions = ScheduleListActions(
     onAdd = onAdd,
     onEdit = onEdit,
@@ -123,7 +134,14 @@ internal fun SchedulesScreen(
         },
       )
       if (hydrated || jobs.isNotEmpty()) {
-        SchedulesBody(jobs, folders, health, hasActiveJobs = jobs.any { it.enabled }, actions = actions)
+        SchedulesBody(
+          jobs = jobs,
+          folders = folders,
+          health = health,
+          hasActiveJobs = jobs.any { it.enabled },
+          exactTiming = exactTiming,
+          actions = actions,
+        )
       }
     }
     SnackbarStack(
@@ -139,6 +157,7 @@ private fun SchedulesBody(
   folders: FolderNames,
   health: ScheduleEnvironmentHealth,
   hasActiveJobs: Boolean,
+  exactTiming: ExactTimingControls,
   actions: ScheduleListActions,
 ) {
   if (jobs.isEmpty()) {
@@ -183,6 +202,9 @@ private fun SchedulesBody(
         onToggle = { enabled -> actions.onToggle(job, enabled) },
         onRunNow = { actions.onRunNow(job) },
       )
+    }
+    item(key = "exact-timing", contentType = "exact-timing") {
+      ExactTimingSection(controls = exactTiming)
     }
   }
 }
@@ -414,7 +436,7 @@ internal suspend fun runScheduleNow(
 }
 
 @Composable
-private fun rememberEnvironmentHealth(context: Context): ScheduleEnvironmentHealth {
+private fun rememberEnvironmentHealth(context: Context, alarmScheduler: AlarmScheduler): ScheduleEnvironmentHealth {
   val settled = LocalTransitionSettled.current
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   var resumeTick by remember { mutableIntStateOf(0) }
@@ -425,7 +447,7 @@ private fun rememberEnvironmentHealth(context: Context): ScheduleEnvironmentHeal
     lifecycle.addObserver(observer)
     onDispose { lifecycle.removeObserver(observer) }
   }
-  val state by produceState(ScheduleEnvironmentHealth(), context, settled, resumeTick) {
+  val state by produceState(ScheduleEnvironmentHealth(), context, alarmScheduler, settled, resumeTick) {
     if (!settled) return@produceState
     value = withContext(Dispatchers.IO) {
       val power = context.getSystemService(PowerManager::class.java)
@@ -435,6 +457,7 @@ private fun rememberEnvironmentHealth(context: Context): ScheduleEnvironmentHeal
       ScheduleEnvironmentHealth(
         batteryOptimized = !appExempt || !termuxExempt,
         isPlayTermux = termuxStatus.isPlay,
+        canScheduleExact = alarmScheduler.canScheduleExactAlarms(),
       )
     }
   }
