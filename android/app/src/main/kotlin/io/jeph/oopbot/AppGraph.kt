@@ -177,7 +177,7 @@ internal class AppGraph(private val application: Application) {
           }
           // Reconcile alarm precision on foreground return in case SCHEDULE_EXACT_ALARM was revoked without killing
           // the process (Android only broadcasts permission grants, not revocations).
-          if (preferences.exactScheduleAlarms.value) {
+          if (preferences.exactScheduleAlarms.value && scheduleRepository.jobs.value.any { it.enabled }) {
             scope.launch(Dispatchers.IO) { scheduleRepository.resyncAlarm() }
           }
           // Events may have gone missing while OOPBoT was in the background.
