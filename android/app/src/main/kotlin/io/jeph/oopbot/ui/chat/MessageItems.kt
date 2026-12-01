@@ -46,6 +46,7 @@ import io.jeph.oopbot.agent.ImagePart
 import io.jeph.oopbot.agent.NoticeKind
 import io.jeph.oopbot.agent.TimelineItem
 import io.jeph.oopbot.agent.text
+import io.jeph.oopbot.schedule.ScheduledPromptEnvelope
 import io.jeph.oopbot.ui.components.CapsLabel
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.components.MarkdownCache
@@ -69,6 +70,7 @@ private const val PROMPT_LINES = 8
  * The user's message: a full-width card headed "You" and its time, with the copy button at the end of that line. Text
  * longer than [PROMPT_LINES] lines folds unless [expanded]; [onToggle] unfolds or folds it. Images always show whole.
  * A subagent's [task] is the first message of its transcript, which the main agent wrote, so it's headed as the task.
+ * Automated scheduled triggers wrapped by [ScheduledPromptEnvelope] render with a "Scheduled" header and clean prompt.
  */
 @Composable
 internal fun UserMessage(
@@ -79,6 +81,8 @@ internal fun UserMessage(
   task: Boolean = false,
 ) {
   val colors = oopbotColors
+  val scheduled = remember(item.text, task) { if (task) null else ScheduledPromptEnvelope.parse(item.text) }
+  val displayText = scheduled?.prompt ?: item.text
   Column(
     modifier = modifier
       .fillMaxWidth()
@@ -86,13 +90,13 @@ internal fun UserMessage(
       .background(colors.surface1)
       .padding(start = 14.dp, top = OopbotTokens.Spacing.s4, end = OopbotTokens.Spacing.s4, bottom = 11.dp),
   ) {
-    PromptHeader(item, task)
+    PromptHeader(item = item, task = task, scheduledName = scheduled?.scheduleName, copyText = displayText)
     Column(
       modifier = Modifier.padding(end = OopbotTokens.Spacing.s8),
       verticalArrangement = Arrangement.spacedBy(OopbotTokens.Spacing.s8),
     ) {
       if (item.images.isNotEmpty()) UserImages(item.images)
-      if (item.text.isNotEmpty()) {
+      if (displayText.isNotEmpty()) {
         FoldedContent(
           PROMPT_LINES,
           slackLines = 0,
@@ -102,7 +106,7 @@ internal fun UserMessage(
           onToggle = onToggle,
         ) {
           SelectionContainer {
-            Text(text = item.text, color = colors.foreground, fontSize = 14.5.sp, lineHeight = PROMPT_LINE_HEIGHT)
+            Text(text = displayText, color = colors.foreground, fontSize = 14.5.sp, lineHeight = PROMPT_LINE_HEIGHT)
           }
         }
       }
@@ -111,27 +115,37 @@ internal fun UserMessage(
 }
 
 @Composable
-private fun PromptHeader(item: TimelineItem.User, task: Boolean) {
+private fun PromptHeader(item: TimelineItem.User, task: Boolean, scheduledName: String?, copyText: String) {
   val colors = oopbotColors
   val context = LocalContext.current
   val time = remember(item.timestamp, context) { DateFormat.getTimeFormat(context).format(Date(item.timestamp)) }
+  val dot = stringResource(R.string.separator_dot)
+  val meta = when {
+    task -> dot + stringResource(R.string.subagent_task_from)
+    scheduledName != null -> dot + scheduledName + dot + time
+    else -> dot + time
+  }
   Row(modifier = Modifier.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-    if (task) {
-      CapsLabel(stringResource(R.string.subagent_task), colors.extension, fontWeight = FontWeight.SemiBold)
-    } else {
-      CapsLabel(stringResource(R.string.chat_you), colors.accent, fontWeight = FontWeight.SemiBold)
+    when {
+      task -> CapsLabel(stringResource(R.string.subagent_task), colors.extension, fontWeight = FontWeight.SemiBold)
+
+      scheduledName != null ->
+        CapsLabel(stringResource(R.string.chat_scheduled), colors.extension, fontWeight = FontWeight.SemiBold)
+
+      else -> CapsLabel(stringResource(R.string.chat_you), colors.accent, fontWeight = FontWeight.SemiBold)
     }
     Text(
-      text = stringResource(R.string.separator_dot) + if (task) stringResource(R.string.subagent_task_from) else time,
+      text = meta,
       modifier = Modifier.weight(1f),
       color = colors.foregroundMuted,
       fontSize = 10.5.sp,
       fontWeight = FontWeight.Medium,
       maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
     )
-    if (item.text.isNotEmpty()) {
+    if (copyText.isNotEmpty()) {
       CopyButton(
-        text = item.text,
+        text = copyText,
         contentDescription = stringResource(R.string.chat_copy_message),
         tint = colors.foregroundMuted,
         iconSize = OopbotTokens.IconSize.sm,

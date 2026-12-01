@@ -55,6 +55,7 @@ internal class AgentProcessJobExecutor(
   private val errorText: (ErrorCause) -> String,
   private val connectTimeoutMillis: Long = CONNECT_TIMEOUT_MILLIS,
   private val turnStartGraceMillis: Long = TURN_START_GRACE_MILLIS,
+  private val clock: () -> Long = System::currentTimeMillis,
 ) : ScheduledJobExecutor {
   constructor(registry: AgentRegistry<AgentProcess>, context: Context) : this(
     opener = RegistryAgentOpener(registry),
@@ -107,8 +108,9 @@ internal class AgentProcessJobExecutor(
 
     val runsBefore = session.completedRuns
     val prePromptItemKeys = session.timelineState.value.items.mapTo(HashSet()) { it.key }
+    val outgoingPrompt = ScheduledPromptEnvelope.format(job, clock())
     val disposition = try {
-      session.prompt(job.prompt)
+      session.prompt(outgoingPrompt)
     } catch (error: RpcError) {
       return JobExecutionResult(
         status = ScheduleRunStatus.Failed,
