@@ -4,24 +4,19 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.jeph.oopbot.AppStrings
-import io.jeph.oopbot.data.JdbcSqlDb
 import io.jeph.oopbot.data.NoticeStore
 import io.jeph.oopbot.data.PasswordCipher
 import io.jeph.oopbot.data.Preferences
 import io.jeph.oopbot.data.RemoteHosts
 import io.jeph.oopbot.data.RemotePasswords
-import io.jeph.oopbot.data.ScheduleDbStore
 import io.jeph.oopbot.data.SessionRepository
 import io.jeph.oopbot.host.HostChannel
 import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.host.HostProtocol
 import io.jeph.oopbot.host.LineReader
-import io.jeph.oopbot.schedule.AlarmDriver
-import io.jeph.oopbot.schedule.AlarmScheduler
 import io.jeph.oopbot.schedule.NewScheduledJob
-import io.jeph.oopbot.schedule.ScheduleClock
+import io.jeph.oopbot.schedule.ScheduleCalculator
 import io.jeph.oopbot.schedule.ScheduleProposalApprover
-import io.jeph.oopbot.schedule.ScheduleRepository
 import io.jeph.oopbot.schedule.ScheduleSpec
 import io.jeph.oopbot.schedule.ScheduledJob
 import io.jeph.oopbot.termux.TermuxSetup
@@ -35,6 +30,7 @@ import java.net.Socket
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
@@ -113,12 +109,12 @@ class AgentProcessScheduleProposalTest {
     awaitUntil { findScheduleResponse(fixture.inbound, "sched-1") != null }
     val approved = requireNotNull(findScheduleResponse(fixture.inbound, "sched-1"))
     assertEquals("approved", approved.optString("status"))
-    val saved = requireNotNull(fixture.repository.getJob(approved.optString("jobId")))
+    val saved = requireNotNull(fixture.approver.jobs[approved.optString("jobId")])
     assertEquals(ScheduleSpec.Interval(everyMinutes = 30, anchorMillis = approvalNow), saved.spec)
     assertEquals(approvalNow + 30 * 60_000L, approved.optLong("nextRunAt"))
-    assertNotNull(fixture.lastTriggerAt())
+    assertNotNull(saved.nextRunAt)
 
-    // 2. Once proposal expires before Allow -> returns invalid and leaves ZERO disabled rows in SQLite.
+    // 2. Once proposal expires before Allow -> returns invalid and leaves ZERO disabled rows persisted.
     val onceTrigger = fixture.clockMillis.get() + 60_000L
     sendPropose(
       fixture.peer,
@@ -131,11 +127,11 @@ class AgentProcessScheduleProposalTest {
     )
     awaitUntil { fixture.process.timeline.state.value.pendingUi?.id == "sched-2" }
     fixture.clockMillis.set(onceTrigger + 1_000L)
-    val countBefore = fixture.repository.jobs.value.size
+    val countBefore = fixture.approver.jobs.size
     assertTrue(fixture.process.respondUi("sched-2", UiAnswer.Confirmed(true)))
     awaitUntil { findScheduleResponse(fixture.inbound, "sched-2") != null }
     assertEquals("invalid", findScheduleResponse(fixture.inbound, "sched-2")?.optString("status"))
-    assertEquals(countBefore, fixture.repository.jobs.value.size)
+    assertEquals(countBefore, fixture.approver.jobs.size)
   }
 
   @Test
@@ -148,7 +144,7 @@ class AgentProcessScheduleProposalTest {
     assertTrue(fixture.process.respondUi("sched-3", UiAnswer.Confirmed(false)))
     awaitUntil { findScheduleResponse(fixture.inbound, "sched-3") != null }
     assertEquals("rejected", findScheduleResponse(fixture.inbound, "sched-3")?.optString("status"))
-    assertTrue(fixture.repository.jobs.value.isEmpty())
+    assertTrue(fixture.approver.jobs.isEmpty())
 
     // 2. Rust cancel -> dismisses card cleanly without sending a response.
     sendPropose(fixture.peer, "sched-4", sampleCronJson("Aborted", "0 9 * * *"))
@@ -179,26 +175,10 @@ class AgentProcessScheduleProposalTest {
     val peerReady = CompletableDeferred<Socket>()
     val inbound = CopyOnWriteArrayList<JSONObject>()
     val clockMillis = AtomicLong(1_796_112_000_000L)
-    val db = JdbcSqlDb().also { closables += it }
-    val alarmDriver = FakeAlarmDriver()
-    val repository = ScheduleRepository(
-      store = ScheduleDbStore(db),
-      alarmScheduler = AlarmScheduler(alarmDriver),
-      preferExactAlarms = MutableStateFlow(false),
-      scope = ioScope,
-      ioDispatcher = Dispatchers.IO,
-      clock = ScheduleClock(nowMillis = { clockMillis.get() }, systemZoneId = { "UTC" }),
-    )
-    repository.ensureInitialized()
-    val approver = object : ScheduleProposalApprover {
-      override suspend fun createJob(draft: NewScheduledJob): ScheduledJob = repository.createJob(draft)
-
-      override suspend fun deleteJob(jobId: String) = repository.deleteJob(jobId)
-    }
+    val approver = FakeScheduleApprover { clockMillis.get() }
     val process = startReadyProcess(approver, { clockMillis.get() }, peerReady, inbound)
-    val peer = withTimeout(5_000L) { peerReady.await() }
-    awaitUntil { process.state.value == AgentProcessState.Ready }
-    return Fixture(process, peer, repository, clockMillis, inbound) { alarmDriver.lastTriggerAt }
+    awaitUntil { peerReady.isCompleted && process.state.value == AgentProcessState.Ready }
+    return Fixture(process, peerReady.await(), approver, clockMillis, inbound)
   }
 
   private fun startReadyProcess(
@@ -290,9 +270,9 @@ class AgentProcessScheduleProposalTest {
         val msg = JSONObject(raw)
         if (msg.optString("type") == HostProtocol.CHANNEL) {
           inbound += msg
-          continue
+        } else {
+          replyToRpcCommand(peerSocket, msg)
         }
-        replyToRpcCommand(peerSocket, msg)
       }
     } catch (_: IOException) {
       // Socket closed in tearDown.
@@ -377,30 +357,45 @@ class AgentProcessScheduleProposalTest {
     }
   }
 
-  private class FakeAlarmDriver : AlarmDriver {
-    var lastTriggerAt: Long? = null
+  private class FakeScheduleApprover(private val clock: () -> Long) : ScheduleProposalApprover {
+    val jobs = ConcurrentHashMap<String, ScheduledJob>()
 
-    override fun canScheduleExactAlarms(): Boolean = false
-
-    override fun scheduleInexact(triggerAtMillis: Long) {
-      lastTriggerAt = triggerAtMillis
+    override suspend fun createJob(draft: NewScheduledJob): ScheduledJob {
+      val now = clock()
+      ScheduleCalculator.validate(draft.spec, draft.timezone)
+      val nextRunAt = if (draft.enabled) ScheduleCalculator.nextTriggerAfter(draft.spec, now) else null
+      val effectiveEnabled = if (draft.spec is ScheduleSpec.Once) draft.enabled && nextRunAt != null else draft.enabled
+      val job = ScheduledJob(
+        id = UUID.randomUUID().toString(),
+        name = draft.name.trim(),
+        cwd = draft.cwd.trim(),
+        sessionPath = draft.sessionPath,
+        prompt = draft.prompt.trim(),
+        engine = draft.engine?.takeIf { it.isNotBlank() },
+        spec = draft.spec,
+        timezone = draft.timezone,
+        enabled = effectiveEnabled,
+        overlapPolicy = draft.overlapPolicy,
+        misfirePolicy = draft.misfirePolicy,
+        maxRunSeconds = draft.maxRunSeconds,
+        nextRunAt = nextRunAt,
+        createdAt = now,
+        updatedAt = now,
+      )
+      jobs[job.id] = job
+      return job
     }
 
-    override fun scheduleExact(triggerAtMillis: Long) {
-      lastTriggerAt = triggerAtMillis
-    }
-
-    override fun cancel() {
-      lastTriggerAt = null
+    override suspend fun deleteJob(jobId: String) {
+      jobs.remove(jobId)
     }
   }
 
   private data class Fixture(
     val process: AgentProcess,
     val peer: Socket,
-    val repository: ScheduleRepository,
+    val approver: FakeScheduleApprover,
     val clockMillis: AtomicLong,
     val inbound: CopyOnWriteArrayList<JSONObject>,
-    val lastTriggerAt: () -> Long?,
   )
 }

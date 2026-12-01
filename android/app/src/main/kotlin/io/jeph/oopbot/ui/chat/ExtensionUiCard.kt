@@ -125,50 +125,31 @@ internal fun ExtensionUiCard(
           bottom = 10.dp,
         )
       val header: @Composable () -> Unit = { CardHeader(request, asker, number, count) }
-      ExtensionUiCardBody(request, header, askerRoom, onAnswer, cardModifier)
-    }
-  }
-}
+      when (request.method) {
+        "select" -> ChoiceCard(
+          header = header,
+          askerRoom = askerRoom,
+          choices = request.options,
+          onSubmit = { onAnswer(UiAnswer.Value(request.options[it])) },
+          onDismiss = { onAnswer(UiAnswer.Cancelled) },
+          modifier = cardModifier,
+        )
 
-@Composable
-private fun ExtensionUiCardBody(
-  request: ExtensionUiRequest,
-  header: @Composable () -> Unit,
-  askerRoom: Int,
-  onAnswer: (UiAnswer) -> Unit,
-  modifier: Modifier,
-) {
-  when (request.method) {
-    "select" -> ChoiceCard(
-      header = header,
-      askerRoom = askerRoom,
-      choices = request.options,
-      onSubmit = { onAnswer(UiAnswer.Value(request.options[it])) },
-      onDismiss = { onAnswer(UiAnswer.Cancelled) },
-      modifier = modifier,
-    )
+        // Pi reads a cancelled `confirm` as No, so the card needs no Dismiss.
+        "confirm" -> ChoiceCard(
+          header = header,
+          askerRoom = askerRoom,
+          choices = listOf(stringResource(R.string.chat_yes), stringResource(R.string.chat_no)),
+          onSubmit = { onAnswer(UiAnswer.Confirmed(it == 0)) },
+          onDismiss = null,
+          modifier = cardModifier,
+        )
 
-    // Pi reads a cancelled `confirm` as No, so the card needs no Dismiss.
-    "confirm" -> ChoiceCard(
-      header = header,
-      askerRoom = askerRoom,
-      choices = listOf(stringResource(R.string.chat_yes), stringResource(R.string.chat_no)),
-      onSubmit = { onAnswer(UiAnswer.Confirmed(it == 0)) },
-      onDismiss = null,
-      modifier = modifier,
-    )
+        "input", "editor" -> TextCard(request, header, askerRoom, onAnswer, cardModifier)
 
-    "input", "editor" -> TextCard(request, header, askerRoom, onAnswer, modifier)
-
-    AgentProcess.SCHEDULE_PROPOSAL_METHOD -> request.scheduleProposal?.let { proposal ->
-      ScheduleProposalCard(
-        proposal = proposal,
-        header = header,
-        askerRoom = askerRoom,
-        onReject = { onAnswer(UiAnswer.Confirmed(false)) },
-        onAllow = { onAnswer(UiAnswer.Confirmed(true)) },
-        modifier = modifier,
-      )
+        AgentProcess.SCHEDULE_PROPOSAL_METHOD ->
+          request.scheduleProposal?.let { ScheduleProposalCard(it, header, askerRoom, onAnswer, cardModifier) }
+      }
     }
   }
 }

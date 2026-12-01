@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.ScheduleProposalUi
+import io.jeph.oopbot.agent.UiAnswer
 import io.jeph.oopbot.schedule.MisfirePolicy
 import io.jeph.oopbot.schedule.OverlapPolicy
 import io.jeph.oopbot.schedule.ScheduleSpec
@@ -46,15 +47,19 @@ internal fun ScheduleProposalCard(
   proposal: ScheduleProposalUi,
   header: @Composable () -> Unit,
   askerRoom: Int,
-  onReject: () -> Unit,
-  onAllow: () -> Unit,
+  onAnswer: (UiAnswer) -> Unit,
   modifier: Modifier,
 ) {
   CardLayout(
     header = header,
     askerRoom = askerRoom,
     answers = { ScheduleProposalDetails(proposal) },
-    buttons = { ScheduleProposalButtons(onReject = onReject, onAllow = onAllow) },
+    buttons = {
+      ScheduleProposalButtons(
+        onReject = { onAnswer(UiAnswer.Confirmed(false)) },
+        onAllow = { onAnswer(UiAnswer.Confirmed(true)) },
+      )
+    },
     answersScroll = true,
     modifier = modifier,
   )
