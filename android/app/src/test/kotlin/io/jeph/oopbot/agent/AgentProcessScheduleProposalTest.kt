@@ -6,7 +6,6 @@ import androidx.test.core.app.ApplicationProvider
 import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.data.JdbcSqlDb
 import io.jeph.oopbot.data.NoticeStore
-import io.jeph.oopbot.data.OopbotSchema
 import io.jeph.oopbot.data.PasswordCipher
 import io.jeph.oopbot.data.Preferences
 import io.jeph.oopbot.data.RemoteHosts
@@ -180,10 +179,7 @@ class AgentProcessScheduleProposalTest {
     val peerReady = CompletableDeferred<Socket>()
     val inbound = CopyOnWriteArrayList<JSONObject>()
     val clockMillis = AtomicLong(1_796_112_000_000L)
-    val db = JdbcSqlDb.inMemory().also {
-      OopbotSchema.migrate(it, 0, OopbotSchema.VERSION)
-      closables += it
-    }
+    val db = JdbcSqlDb().also { closables += it }
     val alarmDriver = FakeAlarmDriver()
     val repository = ScheduleRepository(
       store = ScheduleDbStore(db),

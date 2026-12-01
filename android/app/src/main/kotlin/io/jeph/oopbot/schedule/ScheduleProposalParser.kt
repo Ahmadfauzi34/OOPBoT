@@ -67,10 +67,7 @@ internal data class ParsedScheduleProposal(
    * - Anchors `Interval` to [approvalNowMillis] so a long wait before tapping Allow does not immediately misfire.
    * - Binds `sessionPath` to [activeSessionFile] when [reuseSession] is true (failing if no session file exists yet).
    */
-  fun toNewScheduledJob(
-    approvalNowMillis: Long,
-    activeSessionFile: String?,
-  ): ScheduleJobBuildResult {
+  fun toNewScheduledJob(approvalNowMillis: Long, activeSessionFile: String?): ScheduleJobBuildResult {
     val resolvedSession = if (reuseSession) {
       activeSessionFile?.takeIf { it.isNotBlank() }
         ?: return ScheduleJobBuildResult.Invalid("Cannot reuse session before a session file is active")
@@ -190,12 +187,10 @@ internal object ScheduleProposalParser {
     )
   }
 
-  private fun parseReuseSession(proposalJson: JSONObject): Boolean? =
-    when (val raw = proposalJson.opt("reuseSession")) {
-      null, JSONObject.NULL -> false
-      is Boolean -> raw
-      else -> null
-    }
+  private fun parseReuseSession(proposalJson: JSONObject): Boolean? {
+    val raw = proposalJson.opt("reuseSession")
+    return if (raw == null || raw === JSONObject.NULL) false else raw as? Boolean
+  }
 
   private fun resolveWorkspaceCwd(
     rawCwd: String?,
@@ -224,8 +219,7 @@ internal object ScheduleProposalParser {
     return "Workspace cwd must match the active chat workspace or a registered workspace"
   }
 
-  private fun isValidWorkspacePath(path: String): Boolean =
-    path.startsWith("/") || path.contains(":")
+  private fun isValidWorkspacePath(path: String): Boolean = path.startsWith("/") || path.contains(":")
 
   private fun normalizePath(raw: String): String {
     val trimmed = raw.trim()
@@ -342,9 +336,14 @@ internal object ScheduleProposalParser {
     return raw.trim().takeIf { it.isNotEmpty() }
   }
 
-  private fun JSONObject.optStrictInt(key: String): Int? = when (val raw = opt(key)) {
-    is Int -> raw
-    is Long -> raw.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
-    else -> null
+  private fun JSONObject.optStrictInt(key: String): Int? {
+    val raw = opt(key)
+    return if (raw is Int) {
+      raw
+    } else if (raw is Long && raw in Int.MIN_VALUE..Int.MAX_VALUE) {
+      raw.toInt()
+    } else {
+      null
+    }
   }
 }

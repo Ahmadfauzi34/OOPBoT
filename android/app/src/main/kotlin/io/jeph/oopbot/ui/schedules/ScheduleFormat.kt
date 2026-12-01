@@ -162,12 +162,7 @@ internal object ScheduleFormat {
   }
 
   /** Formats a [ScheduleProposalUi] recurrence using [formatSpec]. */
-  fun formatProposalSpec(
-    proposal: ScheduleProposalUi,
-    resources: Resources,
-    nowMillis: Long,
-    zoneId: ZoneId,
-  ): String {
+  fun formatProposalSpec(proposal: ScheduleProposalUi, resources: Resources, nowMillis: Long, zoneId: ZoneId): String {
     val spec = when (ScheduleKind.fromWire(proposal.kind)) {
       ScheduleKind.Interval -> ScheduleSpec.Interval(
         everyMinutes = proposal.everyMinutes ?: ScheduleSpec.MIN_INTERVAL_MINUTES,

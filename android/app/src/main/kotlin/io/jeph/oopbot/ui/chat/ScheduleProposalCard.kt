@@ -60,11 +60,9 @@ internal fun ScheduleProposalCard(
   )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScheduleProposalDetails(proposal: ScheduleProposalUi) {
   val context = LocalContext.current
-  val colors = oopbotColors
   val spacing = OopbotTokens.Spacing
   val folders = rememberFolderNames()
   val zone = runCatching { ZoneId.of(proposal.timezone) }.getOrElse { ZoneId.systemDefault() }
@@ -74,8 +72,7 @@ private fun ScheduleProposalDetails(proposal: ScheduleProposalUi) {
     nowMillis = System.currentTimeMillis(),
     zoneId = zone,
   )
-  val workspaceLabel = folders.name(proposal.cwd)
-  val badges = proposalBadges(proposal)
+  val subtitle = formattedSpec + stringResource(R.string.separator_dot) + folders.name(proposal.cwd)
 
   Column(
     modifier = Modifier
@@ -84,45 +81,54 @@ private fun ScheduleProposalDetails(proposal: ScheduleProposalUi) {
       .padding(horizontal = spacing.s4),
     verticalArrangement = Arrangement.spacedBy(spacing.s8),
   ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .clip(PROPOSAL_BOX_SHAPE)
-        .background(colors.surface0)
-        .padding(spacing.s12),
-      verticalArrangement = Arrangement.spacedBy(spacing.s6),
-    ) {
-      Text(
-        text = proposal.name,
-        color = colors.foreground,
-        fontSize = OopbotTokens.FontSize.base,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text = formattedSpec + stringResource(R.string.separator_dot) + workspaceLabel,
-        color = colors.foregroundMuted,
-        fontSize = OopbotTokens.FontSize.sm,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-      if (badges.isNotEmpty()) {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-          verticalArrangement = Arrangement.spacedBy(spacing.s6),
-        ) {
-          badges.forEach { badge ->
-            ProposalBadge(text = badge)
-          }
+    ScheduleProposalSummaryBox(proposal = proposal, subtitle = subtitle)
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScheduleProposalSummaryBox(proposal: ScheduleProposalUi, subtitle: String) {
+  val colors = oopbotColors
+  val spacing = OopbotTokens.Spacing
+  val badges = proposalBadges(proposal)
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(PROPOSAL_BOX_SHAPE)
+      .background(colors.surface0)
+      .padding(spacing.s12),
+    verticalArrangement = Arrangement.spacedBy(spacing.s6),
+  ) {
+    Text(
+      text = proposal.name,
+      color = colors.foreground,
+      fontSize = OopbotTokens.FontSize.base,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      text = subtitle,
+      color = colors.foregroundMuted,
+      fontSize = OopbotTokens.FontSize.sm,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+    )
+    if (badges.isNotEmpty()) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+        verticalArrangement = Arrangement.spacedBy(spacing.s6),
+      ) {
+        badges.forEach { badge ->
+          ProposalBadge(text = badge)
         }
       }
-      Text(
-        text = proposal.prompt,
-        color = colors.foreground,
-        fontSize = OopbotTokens.FontSize.sm,
-      )
     }
+    Text(
+      text = proposal.prompt,
+      color = colors.foreground,
+      fontSize = OopbotTokens.FontSize.sm,
+    )
   }
 }
 
