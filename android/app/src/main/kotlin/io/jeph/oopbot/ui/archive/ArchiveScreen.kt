@@ -49,6 +49,7 @@ import io.jeph.oopbot.appGraph
 import io.jeph.oopbot.data.ArchivedSession
 import io.jeph.oopbot.data.SessionRepository
 import io.jeph.oopbot.host.SessionInfo
+import io.jeph.oopbot.schedule.ScheduledPromptEnvelope
 import io.jeph.oopbot.ui.LocalTransitionSettled
 import io.jeph.oopbot.ui.ShellActions
 import io.jeph.oopbot.ui.chat.ConfirmDialog
@@ -224,8 +225,12 @@ private class ArchivePage(
     return archived.filter { entry ->
       val session = entry.session
       session.path in contentMatches ||
-        listOfNotNull(session.name, session.firstMessage, session.cwd, names.path(session.cwd))
-          .any { it.contains(trimmed, ignoreCase = true) }
+        listOfNotNull(
+          session.name,
+          ScheduledPromptEnvelope.displayTitle(session.firstMessage),
+          session.cwd,
+          names.path(session.cwd),
+        ).any { it.contains(trimmed, ignoreCase = true) }
     }
   }
 

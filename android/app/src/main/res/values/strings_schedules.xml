@@ -61,6 +61,7 @@
     <string name="schedule_editor_cron_label">5-field POSIX cron</string>
     <string name="schedule_editor_cron_placeholder">0 8 * * *</string>
     <string name="schedule_editor_cron_caption">Format: minute hour day-of-month month day-of-week (evaluated in %1$s).</string>
+    <string name="schedule_editor_cron_use_local_zone">Use device timezone (%1$s)</string>
     <string name="schedule_editor_cron_preview_label">Upcoming runs</string>
     <string name="schedule_editor_once_date_label">Date</string>
     <string name="schedule_editor_once_time_label">Time</string>
@@ -94,6 +95,7 @@
     <string name="schedule_editor_max_run_15m">15 min</string>
     <string name="schedule_editor_max_run_30m">30 min</string>
     <string name="schedule_editor_max_run_60m">60 min</string>
+    <string name="schedule_editor_max_run_custom">%1$d min</string>
 
     <string name="schedule_editor_save">Save schedule</string>
     <string name="schedule_editor_delete">Delete schedule</string>
@@ -107,6 +109,8 @@
     <string name="schedule_error_interval_bounds">Interval must be between 5 and 525,600 minutes.</string>
     <string name="schedule_error_cron_invalid">Invalid cron expression: %1$s</string>
     <string name="schedule_error_once_past">Choose a time in the future.</string>
+    <string name="schedule_editor_save_failed">Could not save schedule.</string>
+    <string name="schedules_action_failed">Could not update schedule.</string>
 
     <string name="schedule_format_every_minutes">Every %1$d min</string>
     <string name="schedule_format_every_hours">Every %1$d hr</string>

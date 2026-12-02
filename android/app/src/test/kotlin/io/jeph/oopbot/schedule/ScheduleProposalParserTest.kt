@@ -4,6 +4,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -145,5 +146,52 @@ class ScheduleProposalParserTest {
     assertTrue(badMaxRunRes is ScheduleProposalParseResult.Invalid)
 
     assertNull(ScheduleProposalParser.parseIsoTriggerMillis("not-a-date", utc))
+  }
+
+  @Test
+  fun parsesTargetChatCurrentAndNewAndRejectsConflicts() {
+    val currentJson = JSONObject()
+      .put("name", "Continue here")
+      .put("prompt", "Check build")
+      .put("kind", "interval")
+      .put("everyMinutes", 15)
+      .put("targetChat", "current")
+    val currentRes = ScheduleProposalParser.parse(currentJson, processCwd, emptyList(), baseNow, utc)
+    val current = (currentRes as ScheduleProposalParseResult.Valid).proposal
+    assertTrue(current.reuseSession)
+    val bound = current.toNewScheduledJob(baseNow, activeSessionFile = "/s/creator.jsonl")
+    assertEquals("/s/creator.jsonl", (bound as ScheduleJobBuildResult.Ready).draft.sessionPath)
+
+    val newJson = JSONObject()
+      .put("name", "Fresh chat")
+      .put("prompt", "Check logs")
+      .put("kind", "interval")
+      .put("everyMinutes", 15)
+      .put("targetChat", "new")
+    val freshRes = ScheduleProposalParser.parse(newJson, processCwd, emptyList(), baseNow, utc)
+    val fresh = (freshRes as ScheduleProposalParseResult.Valid).proposal
+    assertFalse(fresh.reuseSession)
+    val unbound = fresh.toNewScheduledJob(baseNow, activeSessionFile = "/s/creator.jsonl")
+    assertNull((unbound as ScheduleJobBuildResult.Ready).draft.sessionPath)
+
+    for (invalid in listOf("unknown", "", "   ")) {
+      val badTarget = ScheduleProposalParser.parse(
+        newJson.put("targetChat", invalid),
+        processCwd,
+        emptyList(),
+        baseNow,
+        utc,
+      )
+      assertTrue(badTarget is ScheduleProposalParseResult.Invalid)
+    }
+
+    val conflict = ScheduleProposalParser.parse(
+      currentJson.put("reuseSession", false),
+      processCwd,
+      emptyList(),
+      baseNow,
+      utc,
+    )
+    assertTrue(conflict is ScheduleProposalParseResult.Invalid)
   }
 }

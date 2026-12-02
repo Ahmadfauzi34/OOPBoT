@@ -391,4 +391,36 @@ class AgentProcessJobExecutorTest {
     assertEquals(1, session.maxSuppressionLeases)
     assertEquals(0, session.activeSuppressionLeases)
   }
+
+  @Test
+  fun formatsScheduledPromptEnvelopeAndPreservesSlashCommands() = runTest {
+    val captured = mutableListOf<String>()
+    val session = FakeAgentSession(initialState = AgentProcessState.Ready)
+    session.onPrompt = { msg ->
+      captured += msg
+      session.appendItem(
+        TimelineItem.User(key = "u-${captured.size}", text = msg, images = emptyList(), timestamp = 1L),
+      )
+      session.appendItem(
+        TimelineItem.AssistantText(key = "a-${captured.size}", markdown = "ok", streaming = false, timestamp = 2L),
+      )
+      session.settleRun()
+      "started"
+    }
+    val executor = AgentProcessJobExecutor(
+      opener = FakeAgentOpener(session),
+      errorText = ::formatCause,
+      clock = { 1_796_086_800_000L },
+    )
+
+    executor.execute(sampleJob()) {}
+    val wrapped = captured.single()
+    assertTrue(wrapped.startsWith("[Scheduled: Nightly]\n"))
+    assertTrue(wrapped.contains("- Trigger: interval (every 60m · UTC)\n"))
+    assertTrue(wrapped.contains("Automated scheduled run"))
+    assertEquals("Run checks", ScheduledPromptEnvelope.parse(wrapped)?.prompt)
+
+    executor.execute(sampleJob().copy(prompt = "/compact")) {}
+    assertEquals("/compact", captured.last())
+  }
 }

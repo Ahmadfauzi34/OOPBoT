@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,6 +73,7 @@ internal fun ScheduleRunsScreen(
   val folders = rememberFolderNames()
   val snackbar = remember { SnackbarStackState() }
   val scope = rememberCoroutineScope()
+  val nowMillis = rememberMinuteClockMillis()
   var runs by remember { mutableStateOf<List<ScheduleRun>>(emptyList()) }
 
   // Keyed narrowly to this job's run/update fields so edits to unrelated jobs never re-query SQLite.
@@ -91,6 +94,7 @@ internal fun ScheduleRunsScreen(
           job = job,
           workspaceName = folders.name(job.cwd),
           runs = runs,
+          nowMillis = nowMillis,
           onToggle = { enabled ->
             scope.launch { toggleScheduleEnabled(context, graph, snackbar, job, enabled, onEdit) }
           },
@@ -147,6 +151,7 @@ private fun ScheduleRunsList(
   job: ScheduledJob,
   workspaceName: String,
   runs: List<ScheduleRun>,
+  nowMillis: Long,
   onToggle: (Boolean) -> Unit,
   onRunNow: () -> Unit,
   onOpenChat: (String) -> Unit,
@@ -159,7 +164,13 @@ private fun ScheduleRunsList(
     verticalArrangement = Arrangement.spacedBy(spacing.s12),
   ) {
     item(key = "summary", contentType = "summary") {
-      ScheduleSummaryCard(job = job, workspaceName = workspaceName, onToggle = onToggle, onRunNow = onRunNow)
+      ScheduleSummaryCard(
+        job = job,
+        workspaceName = workspaceName,
+        nowMillis = nowMillis,
+        onToggle = onToggle,
+        onRunNow = onRunNow,
+      )
     }
     item(key = "history-header", contentType = "header") {
       SectionLabel(
@@ -184,7 +195,7 @@ private fun ScheduleRunsList(
       }
     } else {
       items(items = runs, key = { it.id }, contentType = { "run" }) { run ->
-        ScheduleRunRow(run = run, onOpenChat = onOpenChat)
+        ScheduleRunRow(run = run, nowMillis = nowMillis, onOpenChat = onOpenChat)
       }
     }
   }
@@ -194,15 +205,15 @@ private fun ScheduleRunsList(
 private fun ScheduleSummaryCard(
   job: ScheduledJob,
   workspaceName: String,
+  nowMillis: Long,
   onToggle: (Boolean) -> Unit,
   onRunNow: () -> Unit,
 ) {
   val context = LocalContext.current
-  val now = System.currentTimeMillis()
   val zone = ZoneId.systemDefault()
-  val specLabel = ScheduleFormat.formatSpec(job.spec, context.resources, now, zone)
+  val specLabel = ScheduleFormat.formatSpec(job.spec, context.resources, nowMillis, zone)
   val nextText = if (job.enabled && job.nextRunAt != null) {
-    stringResource(R.string.schedules_next_short, ScheduleFormat.formatTimestamp(job.nextRunAt, now, zone))
+    stringResource(R.string.schedules_next_short, ScheduleFormat.formatTimestamp(job.nextRunAt, nowMillis, zone))
   } else {
     stringResource(R.string.schedules_paused)
   }
@@ -218,8 +229,9 @@ private fun ScheduleSummaryCard(
     SettingsDivider()
     SettingsRow(
       title = stringResource(R.string.schedule_runs_enabled),
+      modifier = Modifier.toggleable(value = job.enabled, role = Role.Switch, onValueChange = onToggle),
     ) {
-      SettingsSwitch(checked = job.enabled, onCheckedChange = onToggle)
+      SettingsSwitch(checked = job.enabled)
     }
     SettingsDivider()
     Text(
@@ -234,13 +246,12 @@ private fun ScheduleSummaryCard(
 }
 
 @Composable
-private fun ScheduleRunRow(run: ScheduleRun, onOpenChat: (String) -> Unit) {
+private fun ScheduleRunRow(run: ScheduleRun, nowMillis: Long, onOpenChat: (String) -> Unit) {
   val context = LocalContext.current
   val colors = oopbotColors
   val spacing = OopbotTokens.Spacing
-  val now = System.currentTimeMillis()
   val zone = ZoneId.systemDefault()
-  val timeText = ScheduleFormat.formatTimestamp(run.startedAt, now, zone)
+  val timeText = ScheduleFormat.formatTimestamp(run.startedAt, nowMillis, zone)
   val durationText = ScheduleFormat.formatDuration(run.startedAt, run.finishedAt, context.resources)
   val metaText = if (durationText != null) {
     timeText + stringResource(R.string.separator_dot) + durationText

@@ -54,6 +54,7 @@ impl ScheduleProposal {
             "timezone": self.timezone,
             "cwd": self.cwd,
             "reuseSession": self.reuse_session,
+            "targetChat": if self.reuse_session { "current" } else { "new" },
             "overlapPolicy": self.overlap_policy,
             "misfirePolicy": self.misfire_policy,
             "maxRunMinutes": self.max_run_minutes,
@@ -173,6 +174,9 @@ impl Plugin for SchedulePlugin {
         Some(
             "## Scheduled Tasks Guidelines\n\
             - Ketika user meminta pengingat, pengecekan berkala, atau tugas terjadwal (sekali jalan, interval, atau cron), gunakan tool `propose_schedule` dengan parameter terstruktur daripada membuat cron atau loop shell latar belakang sendiri.\n\
+            - Selalu pilih `targetChat` secara sadar sesuai kebutuhan:\n\
+              - `\"current\"`: jalankan jadwal di chat ini sendiri (melanjutkan konteks agen dan percakapan saat ini; cocok untuk follow-up, pengingat terkait obrolan ini, atau tugas yang membutuhkan riwayat chat ini; hanya diizinkan bila `cwd` sama dengan workspace chat aktif).\n\
+              - `\"new\"`: selalu buka sesi chat baru yang bersih tiap kali jadwal berjalan (cocok untuk laporan berkala mandiri, pengecekan terisolasi, atau jadwal di workspace lain).\n\
             - Setiap proposal melalui persetujuan eksplisit user di kartu UI OOPBoT Android. Hormati keputusan user apabila proposal ditolak (`status: \"rejected\"`) tanpa mengulang panggilan yang sama kecuali user meminta revisi."
                 .to_string(),
         )
@@ -309,20 +313,52 @@ fn parse_proposal_args(
         None => None,
     };
 
-    let reuse_session = if args["reuseSession"].is_null() {
-        false
-    } else {
-        args["reuseSession"]
-            .as_bool()
-            .ok_or_else(|| "argumen 'reuseSession' harus berupa boolean".to_string())?
+    let target_chat = {
+        let val = &args["targetChat"];
+        if val.is_null() {
+            None
+        } else {
+            let raw = val.as_str().ok_or_else(|| {
+                "argumen 'targetChat' harus berupa string ('current' atau 'new')".to_string()
+            })?;
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "current" => Some(true),
+                "new" => Some(false),
+                _ => {
+                    return Err(format!(
+                        "argumen 'targetChat' tidak valid: '{}' (harus 'current' atau 'new')",
+                        raw
+                    ))
+                }
+            }
+        }
     };
+
+    let reuse_session_arg = if args["reuseSession"].is_null() {
+        None
+    } else {
+        Some(
+            args["reuseSession"]
+                .as_bool()
+                .ok_or_else(|| "argumen 'reuseSession' harus berupa boolean".to_string())?,
+        )
+    };
+
+    if let (Some(tc), Some(rs)) = (target_chat, reuse_session_arg) {
+        if tc != rs {
+            return Err(
+                "argumen 'targetChat' dan 'reuseSession' saling bertentangan".to_string(),
+            );
+        }
+    }
+    let reuse_session = target_chat.or(reuse_session_arg).unwrap_or(false);
 
     if reuse_session {
         if let (Some(explicit_cwd), Some(rt_cwd)) = (cwd.as_deref(), runtime_cwd) {
             let rt_str = rt_cwd.to_string_lossy();
             if normalize_path_for_compare(explicit_cwd) != normalize_path_for_compare(&rt_str) {
                 return Err(
-                    "reuseSession cannot be true when cwd differs from the current chat workspace"
+                    "targetChat='current' (reuseSession) cannot be true when cwd differs from the current chat workspace"
                         .to_string(),
                 );
             }
@@ -388,7 +424,7 @@ impl Tool for ProposeScheduleTool {
     }
 
     fn description(&self) -> &'static str {
-        "Usulkan pembuatan jadwal agen baru (interval, cron, atau sekali jalan) yang akan ditampilkan di kartu persetujuan user OOPBoT Android sebelum disimpan."
+        "Usulkan pembuatan jadwal agen baru (interval, cron, atau sekali jalan) yang dapat diarahkan ke chat saat ini (`targetChat='current'`) atau ke chat baru (`targetChat='new'`), lalu ditampilkan di kartu persetujuan user OOPBoT Android sebelum disimpan."
     }
 
     fn parameters(&self) -> Value {
@@ -407,6 +443,11 @@ impl Tool for ProposeScheduleTool {
                     "type": "string",
                     "enum": ["interval", "cron", "once"],
                     "description": "Jenis jadwal: 'interval' (berulang tiap N menit), 'cron' (5-field POSIX atau makro @hourly/@daily/@weekly), atau 'once' (sekali jalan)."
+                },
+                "targetChat": {
+                    "type": "string",
+                    "enum": ["current", "new"],
+                    "description": "Tempat eksekusi jadwal: 'current' untuk mengirim prompt kembali ke chat ini sendiri (melanjutkan konteks agen/percakapan saat ini; hanya diizinkan bila cwd sama dengan workspace chat aktif), atau 'new' untuk membuka sesi chat baru yang bersih setiap kali jadwal berjalan."
                 },
                 "everyMinutes": {
                     "type": "integer",
@@ -428,10 +469,6 @@ impl Tool for ProposeScheduleTool {
                     "type": "string",
                     "description": "Opsional. Path absolut workspace terdaftar; kosongkan untuk memakai workspace chat saat ini."
                 },
-                "reuseSession": {
-                    "type": "boolean",
-                    "description": "Opsional (default false). Jika true, lanjutkan transkrip chat saat ini (hanya diizinkan bila cwd sama dengan workspace chat aktif)."
-                },
                 "overlapPolicy": {
                     "type": "string",
                     "enum": ["skip", "queue"],
@@ -447,7 +484,7 @@ impl Tool for ProposeScheduleTool {
                     "description": "Opsional (default 15). Batas durasi maksimum tiap eksekusi dalam menit (1 hingga 60)."
                 }
             },
-            "required": ["name", "prompt", "kind"]
+            "required": ["name", "prompt", "kind", "targetChat"]
         })
     }
 
@@ -470,6 +507,11 @@ impl Tool for ProposeScheduleTool {
     async fn execute(&self, args: &Value) -> Result<Value, String> {
         let runtime_cwd = self.state.runtime_cwd();
         let proposal = parse_proposal_args(args, runtime_cwd.as_ref())?;
+        let target_chat = if proposal.reuse_session {
+            "current"
+        } else {
+            "new"
+        };
 
         let Some(handler) = self.state.propose_handler() else {
             return Err(
@@ -486,6 +528,7 @@ impl Tool for ProposeScheduleTool {
                 "status": "approved",
                 "jobId": job_id,
                 "nextRunAt": next_run_at,
+                "targetChat": target_chat,
             })),
             ScheduleProposalResult::Rejected { reason } => Ok(json!({
                 "status": "rejected",
@@ -670,5 +713,118 @@ mod tests {
         let truncated = tool.preview(&json!({"kind": "once", "name": long_name}));
         assert!(truncated.starts_with("propose_schedule (once): "));
         assert!(truncated.ends_with("..."));
+    }
+
+    #[tokio::test]
+    async fn target_chat_exposes_current_and_new_modes_with_backwards_compat() {
+        let plugin = SchedulePlugin::new();
+        plugin.set_runtime_cwd(PathBuf::from("/w/app"));
+        let captured = Arc::new(Mutex::new(Vec::<ScheduleProposal>::new()));
+        let captured_cb = Arc::clone(&captured);
+        plugin.set_propose_handler(Arc::new(move |proposal| {
+            let captured_inner = Arc::clone(&captured_cb);
+            Box::pin(async move {
+                captured_inner.lock().unwrap().push(proposal);
+                Ok(ScheduleProposalResult::Approved {
+                    job_id: "j-target".into(),
+                    next_run_at: Some(99_000),
+                })
+            })
+        }));
+
+        let mut reg = ToolRegistry::new();
+        plugin.register_tools(&mut reg);
+        let tool = reg.get("propose_schedule").unwrap();
+
+        // Schema requires explicit targetChat choice between "current" and "new"
+        let schema = tool.parameters();
+        let required = schema["required"].as_array().unwrap();
+        assert!(required.iter().any(|v| v == "targetChat"));
+        assert_eq!(
+            schema["properties"]["targetChat"]["enum"],
+            json!(["current", "new"])
+        );
+        let prompt_append = plugin.system_prompt_append().unwrap();
+        assert!(prompt_append.contains("targetChat"));
+        assert!(prompt_append.contains("\"current\""));
+        assert!(prompt_append.contains("\"new\""));
+
+        // targetChat = "current" -> reuse_session = true
+        let res_cur = tool
+            .execute(&json!({
+                "name": "Follow up",
+                "prompt": "Check deploy status",
+                "kind": "interval",
+                "everyMinutes": 15,
+                "targetChat": "current"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res_cur["targetChat"], "current");
+
+        // targetChat = "new" -> reuse_session = false
+        let res_new = tool
+            .execute(&json!({
+                "name": "Daily report",
+                "prompt": "Summarize git log",
+                "kind": "cron",
+                "expression": "0 8 * * *",
+                "targetChat": "new"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res_new["targetChat"], "new");
+
+        let proposals = captured.lock().unwrap().clone();
+        assert_eq!(proposals.len(), 2);
+        assert!(proposals[0].reuse_session);
+        assert_eq!(proposals[0].to_wire_json()["reuseSession"], true);
+        assert_eq!(proposals[0].to_wire_json()["targetChat"], "current");
+        assert!(!proposals[1].reuse_session);
+        assert_eq!(proposals[1].to_wire_json()["reuseSession"], false);
+        assert_eq!(proposals[1].to_wire_json()["targetChat"], "new");
+
+        // Invalid / empty / whitespace targetChat values rejected
+        for invalid in ["same", "", "   "] {
+            let bad_err = tool
+                .execute(&json!({
+                    "name": "Bad",
+                    "prompt": "p",
+                    "kind": "cron",
+                    "expression": "@daily",
+                    "targetChat": invalid
+                }))
+                .await
+                .unwrap_err();
+            assert!(bad_err.contains("targetChat"));
+        }
+
+        // Conflicting targetChat + reuseSession rejected
+        let conflict_err = tool
+            .execute(&json!({
+                "name": "Conflict",
+                "prompt": "p",
+                "kind": "cron",
+                "expression": "@daily",
+                "targetChat": "current",
+                "reuseSession": false
+            }))
+            .await
+            .unwrap_err();
+        assert!(conflict_err.contains("bertentangan"));
+
+        // targetChat = "current" across different cwd fails fast
+        let cross_err = tool
+            .execute(&json!({
+                "name": "Cross",
+                "prompt": "p",
+                "kind": "cron",
+                "expression": "@daily",
+                "cwd": "/w/other",
+                "targetChat": "current"
+            }))
+            .await
+            .unwrap_err();
+        assert!(cross_err.contains("targetChat='current'"));
     }
 }

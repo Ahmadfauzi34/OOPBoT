@@ -196,6 +196,7 @@ class ScheduleDraftTest {
       onceTriggerAtMillis = baseNow + 3_600_000L,
       reuseSession = true,
       reusableSessionPath = "/s/existing.jsonl",
+      sessionCwd = "/w/repo",
       overlapPolicy = OverlapPolicy.Queue,
       misfirePolicy = MisfirePolicy.RunOnce,
       maxRunSeconds = 1800,
@@ -205,5 +206,68 @@ class ScheduleDraftTest {
     val saved = with(ScheduleDraft.Saver) { scope.save(original) }
     val restored = ScheduleDraft.Saver.restore(requireNotNull(saved))
     assertEquals(original, restored)
+  }
+
+  @Test
+  fun changingWorkspaceDisablesCrossWorkspaceSessionReuseAndResetsCronZoneOnDemand() {
+    val existing = ScheduledJob(
+      id = "job-reuse",
+      name = "Repo check",
+      cwd = "/w/alpha",
+      sessionPath = "/s/alpha.jsonl",
+      prompt = "Check tests",
+      spec = ScheduleSpec.Cron("0 8 * * *", "UTC"),
+      timezone = "UTC",
+      createdAt = 100L,
+      updatedAt = 200L,
+    )
+    val draft = ScheduleDraft.fromJob(existing, nowMillis = baseNow)
+    assertTrue(draft.canReuseSession)
+    assertTrue(draft.copy(cwd = "/w/alpha/").canReuseSession)
+
+    val moved = draft.copy(cwd = "/w/beta")
+    assertFalse(moved.canReuseSession)
+    val appliedMoved = moved.applyTo(existing, baseNow, utc)
+    assertEquals("/w/beta", appliedMoved.cwd)
+    assertNull(appliedMoved.sessionPath)
+
+    // Returning cwd back to original workspace restores reuse eligibility without losing session path mid-edit.
+    assertTrue(moved.copy(cwd = "/w/alpha").canReuseSession)
+
+    val jakarta = ZoneId.of("Asia/Jakarta")
+    val resetZone = draft.withDeviceCronZone(jakarta)
+    assertEquals(jakarta, resetZone.effectiveCronZone(jakarta))
+    assertEquals("Asia/Jakarta", resetZone.applyTo(existing, baseNow, jakarta).timezone)
+  }
+
+  @Test
+  fun resolveReusableSessionSkipsCrossWorkspaceSessions() {
+    val sessionCwds = mapOf(
+      "/s/old-alpha.jsonl" to "/w/alpha",
+      "/s/beta.jsonl" to "/w/beta/",
+    )
+    assertNull(
+      ScheduleDraft.resolveReusableSession(
+        jobCwd = "/w/beta",
+        runSessionPaths = listOf("/s/old-alpha.jsonl"),
+        sessionCwdByPath = sessionCwds,
+      ),
+    )
+    assertEquals(
+      "/s/beta.jsonl",
+      ScheduleDraft.resolveReusableSession(
+        jobCwd = "/w/beta",
+        runSessionPaths = listOf("/s/old-alpha.jsonl", "/s/beta.jsonl"),
+        sessionCwdByPath = sessionCwds,
+      ),
+    )
+    assertEquals(
+      "/s/unindexed.jsonl",
+      ScheduleDraft.resolveReusableSession(
+        jobCwd = "/w/beta",
+        runSessionPaths = listOf("/s/old-alpha.jsonl", "/s/unindexed.jsonl"),
+        sessionCwdByPath = sessionCwds,
+      ),
+    )
   }
 }

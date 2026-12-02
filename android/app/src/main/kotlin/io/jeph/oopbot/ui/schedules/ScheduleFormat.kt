@@ -144,22 +144,29 @@ internal object ScheduleFormat {
       is IntervalDisplay.Days -> resources.getString(R.string.schedule_format_every_days, display.days)
     }
 
-    is ScheduleSpec.Cron -> when (val display = classifyCron(spec.expression)) {
-      CronDisplay.Hourly -> resources.getString(R.string.schedule_format_every_hour)
+    is ScheduleSpec.Cron -> {
+      val base = when (val display = classifyCron(spec.expression)) {
+        CronDisplay.Hourly -> resources.getString(R.string.schedule_format_every_hour)
 
-      is CronDisplay.DailyAt -> resources.getString(
-        R.string.schedule_format_daily_at,
-        formatTimeOfDay(display.hour, display.minute),
-      )
+        is CronDisplay.DailyAt -> resources.getString(
+          R.string.schedule_format_daily_at,
+          formatTimeOfDay(display.hour, display.minute),
+        )
 
-      is CronDisplay.WeekdaysAt -> resources.getString(
-        R.string.schedule_format_weekdays_at,
-        formatTimeOfDay(display.hour, display.minute),
-      )
+        is CronDisplay.WeekdaysAt -> resources.getString(
+          R.string.schedule_format_weekdays_at,
+          formatTimeOfDay(display.hour, display.minute),
+        )
 
-      is CronDisplay.Custom -> resources.getString(R.string.schedule_format_cron, display.expression)
+        is CronDisplay.Custom -> resources.getString(R.string.schedule_format_cron, display.expression)
+      }
+      formatCronZoneSuffix(base, spec.zoneId, zoneId)
     }
   }
+
+  /** Appends ` (<cronZoneId>)` when [cronZoneId] differs from the display [displayZone]. */
+  internal fun formatCronZoneSuffix(base: String, cronZoneId: String, displayZone: ZoneId): String =
+    if (cronZoneId.isNotBlank() && cronZoneId != displayZone.id) "$base ($cronZoneId)" else base
 
   /** Formats a [ScheduleProposalUi] recurrence using [formatSpec]. */
   fun formatProposalSpec(proposal: ScheduleProposalUi, resources: Resources, nowMillis: Long, zoneId: ZoneId): String {

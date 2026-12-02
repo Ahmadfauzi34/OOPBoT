@@ -154,7 +154,7 @@ internal object ScheduleProposalParser {
     val prompt = proposalJson.optCleanString("prompt")
       ?: return ScheduleProposalParseResult.Invalid("Schedule prompt must not be blank")
     val reuseSession = parseReuseSession(proposalJson)
-      ?: return ScheduleProposalParseResult.Invalid("reuseSession must be a boolean")
+      ?: return ScheduleProposalParseResult.Invalid("Invalid targetChat/reuseSession setting")
     val rawCwd = proposalJson.optCleanString("cwd")
     val effectiveCwd = resolveWorkspaceCwd(rawCwd, processCwd, knownWorkspaces, reuseSession)
       ?: return ScheduleProposalParseResult.Invalid(cwdErrorMessage(rawCwd, processCwd, reuseSession))
@@ -188,8 +188,26 @@ internal object ScheduleProposalParser {
   }
 
   private fun parseReuseSession(proposalJson: JSONObject): Boolean? {
-    val raw = proposalJson.opt("reuseSession")
-    return if (raw == null || raw === JSONObject.NULL) false else raw as? Boolean
+    val rawTarget = proposalJson.opt("targetChat")
+    val targetChat = when {
+      rawTarget == null || rawTarget === JSONObject.NULL -> null
+
+      rawTarget !is String -> return null
+
+      else -> when (rawTarget.trim().lowercase()) {
+        "current" -> true
+        "new" -> false
+        else -> return null
+      }
+    }
+    val rawReuse = proposalJson.opt("reuseSession")
+    val reuseSession = when {
+      rawReuse == null || rawReuse === JSONObject.NULL -> null
+      rawReuse is Boolean -> rawReuse
+      else -> return null
+    }
+    if (targetChat != null && reuseSession != null && targetChat != reuseSession) return null
+    return targetChat ?: reuseSession ?: false
   }
 
   private fun resolveWorkspaceCwd(

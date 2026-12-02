@@ -53,14 +53,27 @@ internal data class ScheduleDraft(
   val onceTriggerAtMillis: Long,
   val reuseSession: Boolean,
   val reusableSessionPath: String?,
+  val sessionCwd: String? = null,
   val overlapPolicy: OverlapPolicy,
   val misfirePolicy: MisfirePolicy,
   val maxRunSeconds: Int,
   val enabled: Boolean,
 ) {
+  /** True when [reusableSessionPath] belongs to the currently selected [cwd] and may safely be reused. */
+  val canReuseSession: Boolean
+    get() = reusableSessionPath != null && (sessionCwd == null || normalizePath(cwd) == sessionCwd)
+
+  /** True when [intervalMinutesText] parses to an in-range interval. */
+  val isIntervalValid: Boolean
+    get() = intervalMinutesText.trim().toIntOrNull()
+      ?.let { it in ScheduleSpec.MIN_INTERVAL_MINUTES..ScheduleSpec.MAX_INTERVAL_MINUTES } == true
+
   /** Resolves the Cron evaluation zone, falling back safely to [fallbackZone] if unset or invalid. */
   fun effectiveCronZone(fallbackZone: ZoneId): ZoneId =
     cronZoneId?.takeIf { it.isNotBlank() }?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: fallbackZone
+
+  /** Resets an explicit non-local Cron timezone back to [deviceZone]. */
+  fun withDeviceCronZone(deviceZone: ZoneId): ScheduleDraft = copy(cronZoneId = deviceZone.id)
 
   /**
    * Updates the one-shot trigger timestamp. Moving a disabled past one-shot job into the future automatically
@@ -80,14 +93,7 @@ internal data class ScheduleDraft(
   }
 
   private fun validateSpec(nowMillis: Long, zoneId: ZoneId): ScheduleDraftError? = when (kind) {
-    ScheduleKind.Interval -> {
-      val minutes = intervalMinutesText.trim().toIntOrNull()
-      if (minutes == null || minutes !in ScheduleSpec.MIN_INTERVAL_MINUTES..ScheduleSpec.MAX_INTERVAL_MINUTES) {
-        ScheduleDraftError.IntervalOutOfBounds
-      } else {
-        null
-      }
-    }
+    ScheduleKind.Interval -> if (isIntervalValid) null else ScheduleDraftError.IntervalOutOfBounds
 
     ScheduleKind.Cron -> when (val preview = previewCron(cronExpression, nowMillis, effectiveCronZone(zoneId), 1)) {
       is CronPreviewState.Invalid -> ScheduleDraftError.CronInvalid(preview.detail)
@@ -103,7 +109,7 @@ internal data class ScheduleDraft(
     return NewScheduledJob(
       name = name.trim(),
       cwd = cwd.trim(),
-      sessionPath = if (reuseSession) reusableSessionPath else null,
+      sessionPath = effectiveSessionPath(),
       prompt = prompt.trim(),
       spec = buildSpec(existingSpec = null, nowMillis = nowMillis, zoneId = specZone),
       timezone = specZone.id,
@@ -116,15 +122,15 @@ internal data class ScheduleDraft(
 
   /**
    * Applies edited fields onto [existing], preserving `existing.engine`, keeping `Interval.anchorMillis` when
-   * `everyMinutes` did not change, and preserving `existing` runtime columns (which `ScheduleRepository.updateJob`
-   * also re-reads under its mutex).
+   * `everyMinutes` did not change, clearing `sessionPath` if `cwd` changed away from [sessionCwd], and preserving
+   * `existing` runtime columns (which `ScheduleRepository.updateJob` also re-reads under its mutex).
    */
   fun applyTo(existing: ScheduledJob, nowMillis: Long, zoneId: ZoneId): ScheduledJob {
     val specZone = if (kind == ScheduleKind.Cron) effectiveCronZone(zoneId) else zoneId
     return existing.copy(
       name = name.trim(),
       cwd = cwd.trim(),
-      sessionPath = if (reuseSession) reusableSessionPath else null,
+      sessionPath = effectiveSessionPath(),
       prompt = prompt.trim(),
       engine = existing.engine,
       spec = buildSpec(existingSpec = existing.spec, nowMillis = nowMillis, zoneId = specZone),
@@ -135,6 +141,8 @@ internal data class ScheduleDraft(
       maxRunSeconds = maxRunSeconds,
     )
   }
+
+  private fun effectiveSessionPath(): String? = if (reuseSession && canReuseSession) reusableSessionPath else null
 
   private fun buildSpec(existingSpec: ScheduleSpec?, nowMillis: Long, zoneId: ZoneId): ScheduleSpec = when (kind) {
     ScheduleKind.Once -> ScheduleSpec.Once(onceTriggerAtMillis)
@@ -176,6 +184,7 @@ internal data class ScheduleDraft(
           draft.misfirePolicy.name,
           draft.maxRunSeconds,
           draft.enabled,
+          draft.sessionCwd,
         )
       },
       restore = { saved ->
@@ -190,6 +199,7 @@ internal data class ScheduleDraft(
           onceTriggerAtMillis = saved[7] as Long,
           reuseSession = saved[8] as Boolean,
           reusableSessionPath = saved[9] as String?,
+          sessionCwd = saved.getOrNull(14) as String?,
           overlapPolicy = OverlapPolicy.valueOf(saved[10] as String),
           misfirePolicy = MisfirePolicy.valueOf(saved[11] as String),
           maxRunSeconds = saved[12] as Int,
@@ -209,6 +219,7 @@ internal data class ScheduleDraft(
       onceTriggerAtMillis = truncateToMinute(nowMillis + DEFAULT_ONCE_LEAD_MILLIS),
       reuseSession = false,
       reusableSessionPath = null,
+      sessionCwd = null,
       overlapPolicy = OverlapPolicy.Skip,
       misfirePolicy = MisfirePolicy.Skip,
       maxRunSeconds = ScheduleSpec.DEFAULT_MAX_RUN_SECONDS,
@@ -232,6 +243,7 @@ internal data class ScheduleDraft(
         onceTriggerAtMillis = (job.spec as? ScheduleSpec.Once)?.triggerAtMillis ?: defaultOnce,
         reuseSession = job.sessionPath != null,
         reusableSessionPath = reusable,
+        sessionCwd = if (reusable != null) normalizePath(job.cwd) else null,
         overlapPolicy = job.overlapPolicy,
         misfirePolicy = job.misfirePolicy,
         maxRunSeconds = job.maxRunSeconds,
@@ -270,7 +282,25 @@ internal data class ScheduleDraft(
       .toInstant()
       .toEpochMilli()
 
+    /**
+     * Picks the most recent run session path eligible for reuse in [jobCwd], skipping sessions known to belong to a
+     * different workspace so moving a job's `cwd` never re-offers stale cross-workspace transcripts.
+     */
+    fun resolveReusableSession(
+      jobCwd: String,
+      runSessionPaths: Iterable<String>,
+      sessionCwdByPath: Map<String, String>,
+    ): String? {
+      val targetCwd = normalizePath(jobCwd)
+      return runSessionPaths.firstOrNull { path ->
+        val knownCwd = sessionCwdByPath[path]
+        knownCwd == null || normalizePath(knownCwd) == targetCwd
+      }
+    }
+
     private fun truncateToMinute(epochMillis: Long): Long =
       Instant.ofEpochMilli(epochMillis).truncatedTo(ChronoUnit.MINUTES).toEpochMilli()
+
+    private fun normalizePath(raw: String): String = raw.trim().let { if (it == "/") "/" else it.trimEnd('/') }
   }
 }
