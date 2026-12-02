@@ -18,6 +18,7 @@ import app.oopbot.host.HostRejected
 import app.oopbot.termux.TermuxInstall
 import app.oopbot.ui.components.SimmeringPot
 import app.oopbot.ui.schedules.ScheduleFormat
+import app.oopbot.ui.schedules.rememberMinuteClockMillis
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
 import java.io.IOException
@@ -108,10 +109,11 @@ internal fun AgentSection(
 private fun SchedulesLinkRow(graph: AppGraph, onOpenSchedules: () -> Unit) {
   val context = LocalContext.current
   val jobs by graph.scheduleRepository.jobs.collectAsStateWithLifecycle()
+  val nowMillis = rememberMinuteClockMillis()
   val summary = ScheduleFormat.formatSettingsSummary(
     jobs = jobs,
     resources = context.resources,
-    nowMillis = System.currentTimeMillis(),
+    nowMillis = nowMillis,
     zoneId = ZoneId.systemDefault(),
   )
   SettingsRow(

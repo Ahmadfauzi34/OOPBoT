@@ -17,7 +17,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -39,27 +38,27 @@ class ScheduleRunnerTest {
   }
 
   @Test
-  fun hasEnabledJobsWaitsForEnsureInitializedThenTracksChanges() = runTest {
+  fun missedRunsOmitBoundSessionPathAndPreserveJobCwd() = runTest {
     val harness = createHarness(this)
-    val emissions = CopyOnWriteArrayList<Boolean>()
-    val collector = launch { harness.repository.hasEnabledJobs.collect { emissions += it } }
-    runCurrent()
+    harness.now = 5_000L
+    val job = harness.repository.createJob(
+      NewScheduledJob(
+        name = "Bound Missed",
+        cwd = "/w/missed",
+        sessionPath = "/s/archived.jsonl",
+        prompt = "check",
+        spec = ScheduleSpec.Interval(everyMinutes = 60, anchorMillis = 10_000L),
+        timezone = "UTC",
+      ),
+    )
 
-    // No emission before initial load completes (prevents spurious PackageManager disable on cold boot).
-    assertTrue(emissions.isEmpty())
-
-    harness.repository.ensureInitialized()
-    runCurrent()
-    assertEquals(listOf(false), emissions)
-
-    val job = harness.repository.createJob(intervalDraft("j1", everyMinutes = 15, anchorMillis = 10_000L))
-    runCurrent()
-    assertEquals(listOf(false, true), emissions)
-
-    harness.repository.setEnabled(job.id, false)
-    runCurrent()
-    assertEquals(listOf(false, true, false), emissions)
-    collector.cancel()
+    // Claim 2 hours late (beyond Doze grace) -> MisfirePolicy.Skip records Missed with sessionPath = null.
+    val toRun = harness.repository.claimDueJobs(nowMillis = 10_000L + 2 * 60 * 60_000L)
+    assertTrue(toRun.isEmpty())
+    val missed = harness.repository.listRuns(job.id).single()
+    assertEquals(ScheduleRunStatus.Missed, missed.status)
+    assertEquals(null, missed.sessionPath)
+    assertEquals("/w/missed", missed.cwd)
   }
 
   @Test
@@ -182,11 +181,15 @@ class ScheduleRunnerTest {
     )
 
     assertEquals(RunNowOutcome.Started, harness.runner.runNow(skipJob.id))
+    runCurrent()
+    assertEquals(ScheduleRunStatus.Running, harness.repository.getJob(skipJob.id)?.lastStatus)
     assertEquals(RunNowOutcome.Skipped, harness.runner.runNow(skipJob.id))
     runCurrent()
+    assertEquals(ScheduleRunStatus.Running, harness.repository.getJob(skipJob.id)?.lastStatus)
     skipGate.complete(Unit)
     runCurrent()
 
+    assertEquals(ScheduleRunStatus.Succeeded, harness.repository.getJob(skipJob.id)?.lastStatus)
     val skipStatuses = harness.repository.listRuns(skipJob.id).map { it.status }.toSet()
     assertEquals(setOf(ScheduleRunStatus.Succeeded, ScheduleRunStatus.Skipped), skipStatuses)
 
@@ -394,6 +397,74 @@ class ScheduleRunnerTest {
     assertEquals(null, harness.alarmDriver.lastTriggerAt)
   }
 
+  @Test
+  fun enablesReceiverBeforeArmingAlarmAndCancelsBeforeDisabling() = runTest {
+    val harness = createHarness(this)
+    harness.now = 5_000L
+
+    harness.repository.ensureInitialized()
+    assertEquals(listOf("alarm:cancel", "receiver:false"), harness.alarmDriver.events)
+
+    harness.alarmDriver.events.clear()
+    val job = harness.repository.createJob(intervalDraft("first", everyMinutes = 15, anchorMillis = 10_000L))
+    assertEquals(listOf("receiver:true", "alarm:inexact:10000"), harness.alarmDriver.events)
+
+    harness.alarmDriver.events.clear()
+    harness.repository.setEnabled(job.id, false)
+    assertEquals(listOf("alarm:cancel", "receiver:false"), harness.alarmDriver.events)
+  }
+
+  @Test
+  fun fallsBackToFreshSessionWhenBoundSessionIsArchivedOrDeleted() = runTest {
+    val archived = hashSetOf("/s/archived.jsonl")
+    val seenSessionPaths = CopyOnWriteArrayList<String>()
+    var failNext = false
+    val harness = createHarness(
+      testScope = this,
+      isSessionUsable = { path, _ -> path !in archived },
+    ) { job, onSessionPath ->
+      seenSessionPaths += job.sessionPath ?: "<fresh>"
+      if (failNext) {
+        JobExecutionResult(status = ScheduleRunStatus.Failed, sessionPath = null, error = "connect failed")
+      } else {
+        onSessionPath("/s/fresh-created.jsonl")
+        JobExecutionResult(status = ScheduleRunStatus.Succeeded, sessionPath = "/s/fresh-created.jsonl")
+      }
+    }
+
+    val boundJob = harness.repository.createJob(
+      NewScheduledJob(
+        name = "Bound",
+        cwd = "/w/project",
+        sessionPath = "/s/archived.jsonl",
+        prompt = "Run check",
+        spec = ScheduleSpec.Interval(15, anchorMillis = 10_000L),
+        timezone = "UTC",
+      ),
+    )
+
+    // 1. Archived bound session -> executor receives null (fresh chat) and run records newly created session path.
+    assertEquals(RunNowOutcome.Started, harness.runner.runNow(boundJob.id))
+    runCurrent()
+    assertEquals(listOf("<fresh>"), seenSessionPaths)
+    val firstRun = harness.repository.listRuns(boundJob.id).single()
+    assertEquals("/s/fresh-created.jsonl", firstRun.sessionPath)
+    assertEquals("/w/project", firstRun.cwd)
+
+    // 2. If fresh session fails before creating a file, run MUST NOT fall back to recording the archived sessionPath.
+    failNext = true
+    assertEquals(RunNowOutcome.Started, harness.runner.runNow(boundJob.id))
+    runCurrent()
+    val failedRun = harness.repository.listRuns(boundJob.id).first()
+    assertEquals(ScheduleRunStatus.Failed, failedRun.status)
+    assertEquals(null, failedRun.sessionPath)
+
+    // 3. Proactive deletion cleanup unbinds job.sessionPath in SQLite and updates jobs snapshot.
+    assertEquals(1, harness.repository.clearSessionPaths(listOf("/s/archived.jsonl")))
+    assertEquals(null, harness.repository.getJob(boundJob.id)?.sessionPath)
+    assertEquals(null, harness.repository.jobs.value.first { it.id == boundJob.id }.sessionPath)
+  }
+
   private fun intervalDraft(
     name: String,
     everyMinutes: Int,
@@ -413,6 +484,7 @@ class ScheduleRunnerTest {
   private fun createHarness(
     testScope: TestScope,
     maxConcurrentRuns: Int = ScheduleRunner.MAX_CONCURRENT_RUNS,
+    isSessionUsable: (String, Long) -> Boolean = { _, _ -> true },
     executor: ScheduledJobExecutor = ScheduledJobExecutor { _, _ -> JobExecutionResult(ScheduleRunStatus.Succeeded) },
   ): Harness {
     val dispatcher = StandardTestDispatcher(testScope.testScheduler)
@@ -426,7 +498,7 @@ class ScheduleRunnerTest {
     val clockBox = MutableClock()
     val repo = ScheduleRepository(
       store = store,
-      alarmScheduler = AlarmScheduler(alarmDriver),
+      alarmScheduler = AlarmScheduler(alarmDriver) { enabled -> alarmDriver.events += "receiver:$enabled" },
       preferExactAlarms = preferExact,
       scope = testScope.backgroundScope,
       ioDispatcher = dispatcher,
@@ -439,6 +511,7 @@ class ScheduleRunnerTest {
       scope = testScope.backgroundScope,
       clock = { clockBox.now },
       maxConcurrentRuns = maxConcurrentRuns,
+      isSessionUsable = isSessionUsable,
     )
     return Harness(repo, runner, keepAlive, transitions, alarmDriver, clockBox)
   }
@@ -461,20 +534,24 @@ class ScheduleRunnerTest {
   }
 
   private class FakeAlarmDriver : AlarmDriver {
+    val events = CopyOnWriteArrayList<String>()
     var lastTriggerAt: Long? = null
 
     override fun canScheduleExactAlarms(): Boolean = false
 
     override fun scheduleInexact(triggerAtMillis: Long) {
       lastTriggerAt = triggerAtMillis
+      events += "alarm:inexact:$triggerAtMillis"
     }
 
     override fun scheduleExact(triggerAtMillis: Long) {
       lastTriggerAt = triggerAtMillis
+      events += "alarm:exact:$triggerAtMillis"
     }
 
     override fun cancel() {
       lastTriggerAt = null
+      events += "alarm:cancel"
     }
   }
 }

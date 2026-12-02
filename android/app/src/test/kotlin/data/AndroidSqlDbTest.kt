@@ -141,6 +141,76 @@ class AndroidSqlDbTest {
   }
 
   @Test
+  fun upgradesV2DatabaseToV3AddingScheduleRunCwdColumn() {
+    val name = "v2-upgrade-${UUID.randomUUID()}.db"
+    val v2 = object : SQLiteOpenHelper(context, name, null, 2) {
+      override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE scheduled_jobs (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            cwd TEXT NOT NULL,
+            session_path TEXT,
+            prompt TEXT NOT NULL,
+            engine TEXT,
+            schedule_kind TEXT NOT NULL,
+            schedule_spec TEXT NOT NULL,
+            timezone TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            overlap_policy TEXT NOT NULL DEFAULT 'skip',
+            misfire_policy TEXT NOT NULL DEFAULT 'skip',
+            max_run_seconds INTEGER NOT NULL DEFAULT 900,
+            next_run_at INTEGER,
+            last_run_at INTEGER,
+            last_status TEXT NOT NULL DEFAULT 'never',
+            last_error TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+          )
+          """.trimIndent(),
+        )
+        db.execSQL(
+          """
+          CREATE TABLE schedule_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL REFERENCES scheduled_jobs(id) ON DELETE CASCADE,
+            started_at INTEGER NOT NULL,
+            finished_at INTEGER,
+            status TEXT NOT NULL,
+            session_path TEXT,
+            summary TEXT,
+            error TEXT
+          )
+          """.trimIndent(),
+        )
+        db.execSQL(
+          "INSERT INTO scheduled_jobs (id, name, cwd, prompt, schedule_kind, schedule_spec, timezone, created_at, " +
+            "updated_at) VALUES ('legacy-job', 'Legacy', '/w/old', 'hi', 'once', '1000', 'UTC', 100, 100)",
+        )
+        db.execSQL(
+          "INSERT INTO schedule_runs (job_id, started_at, finished_at, status, session_path, summary) " +
+            "VALUES ('legacy-job', 500, 600, 'succeeded', '/s/legacy.jsonl', 'ok')",
+        )
+      }
+
+      override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
+    v2.writableDatabase.close()
+    v2.close()
+
+    val (_, db) = openDb(name)
+    val legacyRuns = db.schedules.listRuns("legacy-job")
+    assertEquals(1, legacyRuns.size)
+    assertEquals("/s/legacy.jsonl", legacyRuns.single().sessionPath)
+    assertEquals(null, legacyRuns.single().cwd)
+
+    val newRunId = requireNotNull(db.schedules.recordRunStart("legacy-job", startedAt = 2_000L, sessionPath = "/s/new"))
+    assertTrue(newRunId > 0L)
+    assertEquals("/w/old", db.schedules.listRuns("legacy-job").first().cwd)
+  }
+
+  @Test
   fun scheduleStoreUpdatesPreserveRunsCascadesDeletesPrunesAndRecovers() {
     val (_, db) = openDb()
     val job = sampleJob("job-cascade")

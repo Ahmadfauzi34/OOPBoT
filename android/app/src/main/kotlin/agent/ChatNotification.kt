@@ -9,6 +9,7 @@ import app.oopbot.core.model.ChatLocation
 import app.oopbot.core.model.FolderDisplay
 import app.oopbot.core.model.InboxEntry
 import app.oopbot.core.model.InboxReason
+import app.oopbot.core.model.ScheduledPromptEnvelope
 import app.oopbot.core.platform.AppEntry
 
 /** What OOPBoT's notifications about one chat share: their tag, title and look, and the chat a tap opens. */
@@ -26,11 +27,17 @@ internal object ChatNotification {
   fun title(context: Context, process: AgentProcess, headline: String): String =
     chatTitle(process)?.let { context.getString(R.string.chat_notification_title, headline, it) } ?: headline
 
-  /** The chat's name, or else its first message; null for a chat with neither. */
-  private fun chatTitle(process: AgentProcess): String? = process.sessionName.value?.takeIf { it.isNotBlank() }
-    ?: process.timeline.state.value.items.firstNotNullOfOrNull {
+  /** The chat's name, or else its first message (stripping scheduled-prompt envelope metadata); null if neither. */
+  internal fun chatTitle(sessionName: String?, firstUserText: String?): String? =
+    sessionName?.takeIf { it.isNotBlank() }
+      ?: firstUserText?.takeIf { it.isNotBlank() }?.let(ScheduledPromptEnvelope::displayTitle)
+
+  private fun chatTitle(process: AgentProcess): String? = chatTitle(
+    sessionName = process.sessionName.value,
+    firstUserText = process.timeline.state.value.items.firstNotNullOfOrNull {
       (it as? TimelineItem.User)?.text?.takeIf(String::isNotBlank)
-    }
+    },
+  )
 
   /**
    * [process]'s [ChatInbox] entry for [reason], now, naming [asker] as the subagent that asked; null before Pi names

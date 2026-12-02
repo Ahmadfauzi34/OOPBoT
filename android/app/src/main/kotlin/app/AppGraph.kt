@@ -2,6 +2,7 @@ package app.oopbot.app
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -28,6 +29,7 @@ import app.oopbot.data.ExplorerCache
 import app.oopbot.data.ModelDefaults
 import app.oopbot.data.NoticeStore
 import app.oopbot.data.OopbotDatabase
+import app.oopbot.data.OopbotSqlException
 import app.oopbot.data.PiExtensionUpdate
 import app.oopbot.data.Preferences
 import app.oopbot.data.RemoteHosts
@@ -94,7 +96,16 @@ internal class AppGraph(
     notices = NoticeStore(db = database, dir = File(application.filesDir, "notices")),
     scope = scope,
     db = database,
-    onSessionsDeleted = onSessionsDeleted,
+    onSessionsDeleted = { deleted ->
+      onSessionsDeleted(deleted)
+      scope.launch(Dispatchers.IO) {
+        try {
+          scheduleRepository.clearSessionPaths(deleted)
+        } catch (error: OopbotSqlException) {
+          Log.w(TAG, "Failed to unbind deleted sessions from schedules", error)
+        }
+      }
+    },
   )
   val sessionArchive = SessionArchive(sessionRepository, preferences, scope)
   private val visibility = AppVisibility(application)
@@ -105,10 +116,10 @@ internal class AppGraph(
   private val turnNotifications = TurnNotifications(application, visibility, chatInbox) { folderDisplay(this) }
   val alarmScheduler = AlarmScheduler(application)
   val scheduleRepository = ScheduleRepository(
-    database.schedules,
-    alarmScheduler,
-    preferences.exactScheduleAlarms,
-    scope,
+    store = database.schedules,
+    alarmScheduler = alarmScheduler,
+    preferExactAlarms = preferences.exactScheduleAlarms,
+    scope = scope,
   )
   private val scheduleProposalApprover = object : ScheduleProposalApprover {
     override suspend fun createJob(draft: NewScheduledJob): ScheduledJob = scheduleRepository.createJob(draft)
@@ -185,10 +196,11 @@ internal class AppGraph(
   )
   val localModels = LocalModels(application, scope, keepAlive, accountRepository, preferences)
   val scheduleRunner = ScheduleRunner(
-    scheduleRepository,
-    keepAlive,
-    AgentProcessJobExecutor(registry, application),
-    scope,
+    repository = scheduleRepository,
+    keepAlive = keepAlive,
+    executor = AgentProcessJobExecutor(registry, application),
+    scope = scope,
+    isSessionUsable = ::isScheduledSessionUsable,
   )
 
   /** The session files of the chats on screen, which Pi can name late. */
@@ -383,7 +395,16 @@ internal class AppGraph(
     }
   }
 
+  private fun isScheduledSessionUsable(path: String, jobUpdatedAt: Long): Boolean = evaluateScheduledSessionUsable(
+    isArchived = sessionArchive.isArchived(path),
+    lastSyncedAt = sessionRepository.lastSyncedAt.value,
+    jobUpdatedAt = jobUpdatedAt,
+    inSessionIndex = sessionRepository.sessions.value.any { it.path == path },
+    inRegistry = registry.hasSession(path),
+  )
+
   companion object {
+    private const val TAG = "OOPBoT"
     private val graphs = Collections.synchronizedMap(WeakHashMap<Application, AppGraph>())
 
     fun attach(application: Application, graph: AppGraph) {
@@ -394,6 +415,26 @@ internal class AppGraph(
       "AppGraph not attached to ${context.applicationContext}"
     }
   }
+}
+
+/**
+ * Decides whether a scheduled job's bound `sessionPath` should be reused:
+ * - Always `false` if archived (local Android state is authoritative even before a host sync).
+ * - `true` if no live host listing has succeeded yet (`lastSyncedAt == null`, e.g. cold boot or failed initial sync),
+ *   if the job was created/updated after the latest successful sync began (`jobUpdatedAt > lastSyncedAt`), or if the
+ *   session is present in the synced listing or tracked by `AgentRegistry` (open or parked).
+ */
+internal fun evaluateScheduledSessionUsable(
+  isArchived: Boolean,
+  lastSyncedAt: Long?,
+  jobUpdatedAt: Long,
+  inSessionIndex: Boolean,
+  inRegistry: Boolean,
+): Boolean = when {
+  isArchived -> false
+  lastSyncedAt == null -> true
+  jobUpdatedAt > lastSyncedAt -> true
+  else -> inSessionIndex || inRegistry
 }
 
 internal val Context.appGraph: AppGraph get() = AppGraph.of(this)

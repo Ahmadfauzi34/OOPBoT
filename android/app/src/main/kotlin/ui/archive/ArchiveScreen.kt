@@ -46,10 +46,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.oopbot.R
 import app.oopbot.app.appGraph
+import app.oopbot.core.model.ScheduledPromptEnvelope
 import app.oopbot.data.ArchivedSession
 import app.oopbot.data.SessionRepository
 import app.oopbot.host.SessionInfo
-import app.oopbot.schedule.ScheduledPromptEnvelope
 import app.oopbot.ui.LocalTransitionSettled
 import app.oopbot.ui.ShellActions
 import app.oopbot.ui.chat.ConfirmDialog

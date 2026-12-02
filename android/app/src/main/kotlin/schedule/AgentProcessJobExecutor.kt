@@ -13,6 +13,7 @@ import app.oopbot.agent.TooManyRunning
 import app.oopbot.agent.text
 import app.oopbot.core.model.ScheduleRunStatus
 import app.oopbot.core.model.ScheduledJob
+import app.oopbot.core.model.ScheduledPromptEnvelope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable

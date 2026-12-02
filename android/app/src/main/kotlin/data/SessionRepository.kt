@@ -35,9 +35,11 @@ internal class SessionRepository(
   scope: CoroutineScope,
   private val db: OopbotDatabase? = null,
   private val onSessionsDeleted: (Collection<String>) -> Unit = {},
+  private val clock: () -> Long = System::currentTimeMillis,
 ) {
   private val sessionsState = MutableStateFlow(db?.sessions?.list().orEmpty())
   private val loadedState = MutableStateFlow(false)
+  private val lastSyncedAtState = MutableStateFlow<Long?>(null)
   private val listingsFlow = MutableSharedFlow<List<SessionInfo>>(
     extraBufferCapacity = 1,
     onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -64,6 +66,12 @@ internal class SessionRepository(
 
   /** True once the first live refresh finished, successfully or not. */
   val loaded: StateFlow<Boolean> = loadedState.asStateFlow()
+
+  /**
+   * Epoch millis when the latest successful host [listNow] started, or `null` if no live host listing has succeeded
+   * yet in this process (remains `null` when an initial refresh fails).
+   */
+  val lastSyncedAt: StateFlow<Long?> = lastSyncedAtState.asStateFlow()
 
   /** Each list a refresh reads from the host, as it arrives; a failed refresh sends none, and none are replayed. */
   val listings: SharedFlow<List<SessionInfo>> = listingsFlow.asSharedFlow()
@@ -154,8 +162,10 @@ internal class SessionRepository(
    * host's workspaces; throws like [delete], or [JSONException].
    */
   suspend fun listNow(): List<SessionInfo> {
+    val syncStartedAt = clock()
     val listed = hostClient.sessions().sortedWith(SESSION_ORDER)
     sessionsState.value = listed
+    lastSyncedAtState.value = syncStartedAt
     listingsFlow.tryEmit(listed)
     loadedState.value = true
     db?.sessions?.syncAsync(listed)

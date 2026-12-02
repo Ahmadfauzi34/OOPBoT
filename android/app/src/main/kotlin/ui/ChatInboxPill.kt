@@ -70,6 +70,7 @@ import app.oopbot.app.appGraph
 import app.oopbot.core.model.ChatLocation
 import app.oopbot.core.model.InboxEntry
 import app.oopbot.core.model.InboxReason
+import app.oopbot.core.model.ScheduledPromptEnvelope
 import app.oopbot.ui.components.HeaderBarHeight
 import app.oopbot.ui.components.LucideIcon
 import app.oopbot.ui.theme.OopbotTokens
@@ -193,7 +194,7 @@ private fun RowScope.SinglePillContent(entry: InboxEntry) {
   val colors = oopbotColors
   ReasonBadge(entry.reason, PILL_BADGE_SIZE)
   Text(
-    text = entry.title ?: stringResource(R.string.chat_new_chat),
+    text = entry.title?.let(ScheduledPromptEnvelope::displayTitle) ?: stringResource(R.string.chat_new_chat),
     modifier = Modifier.weight(1f, fill = false),
     color = colors.surface0,
     fontSize = PILL_TEXT_SIZE,
@@ -325,7 +326,7 @@ private fun InboxRow(entry: InboxEntry, now: Long, onOpen: (InboxEntry) -> Unit)
     ReasonBadge(entry.reason, ROW_BADGE_SIZE)
     Column(modifier = Modifier.weight(1f)) {
       Text(
-        text = entry.title ?: stringResource(R.string.chat_new_chat),
+        text = entry.title?.let(ScheduledPromptEnvelope::displayTitle) ?: stringResource(R.string.chat_new_chat),
         color = colors.foreground,
         fontSize = 13.5.sp,
         fontWeight = FontWeight.Bold,

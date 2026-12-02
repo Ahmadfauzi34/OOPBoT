@@ -4,7 +4,7 @@
 Layer 0 neutral foundation for the Android app, mirroring Rust `src/common/`: shared value models, narrow port/contract interfaces, and low-level Android platform helpers with **zero dependencies on feature, storage, transport, or UI packages**.
 
 ## Ownership
-- **Shared Value Models & Contracts (`core/model/`):** `AppTheme.kt`, `BundledExtension.kt`, `ExplorerModels.kt` (`SortKey`, `ExplorerSort`, `ExplorerTab`), `ExtensionWidget.kt`, `FolderDisplay.kt`, `FolderPaths.kt` (`folderKey`, `sameFolder`), `IdleStop.kt`, `InboxModels.kt` (`ChatLocation`, `InboxReason`, `InboxEntry`), `KeptBySession.kt`, `LocalModelSettings.kt`, `NoticeModels.kt` (`AppNotice`, `NoticeLevel`, `SavedNotice`), `Pane.kt`, `SavedLayout.kt`, `ScheduleModels.kt`, `ScheduleProposalPort.kt`, `SkillText.kt` (`typedText`).
+- **Shared Value Models & Contracts (`core/model/`):** `AppTheme.kt`, `BundledExtension.kt`, `ExplorerModels.kt` (`SortKey`, `ExplorerSort`, `ExplorerTab`), `ExtensionWidget.kt`, `FolderDisplay.kt`, `FolderPaths.kt` (`folderKey`, `sameFolder`), `IdleStop.kt`, `InboxModels.kt` (`ChatLocation`, `InboxReason`, `InboxEntry`), `KeptBySession.kt`, `LocalModelSettings.kt`, `NoticeModels.kt` (`AppNotice`, `NoticeLevel`, `SavedNotice`), `Pane.kt`, `SavedLayout.kt`, `ScheduleModels.kt`, `ScheduleProposalPort.kt`, `ScheduledPromptEnvelope.kt`, `SkillText.kt` (`typedText`).
 - **Android Platform Primitives (`core/platform/`):** `AgentPoolControl.kt`, `AppEntry.kt`, `AppStrings.kt`, `KeepAliveHandle.kt`, and variant-specific `TermuxBuild.kt` (`src/debug/.../core/platform/TermuxBuild.kt` & `src/release/.../core/platform/TermuxBuild.kt`).
 
 ## Local Contracts

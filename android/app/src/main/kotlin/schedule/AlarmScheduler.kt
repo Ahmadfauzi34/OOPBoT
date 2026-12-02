@@ -28,17 +28,30 @@ internal interface AlarmDriver {
  * `setExactAndAllowWhileIdle` only when the user opts into exact timing AND Android grants `SCHEDULE_EXACT_ALARM`,
  * catching `SecurityException` as defense-in-depth if permission is revoked concurrently.
  */
-internal class AlarmScheduler(private val driver: AlarmDriver) {
-  constructor(context: Context) : this(AndroidAlarmDriver(context.applicationContext))
+internal class AlarmScheduler(
+  private val driver: AlarmDriver,
+  private val onReceiverEnabledChanged: (Boolean) -> Unit = {},
+) {
+  constructor(context: Context) : this(
+    driver = AndroidAlarmDriver(context.applicationContext),
+    onReceiverEnabledChanged = { enabled ->
+      ScheduleAlarmReceiver.syncEnabled(context.applicationContext, enabled)
+    },
+  )
 
   fun canScheduleExactAlarms(): Boolean = driver.canScheduleExactAlarms()
 
-  /** Arms the single wake alarm for [nextTriggerAtMillis], or cancels any existing alarm when null. */
-  fun sync(nextTriggerAtMillis: Long?, preferExact: Boolean) {
+  /**
+   * Arms the single wake alarm for [nextTriggerAtMillis], or cancels any existing alarm when null, while synchronously
+   * ordering [onReceiverEnabledChanged] around `AlarmManager` calls (enable BEFORE arm, cancel BEFORE disable).
+   */
+  fun sync(nextTriggerAtMillis: Long?, preferExact: Boolean, hasEnabledJobs: Boolean = nextTriggerAtMillis != null) {
     if (nextTriggerAtMillis == null) {
       driver.cancel()
+      onReceiverEnabledChanged(hasEnabledJobs)
       return
     }
+    onReceiverEnabledChanged(true)
     if (preferExact && driver.canScheduleExactAlarms()) {
       try {
         driver.scheduleExact(nextTriggerAtMillis)
