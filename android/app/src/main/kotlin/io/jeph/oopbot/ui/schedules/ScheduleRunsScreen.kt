@@ -35,10 +35,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.ChatLocation
 import io.jeph.oopbot.appGraph
-import io.jeph.oopbot.schedule.OverlapPolicy
-import io.jeph.oopbot.schedule.ScheduleRun
-import io.jeph.oopbot.schedule.ScheduleRunStatus
-import io.jeph.oopbot.schedule.ScheduledJob
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.ScheduleRun
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduledJob
 import io.jeph.oopbot.ui.components.HeaderBar
 import io.jeph.oopbot.ui.components.HeaderButton
 import io.jeph.oopbot.ui.components.SnackbarStack

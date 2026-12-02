@@ -3,6 +3,10 @@ package io.jeph.oopbot.workspace
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.agent.AgentRegistry
 import io.jeph.oopbot.agent.TooManyRunning
+import io.jeph.oopbot.core.model.Pane
+import io.jeph.oopbot.core.model.SavedLayout
+import io.jeph.oopbot.core.model.SavedPaneItem
+import io.jeph.oopbot.core.model.SavedTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job

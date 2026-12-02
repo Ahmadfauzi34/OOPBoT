@@ -45,12 +45,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduledJob
 import io.jeph.oopbot.data.OopbotSqlException
 import io.jeph.oopbot.schedule.AlarmScheduler
-import io.jeph.oopbot.schedule.OverlapPolicy
 import io.jeph.oopbot.schedule.RunNowOutcome
-import io.jeph.oopbot.schedule.ScheduleRunStatus
-import io.jeph.oopbot.schedule.ScheduledJob
 import io.jeph.oopbot.termux.TermuxInstall
 import io.jeph.oopbot.ui.LocalTransitionSettled
 import io.jeph.oopbot.ui.components.HeaderBar

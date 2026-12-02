@@ -6,17 +6,7 @@
     ["(root)", "schedule"],
     ["(root)", "ui"],
     ["agent", "data"],
-    ["agent", "host"],
-    ["agent", "schedule"],
-    ["agent", "workspace"],
-    ["data", "host"],
-    ["data", "localmodel"],
-    ["data", "schedule"],
-    ["data", "workspace"],
-    ["files", "workspace"],
-    ["git", "workspace"],
-    ["host", "termux"],
-    ["terminal", "workspace"]
+    ["host", "termux"]
   ],
   "allowed_non_ui_root_imports": [
     "agent/AgentService.kt -> MainActivity",

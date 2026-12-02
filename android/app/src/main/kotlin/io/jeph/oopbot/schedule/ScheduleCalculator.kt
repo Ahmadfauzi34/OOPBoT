@@ -1,5 +1,8 @@
 package io.jeph.oopbot.schedule
 
+import io.jeph.oopbot.core.model.MisfirePolicy
+import io.jeph.oopbot.core.model.ScheduleSpec
+import io.jeph.oopbot.core.model.ScheduledJob
 import java.time.ZoneId
 
 /** Result of evaluating a due job against [MisfirePolicy] and [ScheduleCalculator.MISFIRE_GRACE_MILLIS]. */

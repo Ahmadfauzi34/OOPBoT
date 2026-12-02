@@ -6,7 +6,7 @@ Manages durable app state, session indexing, transcript caching, FTS full-text a
 ## Ownership
 - **SQLite Engine & Schema:** `SqlDb.kt`, `AndroidSqlDb.kt`, `OopbotSchema.kt` (v2), `OopbotDatabase.kt`.
 - **SQLite Domain Stores & Indexing:** `OopbotMetaStores.kt` (`PrefsDbStore`, `NoticesDbStore`), `OopbotSessionStores.kt` (`SessionsDbStore`, `DraftsDbStore`, `InboxDbStore`), `ScheduleDbStore.kt`, `TranscriptIndexer.kt`.
-- **Repositories & Settings:** `Preferences.kt`, `NoticeStore.kt`, `SessionRepository.kt` (`SessionHost`), `SessionArchive.kt`, `AutoArchive.kt`, `AccountRepository.kt`, `ConfigBackups.kt`, `ExplorerCache.kt`, `ModelDefaults.kt`, `PendingReload.kt`, `PiExtensionUpdate.kt`, `RemoteHosts.kt`, `RemotePasswords.kt`, `Workspaces.kt`, `BundledExtension.kt`.
+- **Repositories & Settings:** `Preferences.kt`, `NoticeStore.kt`, `SessionRepository.kt`, `SessionArchive.kt`, `AutoArchive.kt`, `AccountRepository.kt`, `ConfigBackups.kt`, `ExplorerCache.kt`, `ModelDefaults.kt`, `PendingReload.kt`, `PiExtensionUpdate.kt`, `RemoteHosts.kt`, `RemotePasswords.kt`, `Workspace.kt`.
 
 ## Local Contracts
 - **Framework SQLite Only (`minSdk = 29`):** `AndroidSqlDb` uses Android's zero-dependency `SQLiteOpenHelper` with `WAL` (`setWriteAheadLoggingEnabled(true)`), `PRAGMA foreign_keys = ON`, `busy_timeout = 5000`, `synchronous = NORMAL`, and `temp_store = MEMORY`.
@@ -20,7 +20,7 @@ Manages durable app state, session indexing, transcript caching, FTS full-text a
 
 ## Work Guidance
 - Mirror every SQL schema or query change with JVM tests against `org.xerial:sqlite-jdbc` via `JdbcSqlDb` and Android framework `SQLiteOpenHelper` via Robolectric (`AndroidSqlDbTest`) under `android/app/src/test/kotlin/io/jeph/oopbot/data/`.
-- Keep `SessionHost` narrow and free of Android framework types so `SessionRepositoryTest` stays pure JVM.
+- `data/` depends one-way on `core/model/` and `host/` (`SessionHost` lives in `host/SessionHost.kt`); do not reintroduce `data <-> host`, `data <-> schedule`, `data <-> localmodel`, or `data <-> workspace` cycles.
 
 ## Verification
 - `cd android && gradle :app:testDebugUnitTest --tests "io.jeph.oopbot.data.*"`

@@ -46,6 +46,7 @@ import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.agent.ChatKey
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.core.model.Pane
 import io.jeph.oopbot.host.SessionInfo
 import io.jeph.oopbot.ui.ShellActions
 import io.jeph.oopbot.ui.chat.ConfirmDialog
@@ -59,7 +60,6 @@ import io.jeph.oopbot.ui.sidebar.rememberFolderNames
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
 import io.jeph.oopbot.ui.theme.pathTextStyle
-import io.jeph.oopbot.workspace.Pane
 import io.jeph.oopbot.workspace.WorkspaceTab
 
 /**

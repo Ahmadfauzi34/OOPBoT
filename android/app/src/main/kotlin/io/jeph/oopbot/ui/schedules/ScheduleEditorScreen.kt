@@ -20,8 +20,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.core.model.ScheduledJob
 import io.jeph.oopbot.data.OopbotSqlException
-import io.jeph.oopbot.schedule.ScheduledJob
 import io.jeph.oopbot.ui.chat.ConfirmDialog
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.components.SnackbarStackState

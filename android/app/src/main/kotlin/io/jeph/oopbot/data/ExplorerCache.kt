@@ -1,5 +1,6 @@
 package io.jeph.oopbot.data
 
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.host.FileEntry
 import io.jeph.oopbot.host.GitChange
 import io.jeph.oopbot.host.GitChanges

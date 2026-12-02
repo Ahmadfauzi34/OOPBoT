@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.core.model.LocalModelSettings
 import io.jeph.oopbot.data.Preferences
 import io.jeph.oopbot.localmodel.CatalogModel
 import io.jeph.oopbot.localmodel.LocalModelRuntime
@@ -37,7 +38,6 @@ import io.jeph.oopbot.localmodel.catalog.DownloadFailure
 import io.jeph.oopbot.localmodel.catalog.DownloadState
 import io.jeph.oopbot.localmodel.catalog.EngineChoice
 import io.jeph.oopbot.localmodel.catalog.LocalModelCatalog
-import io.jeph.oopbot.localmodel.catalog.LocalModelSettings
 import io.jeph.oopbot.localmodel.engine.Backend
 import io.jeph.oopbot.localmodel.engine.EngineKind
 import io.jeph.oopbot.localmodel.engine.label

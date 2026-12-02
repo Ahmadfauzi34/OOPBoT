@@ -1,12 +1,12 @@
 package io.jeph.oopbot.data
 
-import io.jeph.oopbot.schedule.MisfirePolicy
-import io.jeph.oopbot.schedule.OverlapPolicy
-import io.jeph.oopbot.schedule.ScheduleKind
-import io.jeph.oopbot.schedule.ScheduleRun
-import io.jeph.oopbot.schedule.ScheduleRunStatus
-import io.jeph.oopbot.schedule.ScheduleSpec
-import io.jeph.oopbot.schedule.ScheduledJob
+import io.jeph.oopbot.core.model.MisfirePolicy
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.ScheduleKind
+import io.jeph.oopbot.core.model.ScheduleRun
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduleSpec
+import io.jeph.oopbot.core.model.ScheduledJob
 
 /**
  * SQLite store for `scheduled_jobs` and `schedule_runs` in `oopbot.db`.

@@ -3,6 +3,10 @@ package io.jeph.oopbot.agent
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import io.jeph.oopbot.core.model.NewScheduledJob
+import io.jeph.oopbot.core.model.ScheduleProposalApprover
+import io.jeph.oopbot.core.model.ScheduleSpec
+import io.jeph.oopbot.core.model.ScheduledJob
 import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.data.NoticeStore
 import io.jeph.oopbot.data.PasswordCipher
@@ -14,11 +18,8 @@ import io.jeph.oopbot.host.HostChannel
 import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.host.HostProtocol
 import io.jeph.oopbot.host.LineReader
-import io.jeph.oopbot.schedule.NewScheduledJob
+import io.jeph.oopbot.schedule.DefaultScheduleProposalHandler
 import io.jeph.oopbot.schedule.ScheduleCalculator
-import io.jeph.oopbot.schedule.ScheduleProposalApprover
-import io.jeph.oopbot.schedule.ScheduleSpec
-import io.jeph.oopbot.schedule.ScheduledJob
 import io.jeph.oopbot.termux.TermuxSetup
 import java.io.BufferedReader
 import java.io.File
@@ -257,7 +258,7 @@ class AgentProcessScheduleProposalTest {
       sessions = sessions,
       remoteHosts = remoteHosts,
       disabledExtensions = MutableStateFlow(emptySet()),
-      scheduleApprover = approver,
+      scheduleProposalHandler = DefaultScheduleProposalHandler(approver),
       knownWorkspaces = MutableStateFlow(listOf("/data/data/com.termux/files/home/app")),
       scheduleClock = clock,
       scheduleZone = { ZoneId.of("UTC") },

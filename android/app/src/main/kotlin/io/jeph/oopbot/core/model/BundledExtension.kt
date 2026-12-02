@@ -1,4 +1,4 @@
-package io.jeph.oopbot.data
+package io.jeph.oopbot.core.model
 
 import androidx.annotation.StringRes
 import io.jeph.oopbot.R

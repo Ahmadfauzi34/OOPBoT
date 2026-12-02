@@ -1,8 +1,8 @@
 package io.jeph.oopbot.agent
 
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.data.Reconnect
 import io.jeph.oopbot.data.RemoteHosts
-import io.jeph.oopbot.data.folderKey
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.RemoteFailure
 import kotlinx.coroutines.CoroutineScope

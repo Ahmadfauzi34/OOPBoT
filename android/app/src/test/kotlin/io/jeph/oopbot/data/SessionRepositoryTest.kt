@@ -1,6 +1,7 @@
 package io.jeph.oopbot.data
 
 import io.jeph.oopbot.host.HostRejected
+import io.jeph.oopbot.host.SessionHost
 import io.jeph.oopbot.host.SessionInfo
 import java.io.IOException
 import java.util.concurrent.Executor

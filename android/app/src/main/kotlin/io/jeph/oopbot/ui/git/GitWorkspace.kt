@@ -259,7 +259,7 @@ internal class GitWorkspace(
   }
 }
 
-/** Each workspace's [GitWorkspace], by [io.jeph.oopbot.data.folderKey], made the first time it's asked for. */
+/** Each workspace's [GitWorkspace], by [io.jeph.oopbot.core.model.folderKey], made the first time it's asked for. */
 internal class GitWorkspaces(
   private val git: GitHost,
   private val cache: ExplorerCache? = null,

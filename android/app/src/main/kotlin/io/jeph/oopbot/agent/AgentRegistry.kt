@@ -1,8 +1,8 @@
 package io.jeph.oopbot.agent
 
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.model.Pane
 import io.jeph.oopbot.core.platform.AppStrings
-import io.jeph.oopbot.workspace.Pane
 import java.util.IdentityHashMap
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope

@@ -1,5 +1,6 @@
 package io.jeph.oopbot.workspace
 
+import io.jeph.oopbot.core.model.Pane
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

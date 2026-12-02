@@ -1,10 +1,10 @@
 package io.jeph.oopbot.data
 
-import io.jeph.oopbot.schedule.MisfirePolicy
-import io.jeph.oopbot.schedule.OverlapPolicy
-import io.jeph.oopbot.schedule.ScheduleRunStatus
-import io.jeph.oopbot.schedule.ScheduleSpec
-import io.jeph.oopbot.schedule.ScheduledJob
+import io.jeph.oopbot.core.model.MisfirePolicy
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduleSpec
+import io.jeph.oopbot.core.model.ScheduledJob
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -4,6 +4,7 @@ import android.util.Log
 import io.jeph.oopbot.agent.ExtensionWidget
 import io.jeph.oopbot.agent.KeptBySession
 import io.jeph.oopbot.host.HostRejected
+import io.jeph.oopbot.host.SessionHost
 import io.jeph.oopbot.host.SessionInfo
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -21,17 +22,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
-
-/**
- * Host RPC operations needed by [SessionRepository], abstracted from [io.jeph.oopbot.host.HostClient] for unit tests.
- */
-internal interface SessionHost {
-  suspend fun sessions(): List<SessionInfo>
-
-  suspend fun deleteSessions(paths: List<String>)
-
-  suspend fun sessionMessages(path: String): JSONArray
-}
 
 /**
  * Pi's session list, newest first. Seeded on cold start from SQLite `session_index` so the sidebar and archive

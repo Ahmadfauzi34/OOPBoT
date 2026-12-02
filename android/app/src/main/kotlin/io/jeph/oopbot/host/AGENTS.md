@@ -4,8 +4,8 @@
 Manages communication between the Android app and Termux / remote SSH hosts: local TCP socket server (`HostServer`), connection/version manager (`HostClient`), Termux wake/launcher intents (`HostLauncher`, `TermuxWaker`), helper daemon pairing (`HelperBridge`, `HelperPairing`, `HelperProtocol`), RPC file/git clients (`FileHost`, `GitHost`), and the in-process Rust JNI binding (`OopbotBridge`).
 
 ## Ownership
-- **Socket Server & Client Coordination:** `HostServer.kt`, `HostClient.kt`, `HostChannel.kt`, `HostProtocol.kt`, `HostModels.kt`, `HostFailure.kt`, `HostRejected.kt`, `SharedHost.kt`, `LineReader.kt`.
-- **Termux Launch & Variant Isolation:** `HostLauncher.kt`, `HostResultReceiver.kt`, `TermuxWakeActivity.kt`, `TermuxWaker.kt`, `PlaySetup.kt`, and variant-specific `TermuxBuild.kt` (`src/debug/.../TermuxBuild.kt` & `src/release/.../TermuxBuild.kt`).
+- **Socket Server & Client Coordination:** `HostServer.kt`, `HostClient.kt`, `SessionHost.kt`, `HostChannel.kt`, `HostProtocol.kt`, `HostModels.kt`, `HostFailure.kt`, `HostRejected.kt`, `SharedHost.kt`, `LineReader.kt`.
+- **Termux Launch & Variant Isolation:** `HostLauncher.kt`, `HostResultReceiver.kt`, `TermuxWakeActivity.kt`, `TermuxWaker.kt`, `PlaySetup.kt` (uses `core/platform/KeepAliveHandle` rather than `agent/KeepAlive`), and variant-specific `TermuxBuild.kt` (`src/debug/.../TermuxBuild.kt` & `src/release/.../TermuxBuild.kt`).
 - **Helper Daemon Bridge:** `HelperBridge.kt`, `HelperPairing.kt`, `HelperProtocol.kt`.
 - **Domain RPC Clients & In-Process JNI:** `FileHost.kt`, `FolderBrowser.kt`, `GitHost.kt`, `ModelConfig.kt`, `RemoteModels.kt`, `OopbotBridge.kt`.
 

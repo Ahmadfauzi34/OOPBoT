@@ -1,4 +1,4 @@
-package io.jeph.oopbot.workspace
+package io.jeph.oopbot.core.model
 
 import org.json.JSONArray
 import org.json.JSONException

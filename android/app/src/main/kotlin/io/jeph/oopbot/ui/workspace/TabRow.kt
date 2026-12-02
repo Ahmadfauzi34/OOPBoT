@@ -33,11 +33,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.agent.AgentProcessState
-import io.jeph.oopbot.files.FileTab
-import io.jeph.oopbot.git.CommitTab
 import io.jeph.oopbot.host.SessionInfo
 import io.jeph.oopbot.schedule.ScheduledPromptEnvelope
-import io.jeph.oopbot.terminal.TerminalSession
 import io.jeph.oopbot.ui.chat.extensionStatusLine
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.components.PanningText
@@ -48,6 +45,9 @@ import io.jeph.oopbot.ui.files.fileIcon
 import io.jeph.oopbot.ui.terminal.terminalTitle
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
+import io.jeph.oopbot.workspace.CommitTab
+import io.jeph.oopbot.workspace.FileTab
+import io.jeph.oopbot.workspace.TerminalSession
 
 /**
  * One chat in the tab menu: what Pi is doing in it, its title, and the statuses its extensions set, else its age;

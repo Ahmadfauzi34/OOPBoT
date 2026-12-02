@@ -1,5 +1,7 @@
 package io.jeph.oopbot.schedule
 
+import io.jeph.oopbot.core.model.ScheduleSpec
+import io.jeph.oopbot.core.model.ScheduledJob
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

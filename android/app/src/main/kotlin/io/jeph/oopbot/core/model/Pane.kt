@@ -1,4 +1,4 @@
-package io.jeph.oopbot.workspace
+package io.jeph.oopbot.core.model
 
 /**
  * A place a chat shows in: the main pane, or the second pane that split screen adds beside it on a wide window. A chat,

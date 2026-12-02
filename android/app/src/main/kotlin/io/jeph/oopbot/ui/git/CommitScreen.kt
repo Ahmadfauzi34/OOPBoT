@@ -22,8 +22,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.appGraph
-import io.jeph.oopbot.git.CommitDiffState
-import io.jeph.oopbot.git.CommitTab
 import io.jeph.oopbot.host.GitDiff
 import io.jeph.oopbot.ui.components.OopbotSheet
 import io.jeph.oopbot.ui.components.SheetRow
@@ -37,6 +35,8 @@ import io.jeph.oopbot.ui.workspace.PaneControls
 import io.jeph.oopbot.ui.workspace.PaneHeader
 import io.jeph.oopbot.ui.workspace.PublishTabActions
 import io.jeph.oopbot.ui.workspace.TabAction
+import io.jeph.oopbot.workspace.CommitDiffState
+import io.jeph.oopbot.workspace.CommitTab
 import io.jeph.oopbot.workspace.WorkspaceTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

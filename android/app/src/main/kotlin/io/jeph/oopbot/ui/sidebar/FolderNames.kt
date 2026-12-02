@@ -10,8 +10,8 @@ import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
 import io.jeph.oopbot.core.model.FolderDisplay
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.core.platform.AppStrings
-import io.jeph.oopbot.data.folderKey
 import io.jeph.oopbot.host.RemoteHost
 import io.jeph.oopbot.host.RemoteHostsState
 import io.jeph.oopbot.ui.ShellActions

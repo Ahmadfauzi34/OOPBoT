@@ -1,4 +1,4 @@
-package io.jeph.oopbot.localmodel.catalog
+package io.jeph.oopbot.core.model
 
 /** Bounds of the local model settings in [io.jeph.oopbot.data.Preferences]. */
 internal object LocalModelSettings {

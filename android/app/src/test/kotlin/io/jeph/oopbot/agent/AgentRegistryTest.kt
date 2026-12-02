@@ -1,6 +1,6 @@
 package io.jeph.oopbot.agent
 
-import io.jeph.oopbot.workspace.Pane
+import io.jeph.oopbot.core.model.Pane
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

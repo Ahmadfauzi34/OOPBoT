@@ -1,12 +1,12 @@
 package io.jeph.oopbot.ui.schedules
 
 import androidx.compose.runtime.saveable.SaverScope
-import io.jeph.oopbot.schedule.MisfirePolicy
-import io.jeph.oopbot.schedule.OverlapPolicy
-import io.jeph.oopbot.schedule.ScheduleKind
-import io.jeph.oopbot.schedule.ScheduleRunStatus
-import io.jeph.oopbot.schedule.ScheduleSpec
-import io.jeph.oopbot.schedule.ScheduledJob
+import io.jeph.oopbot.core.model.MisfirePolicy
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.ScheduleKind
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduleSpec
+import io.jeph.oopbot.core.model.ScheduledJob
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime

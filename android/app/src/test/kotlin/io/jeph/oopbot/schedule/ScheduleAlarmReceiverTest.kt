@@ -11,6 +11,8 @@ import io.jeph.oopbot.OopbotApplication
 import io.jeph.oopbot.agent.AgentService
 import io.jeph.oopbot.agent.KeepAliveMode
 import io.jeph.oopbot.agent.StubResourcesShadow
+import io.jeph.oopbot.core.model.NewScheduledJob
+import io.jeph.oopbot.core.model.ScheduleSpec
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals

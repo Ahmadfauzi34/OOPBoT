@@ -7,6 +7,9 @@ import io.jeph.oopbot.agent.ProcessLaunchOptions
 import io.jeph.oopbot.agent.TimelineItem
 import io.jeph.oopbot.agent.TimelineState
 import io.jeph.oopbot.agent.TooManyRunning
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduleSpec
+import io.jeph.oopbot.core.model.ScheduledJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
