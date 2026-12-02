@@ -1,0 +1,1 @@
+This project is not a product, but rather a solution in the form of a package. [ Brainstorming always begins with: "What if...?" ]
