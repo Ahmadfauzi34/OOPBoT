@@ -99,13 +99,13 @@ fn reg_err_ffi_null_and_invalid_inputs_return_safe_errors() {
         oopbot_engine_free(handle);
 
         // JNI exports must safely handle null env/args without panicking or unwinding.
-        assert!(Java_io_jeph_oopbot_host_OopbotBridge_version(
+        assert!(Java_app_oopbot_host_OopbotBridge_version(
             std::ptr::null_mut(),
             std::ptr::null_mut()
         )
         .is_null());
         assert_eq!(
-            Java_io_jeph_oopbot_host_OopbotBridge_engineNew(
+            Java_app_oopbot_host_OopbotBridge_engineNew(
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -114,14 +114,14 @@ fn reg_err_ffi_null_and_invalid_inputs_return_safe_errors() {
             ),
             0
         );
-        assert!(Java_io_jeph_oopbot_host_OopbotBridge_engineRequest(
+        assert!(Java_app_oopbot_host_OopbotBridge_engineRequest(
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             0,
             std::ptr::null_mut()
         )
         .is_null());
-        Java_io_jeph_oopbot_host_OopbotBridge_engineFree(
+        Java_app_oopbot_host_OopbotBridge_engineFree(
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             0,

@@ -449,11 +449,11 @@ tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("bui
 }
 
 android {
-  namespace = "io.jeph.oopbot"
+  namespace = "app.oopbot"
   compileSdk = 37
 
   defaultConfig {
-    applicationId = "io.jeph.oopbot"
+    applicationId = "app.oopbot"
     minSdk = 29
     targetSdk = 37
     // Release builds get both from .github/workflows/release.yml; local builds keep these placeholders.

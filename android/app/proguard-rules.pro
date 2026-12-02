@@ -10,6 +10,6 @@
 -renamesourcefileattribute SourceFile
 
 # Keep C/C++ JNI bridge objects and external methods intact under R8 full mode.
--keep class io.jeph.oopbot.syntax.TreeSitter { *; }
--keep class io.jeph.oopbot.localmodel.engine.OpenClProbe { *; }
--keep class io.jeph.oopbot.localmodel.engine.llama.LlamaServer { *; }
+-keep class app.oopbot.syntax.TreeSitter { *; }
+-keep class app.oopbot.localmodel.engine.OpenClProbe { *; }
+-keep class app.oopbot.localmodel.engine.llama.LlamaServer { *; }

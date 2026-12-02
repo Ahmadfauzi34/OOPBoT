@@ -30,4 +30,4 @@ Gradle multi-component Android workspace building the OOPBoT Jetpack Compose app
 ## Child graph Index
 - [android/host/AGENTS.md](host/AGENTS.md) — Node.js/TypeScript Termux helper daemon & framing protocol bundled into APK assets.
 - [android/app/src/main/cpp/AGENTS.md](app/src/main/cpp/AGENTS.md) — Native C/C++ CMake build (`oopbot-syntax`, `oopbot-llama`, `oopbot-opencl-probe`) & pinned archive licenses.
-- [android/app/src/main/kotlin/io/jeph/oopbot/AGENTS.md](app/src/main/kotlin/io/jeph/oopbot/AGENTS.md) — Android Kotlin app packages (`AppGraph`, `agent`, `host`, `localmodel`, `ui`, etc.).
+- [android/app/src/main/kotlin/AGENTS.md](app/src/main/kotlin/AGENTS.md) — Android Kotlin app packages (`app.oopbot`: `AppGraph`, `agent`, `host`, `localmodel`, `ui`, etc.).

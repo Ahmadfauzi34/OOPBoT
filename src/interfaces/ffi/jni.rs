@@ -1,4 +1,4 @@
-//! Android JNI Bridge (`io.jeph.oopbot.host.OopbotBridge`).
+//! Android JNI Bridge (`app.oopbot.host.OopbotBridge`).
 
 use super::{create_handle, dispatch_request, oopbot_engine_free, OopbotHandle};
 use crate::config::builtin_catalog_json;
@@ -54,7 +54,7 @@ unsafe fn rust_to_jstring(env: JniEnv, text: &str) -> JString {
 /// # Safety
 /// `env` must be a valid JNI `JNIEnv*` pointer for the calling thread.
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_jeph_oopbot_host_OopbotBridge_version(
+pub unsafe extern "C" fn Java_app_oopbot_host_OopbotBridge_version(
     env: JniEnv,
     _class: JObject,
 ) -> JString {
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn Java_io_jeph_oopbot_host_OopbotBridge_version(
 /// # Safety
 /// `env` must be a valid JNI `JNIEnv*` pointer for the calling thread.
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_jeph_oopbot_host_OopbotBridge_referenceCatalog(
+pub unsafe extern "C" fn Java_app_oopbot_host_OopbotBridge_referenceCatalog(
     env: JniEnv,
     _class: JObject,
 ) -> JString {
@@ -89,7 +89,7 @@ pub unsafe extern "C" fn Java_io_jeph_oopbot_host_OopbotBridge_referenceCatalog(
 /// # Safety
 /// `env` must be a valid JNI `JNIEnv*` pointer, and `api_key` / `default_model` must be valid JNI string references (or null).
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_jeph_oopbot_host_OopbotBridge_engineNew(
+pub unsafe extern "C" fn Java_app_oopbot_host_OopbotBridge_engineNew(
     env: JniEnv,
     _class: JObject,
     api_key: JString,
@@ -111,7 +111,7 @@ pub unsafe extern "C" fn Java_io_jeph_oopbot_host_OopbotBridge_engineNew(
 /// # Safety
 /// `env` must be a valid JNI `JNIEnv*`, `handle` must be a non-freed pointer from `engineNew` (or `0`), and `request_json` must be a valid JNI string reference (or null).
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_jeph_oopbot_host_OopbotBridge_engineRequest(
+pub unsafe extern "C" fn Java_app_oopbot_host_OopbotBridge_engineRequest(
     env: JniEnv,
     _class: JObject,
     handle: JLong,
@@ -144,7 +144,7 @@ pub unsafe extern "C" fn Java_io_jeph_oopbot_host_OopbotBridge_engineRequest(
 /// # Safety
 /// `handle` must be `0` or a live pointer previously returned by `engineNew` that has not yet been freed.
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_jeph_oopbot_host_OopbotBridge_engineFree(
+pub unsafe extern "C" fn Java_app_oopbot_host_OopbotBridge_engineFree(
     _env: JniEnv,
     _class: JObject,
     handle: JLong,

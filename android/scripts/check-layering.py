@@ -2,8 +2,8 @@
 """Enforce Android Kotlin package layering invariants and a monotonic cycle ratchet.
 
 Rules enforced (all violations fail with exit code 1):
-  1. Layer 0 `core/` MUST NOT import any other `io.jeph.oopbot.*` package (except `R`/`BuildConfig`).
-  2. Non-UI packages MUST NOT import `io.jeph.oopbot.ui.*` (0 reverse UI imports).
+  1. Layer 0 `core/` MUST NOT import any other `app.oopbot.*` package (except `R`/`BuildConfig`).
+  2. Non-UI packages MUST NOT import `app.oopbot.ui.*` (0 reverse UI imports).
   3. Design System `ui/components/` MUST ONLY import `ui.components.*`, `ui.theme.*`, `core.*`, `syntax.*`, `R`.
   4. Theme `ui/theme/` MUST ONLY import `ui.theme.*`, `core.*`, `R` (plus explicit `allowed_theme_root_imports`).
   5. Non-UI imports of root composition symbols (`AppGraph`, `appGraph`, `MainActivity`) MUST match
@@ -20,15 +20,15 @@ import re
 import sys
 from collections import defaultdict
 
-BASE_PKG = "io.jeph.oopbot"
-IMPORT_RE = re.compile(r"^import\s+io\.jeph\.oopbot\.([A-Za-z0-9_.]+)")
+BASE_PKG = "app.oopbot"
+IMPORT_RE = re.compile(r"^import\s+app\.oopbot\.([A-Za-z0-9_.]+)")
 IGNORED_ROOT_SYMBOLS = {"R", "BuildConfig"}
 COMPONENTS_ALLOWED_TARGETS = {"core", "syntax", "ui.components", "ui.theme"}
 THEME_ALLOWED_TARGETS = {"core", "ui.theme"}
 
 
 def classify_import(sym: str) -> tuple[str, str]:
-    """Return (top_level_pkg, two_segment_pkg) for an `io.jeph.oopbot.<sym>` import."""
+    """Return (top_level_pkg, two_segment_pkg) for an `app.oopbot.<sym>` import."""
     segs = sym.split(".")
     if len(segs) == 1:
         return ("(root)", "(root)")
@@ -40,7 +40,7 @@ def classify_import(sym: str) -> tuple[str, str]:
 def main() -> int:
     script_dir = pathlib.Path(__file__).resolve().parent
     android_dir = script_dir.parent
-    src_root = android_dir / "app/src/main/kotlin/io/jeph/oopbot"
+    src_root = android_dir / "app/src/main/kotlin"
     baseline_path = script_dir / "layering-baseline.json"
 
     if not src_root.is_dir():

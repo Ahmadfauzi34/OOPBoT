@@ -11,7 +11,7 @@ TypeScript workspace (`oopbot-host`) bundled via `esbuild` (`gradle :app:hostBui
 
 ## Local Contracts
 - **Strict LF Framing:** `LineSplitter` MUST treat LF (`0x0A`) as the sole record delimiter (stripping trailing CR) and NEVER split on Unicode `U+2028` / `U+2029` (which are valid unescaped characters inside JSON strings).
-- **Wire & Pairing Parity:** Helper messages, auth pairing tokens, and channel framing in `src/helper/protocol.ts` and `pairing.ts` MUST stay bit-for-bit aligned with Kotlin `io.jeph.oopbot.host.HelperProtocol` and `HelperPairing` (tested in `HelperProtocolTest.kt` / `HelperPairingTest.kt`).
+- **Wire & Pairing Parity:** Helper messages, auth pairing tokens, and channel framing in `src/helper/protocol.ts` and `pairing.ts` MUST stay bit-for-bit aligned with Kotlin `app.oopbot.host.HelperProtocol` and `HelperPairing` (tested in `HelperProtocolTest.kt` / `HelperPairingTest.kt`).
 - **Bundle Determinism & Clean Output:** `hostBuild` deletes prior generated asset output before bundling (`HostBundle` task in `app/build.gradle.kts`) and installs with `pnpm install --frozen-lockfile`. Zero oxlint warnings are allowed (`--deny-warnings`).
 - **Runtime Boundary:** Keep `android/host/src/` self-contained with zero unbundled runtime npm dependencies in Termux; everything shipped to APK assets must bundle via `build.ts`.
 
@@ -23,4 +23,4 @@ TypeScript workspace (`oopbot-host`) bundled via `esbuild` (`gradle :app:hostBui
 - `cd android/host && pnpm run check` (runs `tsc --noEmit && oxlint --deny-warnings && vitest run`)
 
 ## Child graph Index
-- None (leaf domain; Kotlin counterparty is `android/app/src/main/kotlin/io/jeph/oopbot/host/AGENTS.md`).
+- None (leaf domain; Kotlin counterparty is `android/app/src/main/kotlin/host/AGENTS.md`).

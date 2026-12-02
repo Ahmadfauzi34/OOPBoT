@@ -40,4 +40,4 @@ Implements the asynchronous JSONL agent daemon (`oopbot --mode rpc`) used by the
 - Full crate regression: `cargo clippy --all-targets --locked -- -D warnings && cargo test --locked -- --test-threads=2`
 
 ## Child graph Index
-- None (leaf domain; cross-boundary contract partners are `src/plugins/AGENTS.md` and `android/app/src/main/kotlin/io/jeph/oopbot/agent/AGENTS.md`).
+- None (leaf domain; cross-boundary contract partners are `src/plugins/AGENTS.md` and `android/app/src/main/kotlin/agent/AGENTS.md`).

@@ -1,6 +1,9 @@
 naming:
   FunctionNaming:
     ignoreAnnotated: ['Composable']
+  InvalidPackageDeclaration:
+    rootPackage: 'app.oopbot'
+    requireRootInDeclaration: true
 
 # ktlint owns line wrapping and whitespace. Do not add detekt's ktlint ruleset.
 style:
