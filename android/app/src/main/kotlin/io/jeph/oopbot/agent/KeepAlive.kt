@@ -25,9 +25,8 @@ internal enum class KeepAliveMode {
  * - [acquireStandby] ([KeepAliveMode.Standby]): foreground service WITHOUT a wake lock so OOPBoT stays ready
  *   in the background (waiting on background tasks, schedules, or external wakeups) with minimal battery impact.
  */
-internal class KeepAlive internal constructor(
-  private val updater: (KeepAliveMode, String) -> Boolean,
-) : KeepAliveHandle {
+internal class KeepAlive internal constructor(private val updater: (KeepAliveMode, String) -> Boolean) :
+  KeepAliveHandle {
   constructor(context: Context) : this(
     updater = { mode, _ -> AgentService.update(context.applicationContext, mode) },
   )

@@ -6,7 +6,7 @@ Manages durable app state, session indexing, transcript caching, FTS full-text a
 ## Ownership
 - **SQLite Engine & Schema:** `SqlDb.kt`, `AndroidSqlDb.kt`, `OopbotSchema.kt` (v2), `OopbotDatabase.kt`.
 - **SQLite Domain Stores & Indexing:** `OopbotMetaStores.kt` (`PrefsDbStore`, `NoticesDbStore`), `OopbotSessionStores.kt` (`SessionsDbStore`, `DraftsDbStore`, `InboxDbStore`), `ScheduleDbStore.kt`, `TranscriptIndexer.kt`.
-- **Repositories & Settings:** `Preferences.kt`, `NoticeStore.kt`, `SessionRepository.kt`, `SessionArchive.kt`, `AutoArchive.kt`, `AccountRepository.kt`, `ConfigBackups.kt`, `ExplorerCache.kt`, `ModelDefaults.kt`, `PendingReload.kt`, `PiExtensionUpdate.kt`, `RemoteHosts.kt`, `RemotePasswords.kt`, `Workspaces.kt`.
+- **Repositories & Settings:** `Preferences.kt`, `NoticeStore.kt`, `SessionRepository.kt`, `SessionArchive.kt`, `AutoArchive.kt`, `AccountRepository.kt`, `ConfigBackups.kt`, `ExplorerCache.kt`, `ModelDefaults.kt`, `PendingReload.kt`, `PiExtensionUpdate.kt`, `RemoteHosts.kt`, `RemotePasswords.kt`, `Workspace.kt`.
 
 ## Local Contracts
 - **Framework SQLite Only (`minSdk = 29`):** `AndroidSqlDb` uses Android's zero-dependency `SQLiteOpenHelper` with `WAL` (`setWriteAheadLoggingEnabled(true)`), `PRAGMA foreign_keys = ON`, `busy_timeout = 5000`, `synchronous = NORMAL`, and `temp_store = MEMORY`.
