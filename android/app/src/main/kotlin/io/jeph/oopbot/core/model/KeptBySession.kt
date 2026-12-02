@@ -1,4 +1,4 @@
-package io.jeph.oopbot.agent
+package io.jeph.oopbot.core.model
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

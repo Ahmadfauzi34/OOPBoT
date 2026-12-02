@@ -32,8 +32,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import io.jeph.oopbot.agent.ChatLocation
 import io.jeph.oopbot.agent.ChatNotification
+import io.jeph.oopbot.app.AppGraph
+import io.jeph.oopbot.app.appGraph
+import io.jeph.oopbot.core.model.ChatLocation
 import io.jeph.oopbot.host.TermuxWaker
 import io.jeph.oopbot.ui.AppNavigator
 import io.jeph.oopbot.ui.ChatInboxOverlay

@@ -2,6 +2,8 @@ package io.jeph.oopbot.host
 
 import android.content.Context
 import io.jeph.oopbot.core.platform.KeepAliveHandle
+import io.jeph.oopbot.core.platform.TermuxBuild
+import io.jeph.oopbot.termux.TermuxInstall
 import io.jeph.oopbot.termux.TermuxSetup
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -31,6 +33,15 @@ internal object PlaySetup {
   private var session: SetupSession? = null
   private var hold: AutoCloseable? = null
   private var expiry: Job? = null
+
+  /**
+   * The setup command for the installed Termux build. The Play build's carries a fresh single-use pairing token, so
+   * ask for it only when it's about to be copied; [keepAlive] keeps OOPBoT serving its installer while in Termux.
+   */
+  fun setupCommand(context: Context, keepAlive: KeepAliveHandle): String = when {
+    TermuxInstall.status(context).isPlay -> newCommand(context, keepAlive)
+    else -> TermuxSetup.fdroidCommand(context.packageName, TermuxSetup.DEFAULT_OOPBOT_VERSION)
+  }
 
   /**
    * Opens a session, superseding the previous one, and returns the one-line command that runs its installer. While

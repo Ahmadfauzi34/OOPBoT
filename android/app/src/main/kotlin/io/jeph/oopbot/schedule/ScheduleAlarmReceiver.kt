@@ -7,7 +7,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import io.jeph.oopbot.appGraph
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -23,15 +22,15 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
     if (action !in HANDLED_ACTIONS) return
-    val graph = context.applicationContext.appGraph
+    val host = context.applicationContext as ScheduleRuntimeHost
     when (action) {
       ACTION_RUN_DUE -> {
-        if (!graph.preferences.setupComplete.value) return
+        if (!host.setupComplete) return
         // Acquire Active FGS synchronously inside AlarmManager's broadcast exemption window before goAsync() so
         // PendingResult can never leak if acquire() throws; hold goAsync strictly across claimDueJobs + alarm re-arm.
-        val hold = graph.keepAlive.acquire("scheduled job")
+        val hold = host.scheduleKeepAlive.acquire("scheduled job")
         val pendingResult = goAsync()
-        graph.scheduleRunner.dispatchDueJobs(
+        host.scheduleRunner.dispatchDueJobs(
           initialHold = hold,
           onDispatched = { pendingResult?.finish() },
         )
@@ -39,9 +38,9 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
 
       Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
         val pendingResult = goAsync()
-        graph.scope.launch(Dispatchers.IO) {
+        host.scheduleScope.launch(Dispatchers.IO) {
           try {
-            graph.scheduleRepository.resyncAfterBoot()
+            host.scheduleRepository.resyncAfterBoot()
           } finally {
             pendingResult?.finish()
           }
@@ -50,9 +49,9 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
 
       ACTION_EXACT_ALARM_STATE_CHANGED -> {
         val pendingResult = goAsync()
-        graph.scope.launch(Dispatchers.IO) {
+        host.scheduleScope.launch(Dispatchers.IO) {
           try {
-            graph.scheduleRepository.resyncAlarm()
+            host.scheduleRepository.resyncAlarm()
           } finally {
             pendingResult?.finish()
           }
@@ -62,9 +61,9 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
       Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
         val timezoneChanged = action == Intent.ACTION_TIMEZONE_CHANGED
         val pendingResult = goAsync()
-        graph.scope.launch(Dispatchers.IO) {
+        host.scheduleScope.launch(Dispatchers.IO) {
           try {
-            graph.scheduleRepository.recomputeForClockChange(timezoneChanged = timezoneChanged)
+            host.scheduleRepository.recomputeForClockChange(timezoneChanged = timezoneChanged)
           } finally {
             pendingResult?.finish()
           }

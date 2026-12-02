@@ -1,12 +1,12 @@
 package io.jeph.oopbot.ui
 
 import android.annotation.SuppressLint
-import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.agent.AgentProcessState
 import io.jeph.oopbot.agent.ChatKey
 import io.jeph.oopbot.agent.RpcError
 import io.jeph.oopbot.agent.TooManyRunning
+import io.jeph.oopbot.app.AppGraph
 import io.jeph.oopbot.core.model.Pane
 import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.core.model.sameFolder

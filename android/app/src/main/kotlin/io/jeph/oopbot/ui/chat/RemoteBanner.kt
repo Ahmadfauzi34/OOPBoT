@@ -38,7 +38,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.agent.AgentProcessState
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.RemoteHost
 import io.jeph.oopbot.ui.components.DialogConfirm

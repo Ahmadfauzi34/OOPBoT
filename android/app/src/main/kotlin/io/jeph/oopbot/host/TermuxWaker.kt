@@ -5,7 +5,6 @@ import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
-import io.jeph.oopbot.appGraph
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -100,7 +99,8 @@ internal object TermuxWaker {
     wakingState.value = true
     try {
       // Kept behind Termux, Android would freeze OOPBoT within seconds, long before a cold helper is up.
-      val listening = context.appGraph.keepAlive.acquire("waking Termux").use { waitForHelper(context, stayInTermux) }
+      val host = context.applicationContext as TermuxWakeHost
+      val listening = host.wakeKeepAlive.acquire("waking Termux").use { waitForHelper(context, stayInTermux) }
       failed = !listening
       return listening
     } finally {

@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import io.jeph.oopbot.R
 import io.jeph.oopbot.core.model.FolderDisplay
+import io.jeph.oopbot.core.model.InboxReason
 
 /**
  * Tells the user a chat's work ended while the chat was off screen: in the [inbox] always, and while OOPBoT is in the

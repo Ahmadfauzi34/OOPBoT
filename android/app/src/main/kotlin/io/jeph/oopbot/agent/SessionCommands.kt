@@ -1,5 +1,6 @@
 package io.jeph.oopbot.agent
 
+import io.jeph.oopbot.core.model.typedText
 import io.jeph.oopbot.host.objects
 import org.json.JSONObject
 

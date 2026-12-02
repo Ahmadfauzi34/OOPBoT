@@ -14,9 +14,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
-import io.jeph.oopbot.MainActivity
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.core.platform.AppEntry
 
 /**
  * Keeps OOPBoT alive in two foreground power tiers:
@@ -28,6 +27,7 @@ import io.jeph.oopbot.appGraph
 class AgentService : Service() {
   private val handler = Handler(Looper.getMainLooper())
   private lateinit var wakeLock: PowerManager.WakeLock
+  private val runtime: AgentRuntimeHost get() = runtimeHost(this)
   private val renew = object : Runnable {
     override fun run() {
       wakeLock.acquire(WAKE_LEASE_MILLIS)
@@ -53,7 +53,7 @@ class AgentService : Service() {
       ACTION_STOP -> handleStopIntent(startId)
 
       else -> {
-        if (appGraph.keepAlive.mode != KeepAliveMode.Off && foreground) {
+        if (runtime.keepAlive.mode != KeepAliveMode.Off && foreground) {
           reconcileMode(startId)
         } else {
           release(startId)
@@ -68,7 +68,7 @@ class AgentService : Service() {
       release(startId)
       return START_NOT_STICKY
     }
-    appGraph.ensureStandbyHoldForRestart()
+    runtime.ensureStandbyHoldForRestart()
     if (!enterForeground()) return failForegroundStart(startId)
     return reconcileMode(startId)
   }
@@ -79,8 +79,8 @@ class AgentService : Service() {
   }
 
   private fun handleStopIntent(startId: Int): Int {
-    appGraph.registry.abortAll()
-    if (appGraph.keepAlive.mode == KeepAliveMode.Off) {
+    runtime.abortAllChats()
+    if (runtime.keepAlive.mode == KeepAliveMode.Off) {
       release(startId)
       return START_NOT_STICKY
     }
@@ -94,21 +94,21 @@ class AgentService : Service() {
   private fun failForegroundStart(startId: Int): Int {
     releaseWakeLock()
     if (stopSelfResult(startId)) {
-      appGraph.keepAlive.noteStopped()
+      runtime.keepAlive.noteStopped()
     }
     return START_NOT_STICKY
   }
 
-  private fun reconcileMode(startId: Int): Int = when (appGraph.keepAlive.mode) {
+  private fun reconcileMode(startId: Int): Int = when (runtime.keepAlive.mode) {
     KeepAliveMode.Active -> {
-      appGraph.keepAlive.noteRunning(KeepAliveMode.Active)
+      runtime.keepAlive.noteRunning(KeepAliveMode.Active)
       handler.removeCallbacks(renew)
       renew.run()
       stickyMode()
     }
 
     KeepAliveMode.Standby -> {
-      appGraph.keepAlive.noteRunning(KeepAliveMode.Standby)
+      runtime.keepAlive.noteRunning(KeepAliveMode.Standby)
       releaseWakeLock()
       stickyMode()
     }
@@ -137,10 +137,7 @@ class AgentService : Service() {
     false
   }
 
-  private fun standbyAllowed(): Boolean {
-    val prefs = appGraph.preferences
-    return prefs.setupComplete.value && prefs.backgroundStandby.value
-  }
+  private fun standbyAllowed(): Boolean = runtime.standbyAllowed
 
   private fun stickyMode(): Int = if (standbyAllowed()) START_STICKY else START_NOT_STICKY
 
@@ -154,13 +151,13 @@ class AgentService : Service() {
     foreground = false
     releaseWakeLock()
     stopForeground(STOP_FOREGROUND_REMOVE)
-    appGraph.keepAlive.noteStopped()
+    runtime.keepAlive.noteStopped()
   }
 
   override fun onDestroy() {
     foreground = false
     releaseWakeLock()
-    runCatching { appGraph.keepAlive.noteStopped() }
+    runCatching { runtime.keepAlive.noteStopped() }
     super.onDestroy()
   }
 
@@ -186,6 +183,8 @@ class AgentService : Service() {
     /** Test-only override for `startForeground` so unit tests can simulate `ForegroundServiceStartNotAllowedException`. */
     internal var startForegroundForTest: ((Service, Int, Notification) -> Unit)? = null
 
+    private fun runtimeHost(context: Context): AgentRuntimeHost = context.applicationContext as AgentRuntimeHost
+
     private fun intent(context: Context, action: String) = Intent(context, AgentService::class.java).setAction(action)
 
     /**
@@ -193,15 +192,19 @@ class AgentService : Service() {
      * power), active terminal commands, low-power Standby mode, or another Active holder (sign-in/install).
      */
     private fun notification(context: Context): Notification {
-      val graph = context.appGraph
-      val chatsWorking = graph.registry.busy.value
-      val backgroundOnly = !chatsWorking && graph.registry.waitingOnBackground.value
-      val graceHolding = !chatsWorking && !backgroundOnly && graph.registry.holding.value
-      val terminalsOnly = !chatsWorking && !backgroundOnly && !graceHolding && graph.terminals.busy.value
+      val host = runtimeHost(context)
+      val chatsWorking = host.chatsBusy
+      val backgroundOnly = !chatsWorking && host.chatsWaitingOnBackground
+      val graceHolding = !chatsWorking && !backgroundOnly && host.chatsHolding
+      val terminalsOnly = !chatsWorking && !backgroundOnly && !graceHolding && host.terminalsBusy
       val standbyOnly = !chatsWorking && !backgroundOnly && !graceHolding && !terminalsOnly &&
-        graph.keepAlive.mode == KeepAliveMode.Standby
-      val open =
-        PendingIntent.getActivity(context, 20, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        host.keepAlive.mode == KeepAliveMode.Standby
+      val open = PendingIntent.getActivity(
+        context,
+        20,
+        AppEntry.mainActivityIntent(context),
+        PendingIntent.FLAG_IMMUTABLE,
+      )
       val builder = Notification.Builder(context, CHANNEL)
         .setSmallIcon(R.drawable.ic_launcher_foreground)
         .setContentIntent(open)
@@ -238,7 +241,7 @@ class AgentService : Service() {
 
     /** Re-posts the notification after what keeps OOPBoT running changed; nothing while stopped or transitioning Off. */
     fun refresh(context: Context) {
-      if (!foreground || context.appGraph.keepAlive.mode == KeepAliveMode.Off) return
+      if (!foreground || runtimeHost(context).keepAlive.mode == KeepAliveMode.Off) return
       context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(context))
     }
 

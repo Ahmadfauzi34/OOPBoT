@@ -3,6 +3,9 @@ package io.jeph.oopbot.agent
 import io.jeph.oopbot.agent.TimelineItem.AssistantText
 import io.jeph.oopbot.agent.TimelineItem.ExtensionNotice
 import io.jeph.oopbot.agent.TimelineItem.User
+import io.jeph.oopbot.core.model.AppNotice
+import io.jeph.oopbot.core.model.NoticeLevel
+import io.jeph.oopbot.core.model.SavedNotice
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

@@ -5,7 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
-import io.jeph.oopbot.termux.TermuxIdentity
+import io.jeph.oopbot.core.platform.TermuxBuild
 import io.jeph.oopbot.termux.TermuxInstall
 import io.jeph.oopbot.termux.TermuxSetup
 import java.security.SecureRandom
@@ -128,6 +128,15 @@ internal object HostLauncher {
       .putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "OOPBoT: $mode")
       .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", resultIntent),
   )
+
+  /**
+   * F-Droid: opens Termux on a session that shows Termux's own storage prompt; F-Droid's build only, as it needs
+   * RUN_COMMAND.
+   */
+  fun requestFDroidStorage(context: Context) {
+    runInTerminal(context, "storage", TermuxSetup.fdroidStorageCommand(context.packageName))
+    TermuxInstall.openTermux(context)
+  }
 
   /**
    * Runs [command] in a new terminal session that Termux switches to, for commands that need Termux on screen, such as

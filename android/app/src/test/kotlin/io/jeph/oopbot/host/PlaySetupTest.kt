@@ -1,5 +1,6 @@
 package io.jeph.oopbot.host
 
+import io.jeph.oopbot.core.platform.TermuxBuild
 import io.jeph.oopbot.termux.assertRunsInAnyShell
 import java.security.MessageDigest
 import javax.crypto.Cipher

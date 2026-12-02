@@ -1,9 +1,9 @@
 package io.jeph.oopbot.data
 
 import android.util.Log
-import io.jeph.oopbot.agent.ChatLocation
-import io.jeph.oopbot.agent.InboxEntry
-import io.jeph.oopbot.agent.InboxReason
+import io.jeph.oopbot.core.model.ChatLocation
+import io.jeph.oopbot.core.model.InboxEntry
+import io.jeph.oopbot.core.model.InboxReason
 import io.jeph.oopbot.host.RemotePath
 import io.jeph.oopbot.host.SessionInfo
 import org.json.JSONArray

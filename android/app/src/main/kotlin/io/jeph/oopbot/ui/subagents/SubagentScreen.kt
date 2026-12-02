@@ -43,7 +43,7 @@ import io.jeph.oopbot.agent.AgentProcessState
 import io.jeph.oopbot.agent.ChatTimeline
 import io.jeph.oopbot.agent.TimelineItem
 import io.jeph.oopbot.agent.TimelineState
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.data.SessionRepository
 import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.host.HostRejected

@@ -1,7 +1,7 @@
 package io.jeph.oopbot.data
 
-import io.jeph.oopbot.agent.AgentRegistry
-import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.platform.AgentPoolControl
+import io.jeph.oopbot.core.platform.KeepAliveHandle
 import io.jeph.oopbot.host.Backups
 import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.host.HostRejected
@@ -41,8 +41,8 @@ internal sealed interface BackupOutcome {
  */
 internal class ConfigBackups(
   private val hostClient: HostClient,
-  private val registry: AgentRegistry<*>,
-  private val keepAlive: KeepAlive,
+  private val registry: AgentPoolControl,
+  private val keepAlive: KeepAliveHandle,
   private val accounts: AccountRepository,
   private val sessions: SessionRepository,
   private val scope: CoroutineScope,

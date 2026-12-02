@@ -34,10 +34,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcessState
-import io.jeph.oopbot.agent.ChatLocation
 import io.jeph.oopbot.agent.ChatTimeline
 import io.jeph.oopbot.agent.TimelineState
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
+import io.jeph.oopbot.core.model.ChatLocation
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.SessionInfo
 import io.jeph.oopbot.ui.LocalTransitionSettled

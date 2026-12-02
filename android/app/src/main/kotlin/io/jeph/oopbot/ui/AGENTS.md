@@ -5,7 +5,7 @@ Contains the entire Jetpack Compose presentation layer, app navigation, theme to
 
 ## Ownership & Feature Placement Rules
 Place every UI file strictly in its matching feature folder:
-- **Shell & Root Navigation:** `MainScreen.kt`, `AppNavigator.kt`, `PaneRow.kt`, `WorkspacePane.kt`, `ShellActions.kt`, `StackTransition.kt`, `ChatInboxPill.kt`.
+- **Shell & Root Navigation:** `UiGraph.kt` (`ChatViews`, `ExplorerTrees`, `GitWorkspaces`), `MainScreen.kt`, `AppNavigator.kt`, `PaneRow.kt`, `WorkspacePane.kt`, `ShellActions.kt`, `StackTransition.kt`, `ChatInboxPill.kt`.
 - **Chat & Conversation View (`ui/chat/`):** Message stream, input composer, slash commands, model picker sheet, extension widgets/tabs, tool cards, approval cards (`ExtensionUiCard`, `ScheduleProposalCard`), export sheets.
 - **Shared Design Primitives (`ui/components/`):** Cross-feature reusable composables (`Primitives.kt`, `ScrollFades.kt`, `SearchField.kt`, `SelectionCircle.kt`, `SimmeringPot.kt`, `SnackbarStack.kt`, `SwipeAway.kt`, Markdown/code highlighting blocks).
 - **Files & Markdown Preview (`ui/files/`):** File explorer, source code viewer (`FileScreen.kt`), Markdown preview.
@@ -17,7 +17,7 @@ Place every UI file strictly in its matching feature folder:
 - **Design Tokens (`ui/theme/`):** `AppTheme.kt`, `OopbotTheme.kt`, `OopbotColors.kt`, `OopbotTokens.kt`, `OopbotFonts.kt`, `LauncherIcon.kt`.
 
 ## Local Contracts
-- **Strict UI / Business Separation:** Composables under `ui/` MUST NOT manage sockets, file I/O, or RPC transport directly; delegate actions and observe state from `AppGraph` repositories (`agent/`, `host/`, `data/`, `workspace/`). Non-UI packages MUST NEVER import `ui/*`, and `ui/components/` + `ui/theme/` MUST remain pure design-system packages free of feature screen or domain imports (enforced by `android/scripts/check-layering.py`).
+- **Strict UI / Business Separation:** Composables under `ui/` MUST NOT manage sockets, file I/O, or RPC transport directly; delegate actions and observe state from `app/AppGraph` (`agent/`, `host/`, `data/`, `workspace/`) and `ui/UiGraph`. Non-UI packages MUST NEVER import `ui/*`, `ui/` MUST NEVER import `(root)`, and `ui/components/` + `ui/theme/` MUST remain pure design-system packages free of feature screen or domain imports (enforced by `android/scripts/check-layering.py`).
 - **Compose Draw & Allocation Performance:**
   - Prefer `Modifier.drawWithCache` over `drawBehind` / `drawWithContent` whenever creating `Brush`, gradient shaders, `Path`, or `Paint` objects per frame.
   - Reuse `Path` buffers via `Path.rewind()` instead of `reset()` on animated shapes (`SimmeringPot.kt`).
@@ -30,8 +30,8 @@ Place every UI file strictly in its matching feature folder:
   - Provide stable `key` and `contentType` lambdas on `LazyColumn` / `LazyRow` item lists (`FileScreen.kt`, `CommitsSection.kt`, timelines, diffs, logs); avoid `IntrinsicSize.Min` + per-row `Canvas` in `LazyColumn` rows (`CommitsSection.kt` draws the commit rail in `Modifier.drawWithCache`).
   - Annotate immutable UI state/model classes wrapping lists, sealed trees, or row styling with `@Immutable` (`DiffDocument.kt`, `DiffView.kt` `DiffRowStyle`, `TimelineModels.kt`), and run `DiffView.kt` Tree-Sitter highlighting lazily for visible + ±1 neighbor expanded files via `HighlightCache.shared` with a per-side char cap (`MAX_DIFF_HIGHLIGHT_CHARS`).
 - **Offline Cache & Persistent UI State (`ui/chat/`, `ui/files/`, `ui/git/`, `ui/subagents/`, `ui/archive/`):**
-  - `ChatViews` hydrates and persists per-session drafts, subagent steer drafts, stream scroll position, and expanded folds to SQLite `chat_drafts`; debounce text draft saves and flush on disposal / scroll settle. Read-only `ArchivedChatScreen` and `SubagentScreen` views leave `ChatView.onSave == null`.
-  - `AppGraph.explorerTrees` (`ExplorerTrees`) and `AppGraph.gitWorkspaces` (`GitWorkspaces`) own Explorer file trees and git workspace state across navigation and configuration changes, hydrating/persisting snapshots via `ExplorerCache` on `Dispatchers.IO` (never overwriting live results) and applying a 3s cooldown on automatic drawer-open refreshes while keeping explicit Refresh forced.
+  - `UiGraph.chatViews` (`ChatViews`) hydrates and persists per-session drafts, subagent steer drafts, stream scroll position, and expanded folds to SQLite `chat_drafts`; debounce text draft saves and flush on disposal / scroll settle. Read-only `ArchivedChatScreen` and `SubagentScreen` views leave `ChatView.onSave == null`.
+  - `UiGraph.explorerTrees` (`ExplorerTrees`) and `UiGraph.gitWorkspaces` (`GitWorkspaces`) own Explorer file trees and git workspace state across navigation and configuration changes, hydrating/persisting snapshots via `ExplorerCache` on `Dispatchers.IO` (never overwriting live results) and applying a 3s cooldown on automatic drawer-open refreshes while keeping explicit Refresh forced.
   - `SubagentScreen` fetches transcripts with `preferCache = !live` so running subagents poll Termux directly while finished runs use cached transcripts & offline fallback.
   - `ArchiveScreen` combines instant metadata matching with debounced FTS4 `SessionRepository.searchMessages` content queries.
 - **Localization & Pseudolocale Compliance:** Zero hardcoded user-facing strings in Kotlin; add all UI copy to `android/app/src/main/res/values/strings_*.xml` matching the domain file (`strings_chat.xml`, `strings_settings.xml`, etc.).

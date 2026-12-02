@@ -3,6 +3,7 @@ package io.jeph.oopbot.agent
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.model.AppNotice
 
 @get:StringRes
 val NoticeKind.text: Int

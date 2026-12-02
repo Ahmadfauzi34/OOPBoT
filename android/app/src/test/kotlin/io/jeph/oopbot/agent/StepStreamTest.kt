@@ -6,6 +6,7 @@ import io.jeph.oopbot.agent.TimelineItem.Thinking
 import io.jeph.oopbot.agent.TimelineItem.ToolCall
 import io.jeph.oopbot.agent.TimelineItem.TurnFooter
 import io.jeph.oopbot.agent.TimelineItem.User
+import io.jeph.oopbot.core.model.NoticeLevel
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

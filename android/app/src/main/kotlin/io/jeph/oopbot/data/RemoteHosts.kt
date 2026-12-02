@@ -1,8 +1,8 @@
 package io.jeph.oopbot.data
 
 import android.util.Log
-import io.jeph.oopbot.agent.KeepAlive
 import io.jeph.oopbot.core.model.folderKey
+import io.jeph.oopbot.core.platform.KeepAliveHandle
 import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.RemoteAuth
@@ -40,7 +40,7 @@ internal class RemoteHosts(
   private val hostClient: HostClient,
   private val preferences: Preferences,
   private val passwords: RemotePasswords,
-  private val keepAlive: KeepAlive,
+  private val keepAlive: KeepAliveHandle,
   private val scope: CoroutineScope,
 ) {
   private val stateFlow = MutableStateFlow(cached() ?: RemoteHostsState())

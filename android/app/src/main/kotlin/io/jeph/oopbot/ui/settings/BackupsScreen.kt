@@ -22,14 +22,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
+import io.jeph.oopbot.core.platform.TermuxBuild
 import io.jeph.oopbot.data.BackupOutcome
 import io.jeph.oopbot.data.BackupTask
 import io.jeph.oopbot.data.ConfigBackups
 import io.jeph.oopbot.host.BackupInfo
 import io.jeph.oopbot.host.Backups
 import io.jeph.oopbot.host.HostRejected
-import io.jeph.oopbot.host.TermuxBuild
 import io.jeph.oopbot.ui.LocalTransitionSettled
 import io.jeph.oopbot.ui.chat.ConfirmDialog
 import io.jeph.oopbot.ui.components.RoundIconButton

@@ -13,8 +13,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentRegistry
-import io.jeph.oopbot.agent.IdleStop
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
+import io.jeph.oopbot.core.model.IdleStop
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.theme.oopbotColors
 

@@ -19,11 +19,11 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.jeph.oopbot.AppGraph
+import io.jeph.oopbot.app.AppGraph
 import io.jeph.oopbot.host.AuthStatus
 import io.jeph.oopbot.host.HelperPairing
 import io.jeph.oopbot.host.HostHello
-import io.jeph.oopbot.termux.TermuxIdentity
+import io.jeph.oopbot.host.TermuxIdentity
 import io.jeph.oopbot.termux.TermuxInstall
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay

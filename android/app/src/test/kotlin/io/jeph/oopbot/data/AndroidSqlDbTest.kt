@@ -5,10 +5,10 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
-import io.jeph.oopbot.agent.ChatLocation
-import io.jeph.oopbot.agent.InboxEntry
-import io.jeph.oopbot.agent.InboxReason
+import io.jeph.oopbot.core.model.ChatLocation
 import io.jeph.oopbot.core.model.ExplorerTab
+import io.jeph.oopbot.core.model.InboxEntry
+import io.jeph.oopbot.core.model.InboxReason
 import io.jeph.oopbot.core.model.ScheduleRunStatus
 import io.jeph.oopbot.core.model.ScheduleSpec
 import io.jeph.oopbot.core.model.ScheduledJob

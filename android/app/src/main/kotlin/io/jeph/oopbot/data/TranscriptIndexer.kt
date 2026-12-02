@@ -1,6 +1,6 @@
 package io.jeph.oopbot.data
 
-import io.jeph.oopbot.agent.typedText
+import io.jeph.oopbot.core.model.typedText
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject

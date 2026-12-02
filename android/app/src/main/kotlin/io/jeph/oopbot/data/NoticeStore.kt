@@ -1,9 +1,9 @@
 package io.jeph.oopbot.data
 
 import android.util.Log
-import io.jeph.oopbot.agent.AppNotice
-import io.jeph.oopbot.agent.NoticeLevel
-import io.jeph.oopbot.agent.SavedNotice
+import io.jeph.oopbot.core.model.AppNotice
+import io.jeph.oopbot.core.model.NoticeLevel
+import io.jeph.oopbot.core.model.SavedNotice
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest

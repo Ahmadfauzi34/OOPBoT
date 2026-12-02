@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import io.jeph.oopbot.appGraph
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -18,9 +17,9 @@ class StandbyBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
     if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-    val graph = context.applicationContext.appGraph
-    if (!graph.preferences.setupComplete.value || !graph.preferences.backgroundStandby.value) return
-    graph.syncStandby(action)
+    val host = context.applicationContext as AgentRuntimeHost
+    if (!host.standbyAllowed) return
+    host.syncStandby(action)
   }
 
   companion object {

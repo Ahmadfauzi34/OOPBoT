@@ -42,9 +42,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.AppGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.core.model.OverlapPolicy
 import io.jeph.oopbot.core.model.ScheduleRunStatus
 import io.jeph.oopbot.core.model.ScheduledJob

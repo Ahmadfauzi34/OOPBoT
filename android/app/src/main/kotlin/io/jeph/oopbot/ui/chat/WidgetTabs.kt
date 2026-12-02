@@ -74,7 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.jeph.oopbot.R
-import io.jeph.oopbot.agent.ExtensionWidget
+import io.jeph.oopbot.core.model.ExtensionWidget
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.components.OopbotSheet
 import io.jeph.oopbot.ui.components.RoundIconButton

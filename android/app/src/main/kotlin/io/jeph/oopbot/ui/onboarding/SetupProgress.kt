@@ -1,14 +1,14 @@
 package io.jeph.oopbot.ui.onboarding
 
 import android.content.Context
-import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.AppGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.host.HostFailure
 import io.jeph.oopbot.host.HostRejected
+import io.jeph.oopbot.host.PlaySetup
 import io.jeph.oopbot.termux.TermuxInstall
-import io.jeph.oopbot.termux.TermuxSetup
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -136,7 +136,7 @@ internal object SetupProgress {
   suspend fun setupCommand(context: Context, literal: String?): String {
     awaitingTermuxReturnState.value = true
     TermuxInstall.installation(context)?.let(context.appGraph.preferences::setSetupCommandCopiedFor)
-    return literal ?: withContext(Dispatchers.IO) { TermuxSetup.command(context, context.appGraph.keepAlive) }
+    return literal ?: withContext(Dispatchers.IO) { PlaySetup.setupCommand(context, context.appGraph.keepAlive) }
   }
 
   fun setPermissionBlocked(permission: String, blocked: Boolean) {

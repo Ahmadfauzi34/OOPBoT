@@ -12,13 +12,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.agent.RpcError
 import io.jeph.oopbot.agent.TimelineEffect
 import io.jeph.oopbot.agent.UiAnswer
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.AppGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.ui.components.SnackbarStackState
 import io.jeph.oopbot.ui.sidebar.FolderNames

@@ -46,7 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.core.model.ExplorerSort
 import io.jeph.oopbot.core.model.ExplorerTab
 import io.jeph.oopbot.core.model.SortKey
@@ -67,6 +67,7 @@ import io.jeph.oopbot.ui.sidebar.rememberFolderNames
 import io.jeph.oopbot.ui.theme.OopbotFonts
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
+import io.jeph.oopbot.ui.uiGraph
 import kotlinx.coroutines.launch
 
 /**
@@ -94,9 +95,11 @@ internal fun ExplorerPanel(
   onOpenCommit: (GitCommit) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val graph = LocalContext.current.appGraph
-  val trees = graph.explorerTrees
-  val repositories = graph.gitWorkspaces
+  val context = LocalContext.current
+  val graph = context.appGraph
+  val ui = context.uiGraph
+  val trees = ui.explorerTrees
+  val repositories = ui.gitWorkspaces
   val folder = cwd?.let(::folderKey)
   val state = folder?.let { trees[it] }
   val repository = folder?.let { repositories[it] }

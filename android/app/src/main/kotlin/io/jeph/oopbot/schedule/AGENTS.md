@@ -5,7 +5,7 @@ Manages persistent scheduled agent runs (`Once`, `Interval`, and 5-field POSIX `
 
 ## Ownership
 - **Recurrence Engine:** `CronExpression.kt`, `ScheduleCalculator.kt` (value models `ScheduledJob`, `ScheduleSpec`, `ScheduleRun`, `NewScheduledJob` live in `core/model/ScheduleModels.kt`).
-- **Alarm Orchestration & Receiver:** `AlarmScheduler.kt`, `ScheduleAlarmReceiver.kt`.
+- **Alarm Orchestration & Receiver:** `AlarmScheduler.kt`, `ScheduleAlarmReceiver.kt`, `ScheduleRuntimeHost.kt` (implemented by `OopbotApplication`, keeping `schedule/` free of `(root)` imports).
 - **Repository & Headless Runner:** `ScheduleRepository.kt`, `ScheduleRunner.kt`, `AgentProcessJobExecutor.kt`, `ScheduledPromptEnvelope.kt`.
 - **Agent Proposal Validation:** `ScheduleProposalParser.kt` (`ScheduleProposalParser`, `DefaultScheduleProposalHandler`, `ParsedScheduleProposal`; narrow ports `ScheduleProposalHandler` & `ScheduleProposalApprover` live in `core/model/ScheduleProposalPort.kt`).
 
