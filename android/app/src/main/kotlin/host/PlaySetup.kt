@@ -156,7 +156,7 @@ internal class SetupSession(
     val base = "http://127.0.0.1:$port/oopbot/$sid"
     return TermuxSetup.inBash(
       "{ command -v curl >/dev/null 2>&1 || " +
-        "{ dpkg --configure -a; yes | pkg upgrade -y && pkg install -y curl; }; } && " +
+        "{ dpkg --configure -a; pkg update && pkg install -y curl; }; } && " +
         "f=\$(mktemp) && curl -fsS -m 60 \"$base/$INSTALLER\" -o \"\$f\" && " +
         "echo \"$installerSha256  \$f\" | sha256sum -c --status && " +
         "OOPBOT_URL=\"$base\" OOPBOT_TOKEN=${token.toHexString()} " +

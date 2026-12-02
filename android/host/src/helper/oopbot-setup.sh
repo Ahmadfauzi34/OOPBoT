@@ -60,17 +60,17 @@ write_file() {
   fi
 }
 
-# 2. Termux prerequisites, internet CLI tools & OOPBoT Native Engine.
+# 2. Termux prerequisites, CLI tools & OOPBoT Native Engine.
 dpkg --configure -a || true
-upgraded=false
+updated=false
 missing_pkgs=()
 command -v curl >/dev/null 2>&1 || missing_pkgs+=(curl)
 command -v node >/dev/null 2>&1 || missing_pkgs+=(nodejs)
 if [ "${#missing_pkgs[@]}" -gt 0 ]; then
   say "Installing Termux packages (${missing_pkgs[*]})..."
-  { yes | pkg upgrade -y && pkg install -y "${missing_pkgs[@]}"; } ||
+  { pkg update && pkg install -y "${missing_pkgs[@]}"; } ||
     fail "Couldn't install Termux packages (${missing_pkgs[*]}). Check your internet connection, then paste the command again."
-  upgraded=true
+  updated=true
 fi
 command -v curl >/dev/null 2>&1 || fail "curl is missing after installation."
 command -v node >/dev/null 2>&1 || fail "Node.js is missing after installation."
@@ -82,9 +82,9 @@ for spec in aria2:aria2c wget:wget jq:jq dnsutils:dig netcat-openbsd:nc openssh:
   command -v "$bin_name" >/dev/null 2>&1 || extra_net_pkgs+=("$pkg_name")
 done
 if [ "${#extra_net_pkgs[@]}" -gt 0 ]; then
-  say "Installing internet CLI tools (${extra_net_pkgs[*]})..."
-  if [ "$upgraded" != true ]; then
-    yes | pkg upgrade -y >/dev/null 2>&1 || true
+  say "Installing CLI tools (${extra_net_pkgs[*]})..."
+  if [ "$updated" != true ]; then
+    pkg update >/dev/null 2>&1 || true
   fi
   if ! pkg install -y "${extra_net_pkgs[@]}"; then
     for pkg_name in "${extra_net_pkgs[@]}"; do

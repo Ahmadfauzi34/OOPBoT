@@ -121,7 +121,7 @@ internal sealed class HostFailure(
       val rootBin = "\$HOME/.local/share/${TermuxBuild.NAME}/bin/oopbot"
       val rootVer = "\$HOME/.local/share/${TermuxBuild.NAME}/bin/oopbot.version"
       return TermuxSetup.inBash(
-        "{ command -v curl >/dev/null 2>&1 || { dpkg --configure -a; yes | pkg upgrade -y && " +
+        "{ command -v curl >/dev/null 2>&1 || { dpkg --configure -a; pkg update && " +
           "pkg install -y curl; }; } && mkdir -p \"\$PREFIX/bin\" && t=\"\$PREFIX/bin/oopbot.\$\$.tmp\" && " +
           "{ { curl -fsSL -m 120 \"$tagUrl\" -o \"\$t\" || curl -fsSL -m 120 \"$latestUrl\" -o \"\$t\"; } && " +
           "chmod 755 \"\$t\" && case \"\$(\"\$t\" --version 2>/dev/null)\" in " +
