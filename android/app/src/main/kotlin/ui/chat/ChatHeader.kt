@@ -10,7 +10,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.oopbot.R
 import app.oopbot.agent.AgentProcess
 import app.oopbot.app.appGraph
-import app.oopbot.schedule.ScheduledPromptEnvelope
+import app.oopbot.core.model.ScheduledPromptEnvelope
 import app.oopbot.ui.theme.oopbotColors
 import app.oopbot.ui.workspace.PaneControls
 import app.oopbot.ui.workspace.PaneHeader

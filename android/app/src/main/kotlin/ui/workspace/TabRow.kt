@@ -33,8 +33,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.oopbot.R
 import app.oopbot.agent.AgentProcess
 import app.oopbot.agent.AgentProcessState
+import app.oopbot.core.model.ScheduledPromptEnvelope
 import app.oopbot.host.SessionInfo
-import app.oopbot.schedule.ScheduledPromptEnvelope
 import app.oopbot.ui.chat.extensionStatusLine
 import app.oopbot.ui.components.LucideIcon
 import app.oopbot.ui.components.PanningText

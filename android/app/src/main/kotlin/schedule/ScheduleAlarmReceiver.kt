@@ -8,15 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
  * Receives wake alarms from [AlarmScheduler] and system clock/boot/permission broadcasts to re-arm schedules.
  *
- * Disabled by default in `AndroidManifest.xml` and dynamically enabled via [follow] only when at least one enabled
- * schedule exists, so reboot/time/permission broadcasts never cold-start OOPBoT for users without active schedules.
+ * Disabled by default in `AndroidManifest.xml` and dynamically enabled synchronously via [syncEnabled] BEFORE
+ * [AlarmScheduler] arms any alarm (and disabled AFTER canceling), so reboot/time/permission broadcasts never cold-start
+ * OOPBoT without active schedules and imminent alarms can never race against a disabled manifest receiver.
  */
 class ScheduleAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
@@ -88,11 +87,7 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
       Intent.ACTION_TIMEZONE_CHANGED,
     )
 
-    /** Follows [enabled] until cancelled. PackageManager calls block, so call off the main thread. */
-    suspend fun follow(context: Context, enabled: Flow<Boolean>) {
-      enabled.distinctUntilChanged().collect { syncEnabled(context, it) }
-    }
-
+    /** Enables or disables this manifest receiver synchronously off the main thread. */
     internal fun syncEnabled(context: Context, enabled: Boolean) {
       val component = ComponentName(context, ScheduleAlarmReceiver::class.java)
       val wanted = if (enabled) {

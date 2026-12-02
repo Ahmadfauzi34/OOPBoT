@@ -1,5 +1,8 @@
 package app.oopbot.ui.schedules
 
+import app.oopbot.core.model.ChatLocation
+import app.oopbot.core.model.ScheduleRun
+import app.oopbot.core.model.ScheduleRunStatus
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
@@ -59,5 +62,27 @@ class ScheduleFormatTest {
     assertEquals("Daily at 08:00 (UTC)", ScheduleFormat.formatCronZoneSuffix("Daily at 08:00", "UTC", jakarta))
     assertEquals("Daily at 08:00", ScheduleFormat.formatCronZoneSuffix("Daily at 08:00", "Asia/Jakarta", jakarta))
     assertEquals("Daily at 08:00", ScheduleFormat.formatCronZoneSuffix("Daily at 08:00", "", jakarta))
+  }
+
+  @Test
+  fun resolvesHistoricalRunChatLocationPreferringRunCwdThenSessionIndexThenJobCwd() {
+    val noSession = ScheduleRun(1L, "j", 10L, 20L, ScheduleRunStatus.Failed, sessionPath = null, cwd = "/w/old")
+    assertNull(resolveRunChatLocation(noSession, fallbackJobCwd = "/w/new"))
+
+    val withRunCwd = ScheduleRun(2L, "j", 10L, 20L, ScheduleRunStatus.Succeeded, "/s/1.jsonl", cwd = "/w/old")
+    assertEquals(
+      ChatLocation("/w/old", "/s/1.jsonl"),
+      resolveRunChatLocation(withRunCwd, fallbackJobCwd = "/w/new") { "/w/indexed" },
+    )
+
+    val legacyRun = ScheduleRun(3L, "j", 10L, 20L, ScheduleRunStatus.Succeeded, "/s/2.jsonl", cwd = null)
+    assertEquals(
+      ChatLocation("/w/indexed", "/s/2.jsonl"),
+      resolveRunChatLocation(legacyRun, fallbackJobCwd = "/w/new") { "/w/indexed" },
+    )
+    assertEquals(
+      ChatLocation("/w/new", "/s/2.jsonl"),
+      resolveRunChatLocation(legacyRun, fallbackJobCwd = "/w/new") { null },
+    )
   }
 }

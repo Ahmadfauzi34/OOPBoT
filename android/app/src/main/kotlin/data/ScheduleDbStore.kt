@@ -134,30 +134,62 @@ internal class ScheduleDbStore(private val db: SqlDb) {
   }
 
   /**
-   * Records a run start, updates the parent job's status, prunes old runs beyond [MAX_RUNS_PER_JOB], and returns the
-   * new run id, or `null` if [jobId] was deleted concurrently (preventing a foreign-key constraint violation).
+   * Unbinds any scheduled jobs targeting deleted [sessionPaths] so future runs start a fresh chat instead of
+   * resurrecting deleted transcripts. Returns the number of unbound jobs.
    */
-  fun recordRunStart(jobId: String, startedAt: Long, sessionPath: String?): Long? = db.transaction {
-    val exists = queryOne("SELECT 1 FROM scheduled_jobs WHERE id = ?", arrayOf(jobId)) { it.int(0) } != null
-    if (!exists) return@transaction null
-    exec(
-      "INSERT INTO schedule_runs (job_id, started_at, finished_at, status, session_path, summary, error) " +
-        "VALUES (?, ?, NULL, ?, ?, NULL, NULL)",
-      arrayOf(jobId, startedAt, ScheduleRunStatus.Running.wire, sessionPath),
-    )
-    val runId = queryOne("SELECT last_insert_rowid()") { it.long(0) } ?: 0L
-    exec(
-      "UPDATE scheduled_jobs SET last_run_at = ?, last_status = ?, last_error = NULL, updated_at = ? WHERE id = ?",
-      arrayOf(startedAt, ScheduleRunStatus.Running.wire, startedAt, jobId),
-    )
-    pruneRunsLocked(jobId)
-    runId
+  fun clearSessionPaths(sessionPaths: Collection<String>, updatedAt: Long): Int {
+    val unique = sessionPaths.distinct()
+    if (unique.isEmpty()) return 0
+    var cleared = 0
+    db.transaction {
+      forEachSqlChunk(unique) { chunk ->
+        val placeholders = sqlPlaceholders(chunk.size)
+        val args = chunk.toTypedArray<Any?>()
+        val matches = queryOne(
+          "SELECT COUNT(*) FROM scheduled_jobs WHERE session_path IN ($placeholders)",
+          args,
+        ) { it.int(0) } ?: 0
+        if (matches > 0) {
+          cleared += matches
+          exec(
+            "UPDATE scheduled_jobs SET session_path = NULL, updated_at = ? WHERE session_path IN ($placeholders)",
+            arrayOf<Any?>(updatedAt) + args,
+          )
+        }
+      }
+    }
+    return cleared
   }
 
   /**
+   * Records a run start, updates the parent job's status, prunes old runs beyond [MAX_RUNS_PER_JOB], and returns the
+   * new run id, or `null` if [jobId] was deleted concurrently (preventing a foreign-key constraint violation).
+   */
+  fun recordRunStart(jobId: String, startedAt: Long, sessionPath: String?, cwd: String? = null): Long? =
+    db.transaction {
+      val jobCwd = queryOne("SELECT cwd FROM scheduled_jobs WHERE id = ?", arrayOf(jobId)) { it.string(0) }
+        ?: return@transaction null
+      exec(
+        "INSERT INTO schedule_runs (job_id, started_at, finished_at, status, session_path, summary, error, cwd) " +
+          "VALUES (?, ?, NULL, ?, ?, NULL, NULL, ?)",
+        arrayOf(jobId, startedAt, ScheduleRunStatus.Running.wire, sessionPath, cwd ?: jobCwd),
+      )
+      val runId = queryOne("SELECT last_insert_rowid()") { it.long(0) } ?: 0L
+      exec(
+        "UPDATE scheduled_jobs SET last_run_at = ?, last_status = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+        arrayOf(startedAt, ScheduleRunStatus.Running.wire, startedAt, jobId),
+      )
+      pruneRunsLocked(jobId)
+      runId
+    }
+
+  /**
    * Records an immediate terminal run (such as `skipped` or `missed`) without leaving a `running` row.
+   * Preserves the parent job's `last_status` when [updateJobStatus] is `false` or while the parent job is actively
+   * `running` (bumping `updated_at` so observers refresh run history without clobbering live running state).
    * Returns `null` if [jobId] was deleted concurrently.
    */
+  @Suppress("LongParameterList")
   fun recordInstantRun(
     jobId: String,
     atMillis: Long,
@@ -165,19 +197,31 @@ internal class ScheduleDbStore(private val db: SqlDb) {
     sessionPath: String? = null,
     summary: String? = null,
     error: String? = null,
+    cwd: String? = null,
+    updateJobStatus: Boolean = true,
   ): Long? = db.transaction {
-    val exists = queryOne("SELECT 1 FROM scheduled_jobs WHERE id = ?", arrayOf(jobId)) { it.int(0) } != null
-    if (!exists) return@transaction null
+    val parent = queryOne(
+      "SELECT cwd, last_status FROM scheduled_jobs WHERE id = ?",
+      arrayOf(jobId),
+    ) { it.string(0) to it.string(1) } ?: return@transaction null
+    val (jobCwd, currentLastStatus) = parent
     exec(
-      "INSERT INTO schedule_runs (job_id, started_at, finished_at, status, session_path, summary, error) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-      arrayOf(jobId, atMillis, atMillis, status.wire, sessionPath, summary, error),
+      "INSERT INTO schedule_runs (job_id, started_at, finished_at, status, session_path, summary, error, cwd) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      arrayOf(jobId, atMillis, atMillis, status.wire, sessionPath, summary, error, cwd ?: jobCwd),
     )
     val runId = queryOne("SELECT last_insert_rowid()") { it.long(0) } ?: 0L
-    exec(
-      "UPDATE scheduled_jobs SET last_run_at = ?, last_status = ?, last_error = ?, updated_at = ? WHERE id = ?",
-      arrayOf(atMillis, status.wire, error, atMillis, jobId),
-    )
+    if (updateJobStatus && currentLastStatus != ScheduleRunStatus.Running.wire) {
+      exec(
+        "UPDATE scheduled_jobs SET last_run_at = ?, last_status = ?, last_error = ?, updated_at = ? WHERE id = ?",
+        arrayOf(atMillis, status.wire, error, atMillis, jobId),
+      )
+    } else {
+      exec(
+        "UPDATE scheduled_jobs SET updated_at = ? WHERE id = ?",
+        arrayOf(atMillis, jobId),
+      )
+    }
     pruneRunsLocked(jobId)
     runId
   }
@@ -205,7 +249,7 @@ internal class ScheduleDbStore(private val db: SqlDb) {
   }
 
   fun listRuns(jobId: String, limit: Int = MAX_RUNS_PER_JOB): List<ScheduleRun> = db.query(
-    "SELECT id, job_id, started_at, finished_at, status, session_path, summary, error " +
+    "SELECT id, job_id, started_at, finished_at, status, session_path, summary, error, cwd " +
       "FROM schedule_runs WHERE job_id = ? ORDER BY started_at DESC, id DESC LIMIT ?",
     arrayOf(jobId, limit.coerceIn(1, MAX_RUNS_PER_JOB)),
     mapper = ::readRun,
@@ -217,16 +261,23 @@ internal class ScheduleDbStore(private val db: SqlDb) {
       "SELECT COUNT(*) FROM schedule_runs WHERE status = ?",
       arrayOf(ScheduleRunStatus.Running.wire),
     ) { it.int(0) } ?: 0
+    exec(
+      "UPDATE scheduled_jobs SET last_status = ?, last_error = ?, updated_at = ? " +
+        "WHERE last_status = ? OR id IN (SELECT DISTINCT job_id FROM schedule_runs WHERE status = ?)",
+      arrayOf(
+        ScheduleRunStatus.Failed.wire,
+        errorMessage,
+        nowMillis,
+        ScheduleRunStatus.Running.wire,
+        ScheduleRunStatus.Running.wire,
+      ),
+    )
     if (interrupted > 0) {
       exec(
         "UPDATE schedule_runs SET finished_at = ?, status = ?, error = ? WHERE status = ?",
         arrayOf(nowMillis, ScheduleRunStatus.Failed.wire, errorMessage, ScheduleRunStatus.Running.wire),
       )
     }
-    exec(
-      "UPDATE scheduled_jobs SET last_status = ?, last_error = ?, updated_at = ? WHERE last_status = ?",
-      arrayOf(ScheduleRunStatus.Failed.wire, errorMessage, nowMillis, ScheduleRunStatus.Running.wire),
-    )
     interrupted
   }
 
@@ -274,6 +325,7 @@ internal class ScheduleDbStore(private val db: SqlDb) {
     sessionPath = c.stringOrNull(5),
     summary = c.stringOrNull(6),
     error = c.stringOrNull(7),
+    cwd = c.stringOrNull(8),
   )
 
   companion object {

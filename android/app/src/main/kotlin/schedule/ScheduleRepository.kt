@@ -40,6 +40,7 @@ internal class ScheduleRepository(
   scope: CoroutineScope,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val clock: ScheduleClock = ScheduleClock(),
+  private val onReceiverEnabledChanged: (Boolean) -> Unit = {},
 ) {
   private val mutex = Mutex()
 
@@ -188,6 +189,21 @@ internal class ScheduleRepository(
     }
   }
 
+  /**
+   * Unbinds any scheduled jobs referencing deleted [sessionPaths] so subsequent runs start a fresh chat instead of
+   * resurrecting deleted `.jsonl` transcripts.
+   */
+  suspend fun clearSessionPaths(sessionPaths: Collection<String>): Int = mutex.withLock {
+    if (sessionPaths.isEmpty()) return@withLock 0
+    ensureInitializedLocked()
+    val now = clock.nowMillis()
+    withContext(ioDispatcher) {
+      val cleared = store.clearSessionPaths(sessionPaths, now)
+      if (cleared > 0) refreshSnapshotLocked()
+      cleared
+    }
+  }
+
   suspend fun getJob(jobId: String): ScheduledJob? = withContext(ioDispatcher) {
     store.getJob(jobId)
   }
@@ -215,6 +231,7 @@ internal class ScheduleRepository(
             status = ScheduleRunStatus.Missed,
             sessionPath = job.sessionPath,
             error = MISSED_ERROR,
+            cwd = job.cwd,
           )
           store.updateJobScheduleState(job.id, eval.nextRunAt, eval.enabled, nowMillis)
         } else {
@@ -248,15 +265,17 @@ internal class ScheduleRepository(
     }
   }
 
-  suspend fun recordRunStart(jobId: String, startedAt: Long, sessionPath: String?): Long? = mutex.withLock {
-    ensureInitializedLocked()
-    withContext(ioDispatcher) {
-      val runId = store.recordRunStart(jobId, startedAt, sessionPath)
-      refreshSnapshotLocked()
-      runId
+  suspend fun recordRunStart(jobId: String, startedAt: Long, sessionPath: String?, cwd: String? = null): Long? =
+    mutex.withLock {
+      ensureInitializedLocked()
+      withContext(ioDispatcher) {
+        val runId = store.recordRunStart(jobId, startedAt, sessionPath, cwd)
+        refreshSnapshotLocked()
+        runId
+      }
     }
-  }
 
+  @Suppress("LongParameterList")
   suspend fun recordInstantRun(
     jobId: String,
     atMillis: Long,
@@ -264,10 +283,21 @@ internal class ScheduleRepository(
     sessionPath: String? = null,
     summary: String? = null,
     error: String? = null,
+    cwd: String? = null,
+    updateJobStatus: Boolean = true,
   ): Long? = mutex.withLock {
     ensureInitializedLocked()
     withContext(ioDispatcher) {
-      val runId = store.recordInstantRun(jobId, atMillis, status, sessionPath, summary, error)
+      val runId = store.recordInstantRun(
+        jobId = jobId,
+        atMillis = atMillis,
+        status = status,
+        sessionPath = sessionPath,
+        summary = summary,
+        error = error,
+        cwd = cwd,
+        updateJobStatus = updateJobStatus,
+      )
       refreshSnapshotLocked()
       runId
     }
@@ -308,7 +338,9 @@ internal class ScheduleRepository(
   suspend fun resyncAlarm() = mutex.withLock {
     ensureInitializedLocked()
     withContext(ioDispatcher) {
-      alarmScheduler.sync(store.nextTriggerAt(), preferExactAlarms.value)
+      val nextTrigger = store.nextTriggerAt()
+      if (nextTrigger != null) onReceiverEnabledChanged(true)
+      alarmScheduler.sync(nextTrigger, preferExactAlarms.value)
     }
   }
 
@@ -322,15 +354,27 @@ internal class ScheduleRepository(
   }
 
   private fun refreshAndSyncAlarmLocked() {
-    refreshSnapshotLocked()
-    alarmScheduler.sync(store.nextTriggerAt(), preferExactAlarms.value)
+    val all = refreshSnapshotLocked()
+    val hasEnabled = all.any { it.enabled }
+    val nextTrigger = store.nextTriggerAt()
+    if (hasEnabled) {
+      // Enable manifest-disabled ScheduleAlarmReceiver synchronously BEFORE arming AlarmManager so an imminent
+      // alarm can never fire into a disabled receiver component.
+      onReceiverEnabledChanged(true)
+      alarmScheduler.sync(nextTrigger, preferExactAlarms.value)
+    } else {
+      // Cancel AlarmManager first, then disable the receiver so no pending alarm targets a disabled component.
+      alarmScheduler.sync(null, preferExactAlarms.value)
+      onReceiverEnabledChanged(false)
+    }
   }
 
-  private fun refreshSnapshotLocked() {
+  private fun refreshSnapshotLocked(): List<ScheduledJob> {
     val all = store.listJobs()
     loadedJobs.value = all
     jobsState.value = all
     hydratedState.value = true
+    return all
   }
 
   private companion object {

@@ -99,7 +99,12 @@ internal fun ScheduleRunsScreen(
             scope.launch { toggleScheduleEnabled(context, graph, snackbar, job, enabled, onEdit) }
           },
           onRunNow = { scope.launch { runScheduleNow(context, graph, snackbar, job) } },
-          onOpenChat = { sessionPath -> onOpenChat(ChatLocation(job.cwd, sessionPath)) },
+          onOpenChat = { run ->
+            val location = resolveRunChatLocation(run, job.cwd) { path ->
+              graph.sessionRepository.sessions.value.firstOrNull { it.path == path }?.cwd
+            }
+            if (location != null) onOpenChat(location)
+          },
         )
 
         hydrated -> MissingScheduleState()
@@ -154,7 +159,7 @@ private fun ScheduleRunsList(
   nowMillis: Long,
   onToggle: (Boolean) -> Unit,
   onRunNow: () -> Unit,
-  onOpenChat: (String) -> Unit,
+  onOpenChat: (ScheduleRun) -> Unit,
 ) {
   val spacing = OopbotTokens.Spacing
   LazyColumn(
@@ -246,7 +251,7 @@ private fun ScheduleSummaryCard(
 }
 
 @Composable
-private fun ScheduleRunRow(run: ScheduleRun, nowMillis: Long, onOpenChat: (String) -> Unit) {
+private fun ScheduleRunRow(run: ScheduleRun, nowMillis: Long, onOpenChat: (ScheduleRun) -> Unit) {
   val context = LocalContext.current
   val colors = oopbotColors
   val spacing = OopbotTokens.Spacing
@@ -266,7 +271,7 @@ private fun ScheduleRunRow(run: ScheduleRun, nowMillis: Long, onOpenChat: (Strin
     modifier = SettingsItemWidth
       .clip(RoundedCornerShape(OopbotTokens.Radius.xl))
       .background(colors.surface1)
-      .then(if (sessionPath != null) Modifier.clickable { onOpenChat(sessionPath) } else Modifier)
+      .then(if (sessionPath != null) Modifier.clickable { onOpenChat(run) } else Modifier)
       .padding(spacing.s16),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(spacing.s12),
@@ -298,4 +303,20 @@ private fun ScheduleRunRow(run: ScheduleRun, nowMillis: Long, onOpenChat: (Strin
       Chevron()
     }
   }
+}
+
+/**
+ * Resolves the [ChatLocation] for opening a historical [run]: prefers the run's persisted `cwd`, falling back to the
+ * indexed session's `cwd` (for legacy pre-v3 runs) and finally [fallbackJobCwd].
+ */
+internal fun resolveRunChatLocation(
+  run: ScheduleRun,
+  fallbackJobCwd: String,
+  indexedSessionCwd: (String) -> String? = { null },
+): ChatLocation? {
+  val sessionPath = run.sessionPath?.takeIf { it.isNotBlank() } ?: return null
+  val cwd = run.cwd?.takeIf { it.isNotBlank() }
+    ?: indexedSessionCwd(sessionPath)?.takeIf { it.isNotBlank() }
+    ?: fallbackJobCwd
+  return ChatLocation(cwd = cwd, sessionPath = sessionPath)
 }

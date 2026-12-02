@@ -149,6 +149,7 @@ internal data class ScheduleRun(
   val sessionPath: String? = null,
   val summary: String? = null,
   val error: String? = null,
+  val cwd: String? = null,
 )
 
 /** Input payload for creating a new [ScheduledJob] via `ScheduleRepository.createJob`. */

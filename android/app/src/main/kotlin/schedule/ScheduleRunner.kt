@@ -52,6 +52,7 @@ internal class ScheduleRunner(
   private val scope: CoroutineScope,
   private val clock: () -> Long = System::currentTimeMillis,
   maxConcurrentRuns: Int = MAX_CONCURRENT_RUNS,
+  private val isSessionUsable: (String) -> Boolean = { true },
 ) {
   private val concurrency = Semaphore(maxConcurrentRuns.coerceAtLeast(1))
   private val stateLock = Any()
@@ -123,8 +124,10 @@ internal class ScheduleRunner(
             jobId = job.id,
             atMillis = clock(),
             status = ScheduleRunStatus.Skipped,
-            sessionPath = job.sessionPath,
+            sessionPath = job.sessionPath?.takeIf(isSessionUsable),
             error = OVERLAP_SKIP_ERROR,
+            cwd = job.cwd,
+            updateJobStatus = false,
           )
         }
         return RunNowOutcome.Skipped
@@ -196,17 +199,29 @@ internal class ScheduleRunner(
     val current = repository.getJob(job.id) ?: return
     if (requireEnabled && !current.enabled && current.spec !is ScheduleSpec.Once) return
 
+    // Never reopen or resurrect an archived or deleted bound chat; start a fresh session in job.cwd instead.
+    val effectiveJob = if (current.sessionPath != null && !isSessionUsable(current.sessionPath)) {
+      current.copy(sessionPath = null)
+    } else {
+      current
+    }
+
     val startedAt = clock()
-    val runId = repository.recordRunStart(current.id, startedAt, current.sessionPath) ?: return
-    val timeoutMillis = current.maxRunSeconds.toLong() * MILLIS_PER_SECOND
-    val result = runExecutorWithTimeout(current, runId, timeoutMillis)
+    val runId = repository.recordRunStart(
+      jobId = effectiveJob.id,
+      startedAt = startedAt,
+      sessionPath = effectiveJob.sessionPath,
+      cwd = effectiveJob.cwd,
+    ) ?: return
+    val timeoutMillis = effectiveJob.maxRunSeconds.toLong() * MILLIS_PER_SECOND
+    val result = runExecutorWithTimeout(effectiveJob, runId, timeoutMillis)
     withContext(NonCancellable) {
       repository.recordRunFinish(
         runId = runId,
-        jobId = current.id,
+        jobId = effectiveJob.id,
         finishedAt = clock(),
         status = result.status,
-        sessionPath = result.sessionPath ?: current.sessionPath,
+        sessionPath = result.sessionPath ?: effectiveJob.sessionPath,
         summary = result.summary,
         error = result.error,
       )

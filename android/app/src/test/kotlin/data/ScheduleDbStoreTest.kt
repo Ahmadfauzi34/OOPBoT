@@ -114,6 +114,67 @@ class ScheduleDbStoreTest {
     assertEquals("process killed", store.getJob("b")?.lastError)
   }
 
+  @Test
+  fun preservesRunCwdAcrossJobEditsUnbindsDeletedSessionsAndDoesNotClobberRunningStatus() {
+    val jobA = makeJob("a", ScheduleSpec.Interval(15, 0L), enabled = true, nextRunAt = 1_000L)
+      .copy(cwd = "/w/original", sessionPath = "/s/bound-a.jsonl")
+    val jobB = makeJob("b", ScheduleSpec.Interval(15, 0L), enabled = true, nextRunAt = 2_000L)
+      .copy(cwd = "/w/keep", sessionPath = "/s/bound-b.jsonl")
+    store.upsertJob(jobA)
+    store.upsertJob(jobB)
+
+    // 1. Run captures historical cwd; editing jobA.cwd later preserves run #1's original cwd.
+    val runId = requireNotNull(store.recordRunStart("a", startedAt = 1_000L, sessionPath = "/s/bound-a.jsonl"))
+    assertEquals("/w/original", store.listRuns("a").single().cwd)
+
+    // 2. While jobA is running, recording an overlap Skip or Missed instant run MUST NOT clobber lastStatus=Running.
+    val skipId = requireNotNull(
+      store.recordInstantRun(
+        jobId = "a",
+        atMillis = 1_500L,
+        status = ScheduleRunStatus.Skipped,
+        sessionPath = "/s/bound-a.jsonl",
+        error = "Previous run still active",
+        updateJobStatus = false,
+      ),
+    )
+    assertTrue(skipId > runId)
+    assertEquals(ScheduleRunStatus.Running, store.getJob("a")?.lastStatus)
+    assertNull(store.getJob("a")?.lastError)
+    assertEquals(1_500L, store.getJob("a")?.updatedAt)
+
+    // Even with updateJobStatus=true, an active Running parent status is protected from Missed clobbering.
+    store.recordInstantRun(
+      jobId = "a",
+      atMillis = 1_600L,
+      status = ScheduleRunStatus.Missed,
+      error = "Missed schedule window",
+      updateJobStatus = true,
+    )
+    assertEquals(ScheduleRunStatus.Running, store.getJob("a")?.lastStatus)
+
+    store.recordRunFinish(
+      runId = runId,
+      jobId = "a",
+      finishedAt = 2_000L,
+      status = ScheduleRunStatus.Succeeded,
+      sessionPath = "/s/bound-a.jsonl",
+      summary = "done",
+      error = null,
+    )
+    store.upsertJob(jobA.copy(cwd = "/w/moved", updatedAt = 3_000L))
+    val runsAfterMove = store.listRuns("a")
+    assertEquals(3, runsAfterMove.size)
+    assertTrue(runsAfterMove.all { it.cwd == "/w/original" })
+
+    // 3. Deleting a session unbinds only jobs pointing at it, leaving other jobs and run history intact.
+    assertEquals(1, store.clearSessionPaths(listOf("/s/bound-a.jsonl", "/s/missing.jsonl"), updatedAt = 4_000L))
+    assertNull(store.getJob("a")?.sessionPath)
+    assertEquals("/s/bound-b.jsonl", store.getJob("b")?.sessionPath)
+    assertEquals(3, store.listRuns("a").size)
+    assertEquals(0, store.clearSessionPaths(emptyList(), updatedAt = 5_000L))
+  }
+
   private fun makeJob(
     id: String,
     spec: ScheduleSpec,

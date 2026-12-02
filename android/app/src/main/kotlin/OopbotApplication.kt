@@ -8,7 +8,6 @@ import app.oopbot.app.AppGraph
 import app.oopbot.core.platform.AppStrings
 import app.oopbot.core.platform.KeepAliveHandle
 import app.oopbot.host.TermuxWakeHost
-import app.oopbot.schedule.ScheduleAlarmReceiver
 import app.oopbot.schedule.ScheduleRepository
 import app.oopbot.schedule.ScheduleRunner
 import app.oopbot.schedule.ScheduleRuntimeHost
@@ -58,9 +57,6 @@ class OopbotApplication : Application() {
           standby && done
         },
       )
-    }
-    graph.scope.launch(Dispatchers.IO) {
-      ScheduleAlarmReceiver.follow(this@OopbotApplication, graph.scheduleRepository.hasEnabledJobs)
     }
   }
 

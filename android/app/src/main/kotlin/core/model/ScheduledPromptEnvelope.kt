@@ -1,8 +1,6 @@
-package app.oopbot.schedule
+package app.oopbot.core.model
 
 import androidx.compose.runtime.Immutable
-import app.oopbot.core.model.ScheduleSpec
-import app.oopbot.core.model.ScheduledJob
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

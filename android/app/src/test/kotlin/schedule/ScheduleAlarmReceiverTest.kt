@@ -79,6 +79,25 @@ class ScheduleAlarmReceiverTest {
 
     ScheduleAlarmReceiver.syncEnabled(app, false)
     assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, pm.getComponentEnabledSetting(component))
+
+    // Creating the first enabled job enables the manifest receiver synchronously before createJob returns.
+    val futureTrigger = System.currentTimeMillis() + 60 * 60_000L
+    val created = runBlocking {
+      app.graph.scheduleRepository.createJob(
+        NewScheduledJob(
+          name = "Sync receiver",
+          cwd = "/w/app",
+          prompt = "Check status",
+          spec = ScheduleSpec.Once(futureTrigger),
+          timezone = "UTC",
+        ),
+      )
+    }
+    assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, pm.getComponentEnabledSetting(component))
+
+    // Deleting the last enabled job cancels the alarm and disables the receiver synchronously.
+    runBlocking { app.graph.scheduleRepository.deleteJob(created.id) }
+    assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, pm.getComponentEnabledSetting(component))
   }
 
   @Test

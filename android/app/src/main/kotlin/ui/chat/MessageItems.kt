@@ -46,7 +46,7 @@ import app.oopbot.agent.ImagePart
 import app.oopbot.agent.NoticeKind
 import app.oopbot.agent.TimelineItem
 import app.oopbot.agent.text
-import app.oopbot.schedule.ScheduledPromptEnvelope
+import app.oopbot.core.model.ScheduledPromptEnvelope
 import app.oopbot.ui.components.CapsLabel
 import app.oopbot.ui.components.LucideIcon
 import app.oopbot.ui.components.MarkdownCache
