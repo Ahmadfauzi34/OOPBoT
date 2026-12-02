@@ -29,6 +29,7 @@ use crate::context::{
 use crate::llm::{user_message_with_images, user_text, LlmClient, TokenUsage};
 use crate::tools::ToolRegistry;
 use async_trait::async_trait;
+pub(crate) use runner::build_default_system_instruction;
 use runner::default_system_instruction;
 use serde_json::Value;
 use std::path::PathBuf;

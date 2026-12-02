@@ -32,6 +32,21 @@ pub(crate) fn iso_now() -> String {
     epoch_ms_to_iso(epoch_ms())
 }
 
+/// Mengembalikan waktu UTC saat ini (`YYYY-MM-DDTHH:MM:SSZ`) ditambah `TZ` bila disetel,
+/// untuk konteks jam dasar pada system prompt sesi.
+pub(crate) fn current_utc_timestamp_context() -> String {
+    let iso = iso_now();
+    let utc = if iso.len() >= 19 {
+        format!("{}Z", &iso[..19])
+    } else {
+        iso
+    };
+    match std::env::var("TZ") {
+        Ok(tz) if !tz.trim().is_empty() => format!("{} (TZ={})", utc, tz.trim()),
+        _ => utc,
+    }
+}
+
 /// Mengonversi tanggal kalender Gregorian `(year, month, day)` menjadi jumlah hari sejak 1970-01-01.
 pub(crate) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let y = y - if m <= 2 { 1 } else { 0 };
@@ -150,5 +165,17 @@ mod tests {
         );
         assert_eq!(parse_iso_to_epoch_ms(Some("invalid")), 0);
         assert_eq!(parse_iso_to_epoch_ms(None), 0);
+    }
+
+    #[test]
+    fn utc_timestamp_context_formats_iso_seconds() {
+        let ctx = current_utc_timestamp_context();
+        let utc_part = ctx.split_whitespace().next().unwrap_or("");
+        assert_eq!(utc_part.len(), 20, "unexpected UTC timestamp: {ctx}");
+        assert!(utc_part.ends_with('Z'), "expected Z suffix: {ctx}");
+        assert!(
+            parse_iso_to_epoch_ms_opt(utc_part).is_some(),
+            "expected valid ISO-8601 timestamp: {ctx}"
+        );
     }
 }

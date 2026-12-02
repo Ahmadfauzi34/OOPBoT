@@ -84,14 +84,12 @@ fn rpc_server_activates_plugins_from_extensions_arg() {
     assert!(tool_names.contains(&"web_search"));
     assert!(tool_names.contains(&"fetch_page"));
     assert!(!tool_names.contains(&"background"));
-    assert!(server
-        .agent
-        .system_instruction()
-        .contains("Todo & Task Management Guidelines"));
-    assert!(server
-        .agent
-        .system_instruction()
-        .contains("Web Access Guidelines"));
+    let sys = server.agent.system_instruction();
+    assert!(sys.contains("Current time (UTC): "));
+    assert!(sys.contains("prefer `edit_file`"));
+    assert!(sys.contains("Respond concisely in the user's language"));
+    assert!(sys.contains("Todo & Task Management Guidelines"));
+    assert!(sys.contains("Web Access Guidelines"));
 }
 
 

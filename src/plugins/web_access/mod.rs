@@ -63,9 +63,9 @@ impl Plugin for WebAccessPlugin {
     fn system_prompt_append(&self) -> Option<String> {
         Some(
             "## Web Access Guidelines\n\
-            - Gunakan `web_search` untuk mencari informasi terbaru, dokumentasi library, isu teknis, atau referensi di internet.\n\
-            - `web_search` otomatis memakai Google Search (grounding API Gemini) saat akun Gemini terhubung, atau provider terkonfigurasi lain (Tavily/Brave/Serper/SearXNG), dan fallback otomatis ke API publik (Wikipedia, GitHub, Hacker News, DDG Instant) bila DuckDuckGo memblokir. Parameter `engine` opsional: `auto`, `google_search`, `tavily`, `brave`, `serper`, `searxng`, `wikipedia`, `github`, `hn`, `ddg_instant`, `ddg`.\n\
-            - Gunakan `fetch_page` untuk membaca isi teks lengkap dari sebuah URL hasil pencarian."
+            - Use `web_search` to look up up-to-date information, library documentation, technical issues, or online references.\n\
+            - `web_search` automatically selects Google Search (Gemini grounding) when a Gemini account is connected, or another configured provider (Tavily/Brave/Serper/SearXNG), falling back to public APIs (Wikipedia, GitHub, Hacker News, DDG Instant) if DuckDuckGo blocks requests. Optional `engine`: `auto`, `google_search`, `tavily`, `brave`, `serper`, `searxng`, `wikipedia`, `github`, `hn`, `ddg_instant`, `ddg`.\n\
+            - Use `fetch_page` to retrieve and read the cleaned text content of a web URL."
                 .to_string(),
         )
     }
@@ -107,7 +107,7 @@ impl Tool for WebSearchTool {
     }
 
     fn description(&self) -> &'static str {
-        "Cari informasi di internet dengan fallback otomatis multi-engine (Google Search via Gemini saat terhubung, Tavily, Brave, Serper, SearXNG, DuckDuckGo + API publik Wikipedia/GitHub/HN/DDG Instant)."
+        "Search the web with automatic multi-engine fallback (Google Search via Gemini when connected, Tavily, Brave, Serper, SearXNG, DuckDuckGo, and public APIs including Wikipedia, GitHub, Hacker News, and DDG Instant)."
     }
 
     fn parameters(&self) -> Value {
@@ -116,15 +116,15 @@ impl Tool for WebSearchTool {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Kata kunci pencarian yang ingin dicari di internet"
+                    "description": "Search query string."
                 },
                 "engine": {
                     "type": "string",
-                    "description": "Mesin pencari opsional: auto (default), google_search, tavily, brave, serper, searxng, wikipedia, github, hn, ddg_instant, ddg"
+                    "description": "Optional search engine: `auto` (default), `google_search`, `tavily`, `brave`, `serper`, `searxng`, `wikipedia`, `github`, `hn`, `ddg_instant`, `ddg`."
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Jumlah maksimum hasil (1-15, default 8)"
+                    "description": "Maximum number of results to return (1-15, default 8)."
                 }
             },
             "required": ["query"]
@@ -187,7 +187,7 @@ impl Tool for FetchPageTool {
     }
 
     fn description(&self) -> &'static str {
-        "Ambil dan baca isi teks dari sebuah halaman web (URL). Tag HTML, script, dan style otomatis dibersihkan menjadi teks polos."
+        "Fetch and read the text content of a web page URL. HTML tags, scripts, and styles are stripped into plain text."
     }
 
     fn parameters(&self) -> Value {
@@ -196,11 +196,11 @@ impl Tool for FetchPageTool {
             "properties": {
                 "url": {
                     "type": "string",
-                    "description": "URL website lengkap yang ingin dibaca (misal: https://example.com)"
+                    "description": "Full web page URL to fetch (e.g., https://example.com)."
                 },
                 "max_chars": {
                     "type": "integer",
-                    "description": "Batas maksimum panjang konten yang dikembalikan (default 25000, maks 100000)"
+                    "description": "Maximum number of characters to return (default 25000, max 100000)."
                 }
             },
             "required": ["url"]

@@ -125,11 +125,11 @@ impl Plugin for BackgroundPlugin {
     fn system_prompt_append(&self) -> Option<String> {
         Some(
             "## Background Process Guidelines\n\
-            - Gunakan tool `background` HANYA untuk tugas berdurasi lama (server dev, build panjang, watcher, unduhan besar). Untuk perintah shell singkat/one-off, gunakan `run_shell`.\n\
-            - Aksi `start`: wajib `command`, opsional `label`, `cwd`, `env`, `timeout_secs`, dan `notify_on_complete` (default `true` untuk auto-wakeup agen saat tugas selesai mandiri; set `false` untuk proses sementara/fire-and-forget yang tidak perlu membangunkan agen).\n\
-            - Aksi `wait`: tunggu proses selesai atau kemunculan `pattern` di log secara efisien (event-driven) dengan `wait_timeout_secs` (default 15 dtk, maks 60 dtk) daripada polling berulang.\n\
-            - Aksi `output`: baca log inkremental menggunakan cursor `since_byte` -> `next_byte`, atau saring dengan `tail_lines`, `tail_bytes`, dan `filter`.\n\
-            - Aksi `list`, `kill`, dan `clear`: pantau daftar task, hentikan proses beserta turunannya, atau bersihkan riwayat task selesai."
+            - Use `background` ONLY for long-running processes (dev servers, long builds, watchers, large downloads). For short/one-off shell commands, use `run_shell`.\n\
+            - Action `start`: requires `command`; optional `label`, `cwd`, `env`, `timeout_secs`, and `notify_on_complete` (default `true` to auto-wake the agent on completion; set `false` for fire-and-forget tasks).\n\
+            - Action `wait`: efficiently wait (event-driven) for completion or a log `pattern` match using `wait_timeout_secs` (default 15s, max 60s) instead of repeated polling.\n\
+            - Action `output`: read incremental logs with `since_byte` -> `next_byte`, or filter via `tail_lines`, `tail_bytes`, and `filter`.\n\
+            - Actions `list`, `kill`, and `clear`: inspect active/completed tasks, terminate a process and its children, or clear finished task history."
                 .to_string(),
         )
     }
@@ -154,7 +154,7 @@ impl Tool for BackgroundTool {
     }
 
     fn description(&self) -> &'static str {
-        "Jalankan dan kelola proses shell (bash -c di Termux/Linux, fallback sh -c) di latar belakang (`start`, `list`, `output`, `wait`, `kill`, `clear`)."
+        "Start and manage long-running background shell processes (`bash -c` on Termux/Linux, falling back to `sh -c`) via `start`, `list`, `output`, `wait`, `kill`, and `clear`."
     }
 
     fn parameters(&self) -> Value {
@@ -164,59 +164,59 @@ impl Tool for BackgroundTool {
                 "action": {
                     "type": "string",
                     "enum": ["start", "list", "output", "wait", "kill", "clear"],
-                    "description": "Aksi manajemen proses background."
+                    "description": "Background process management action."
                 },
                 "command": {
                     "type": "string",
-                    "description": "Perintah shell untuk dijalankan (wajib untuk aksi start)."
+                    "description": "Shell command to execute (required for `start`)."
                 },
                 "label": {
                     "type": "string",
-                    "description": "Label singkat opsional untuk memudahkan identifikasi task pada `list`."
+                    "description": "Optional short label to identify the task in `list`."
                 },
                 "cwd": {
                     "type": "string",
-                    "description": "Direktori kerja opsional untuk aksi start (mendukung `~`)."
+                    "description": "Optional working directory for `start` (supports `~`)."
                 },
                 "env": {
                     "type": "object",
-                    "description": "Variabel environment tambahan (pasangan key-value string) untuk aksi start."
+                    "description": "Additional environment variables (string key-value map) for `start`."
                 },
                 "id": {
                     "type": "integer",
-                    "description": "ID task background (wajib untuk aksi output, wait, dan kill)."
+                    "description": "Background task ID (required for `output`, `wait`, and `kill`)."
                 },
                 "timeout_secs": {
                     "type": "integer",
-                    "description": "Batas waktu eksekusi opsional (detik, maks 86400) untuk aksi start; proses otomatis dihentikan bila terlampaui."
+                    "description": "Optional execution timeout in seconds (max 86400) for `start`; the process is terminated if exceeded."
                 },
                 "notify_on_complete": {
                     "type": "boolean",
-                    "description": "Opsional (default true): bangunkan agen otomatis lewat follow-up saat proses selesai/gagal/timeout di latar belakang."
+                    "description": "Optional (default true): automatically wake the agent with a follow-up when the process finishes, fails, or times out."
                 },
                 "wait_timeout_secs": {
                     "type": "integer",
-                    "description": "Batas waktu tunggu event untuk aksi wait (detik, default 15, maks 60)."
+                    "description": "Event wait timeout for `wait` in seconds (default 15, max 60)."
                 },
                 "pattern": {
                     "type": "string",
-                    "description": "Substring/pola log opsional yang ditunggu oleh aksi wait (mis. 'Listening on' atau 'READY')."
+                    "description": "Optional log substring/pattern for `wait` to match (e.g., \"Listening on\" or \"READY\")."
                 },
                 "since_byte": {
                     "type": "integer",
-                    "description": "Cursor offset byte (`next_byte` sebelumnya) untuk membaca log baru secara inkremental pada aksi output."
+                    "description": "Byte offset cursor (previous `next_byte`) for incremental log reading in `output`."
                 },
                 "tail_bytes": {
                     "type": "integer",
-                    "description": "Maksimum byte output terakhir yang dikembalikan untuk aksi output/wait (default 10000, maks 65536)."
+                    "description": "Maximum trailing output bytes returned for `output`/`wait` (default 10000, max 65536)."
                 },
                 "tail_lines": {
                     "type": "integer",
-                    "description": "Ambil hanya N baris terakhir untuk aksi output (maks 2000)."
+                    "description": "Return only the last N lines for `output` (max 2000)."
                 },
                 "filter": {
                     "type": "string",
-                    "description": "Saring hanya baris output yang mengandung substring ini (case-insensitive) untuk aksi output."
+                    "description": "Filter `output` to lines containing this case-insensitive substring."
                 }
             },
             "required": ["action"]

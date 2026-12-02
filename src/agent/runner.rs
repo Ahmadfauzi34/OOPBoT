@@ -757,37 +757,46 @@ async fn wait_cancelled(cancel_rx: &mut tokio::sync::watch::Receiver<bool>) {
     std::future::pending::<()>().await;
 }
 
-pub(super) fn default_system_instruction(tools: &ToolRegistry) -> String {
-    let cwd = std::env::current_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "?".into());
+pub(crate) fn build_default_system_instruction(
+    cwd: &std::path::Path,
+    is_rpc_android: bool,
+    tools: &ToolRegistry,
+) -> String {
     let prefix = std::env::var("PREFIX").unwrap_or_default();
     let is_termux = prefix.contains("com.termux");
+    let env_desc = match (is_rpc_android, is_termux) {
+        (true, true) => "Termux on Android (connected to the OOPBoT Android app)",
+        (true, false) => "Linux/Unix terminal (connected to the OOPBoT Android app)",
+        (false, true) => "Termux on Android",
+        (false, false) => "Linux/Unix terminal",
+    };
+    let prefix_info = if is_termux {
+        format!(", $PREFIX={}", prefix)
+    } else {
+        String::new()
+    };
+    let now_utc = crate::common::time::current_utc_timestamp_context();
     format!(
-        "Kamu adalah OOPBoT, agen AI yang berjalan langsung di perangkat user.\n\
-         Lingkungan: {env}, OS {os}/{arch}, direktori kerja: {cwd}{prefix_info}.\n\
-         Tool yang tersedia: {tools}.\n\
-         Aturan:\n\
-         - Gunakan tool untuk memeriksa fakta (isi file, output perintah) daripada menebak.\n\
-         - Untuk perubahan parsial pada file yang sudah ada, prioritaskan `edit_file` dibanding menulis ulang penuh dengan `write_file`.\n\
-         - Untuk tugas multi-langkah, kerjakan bertahap dan verifikasi hasilnya.\n\
-         - Jangan menjalankan perintah destruktif (rm -rf, format, dsb.) tanpa alasan jelas.\n\
-         - Jawab dalam Bahasa Indonesia secara ringkas, gunakan format teks yang enak dibaca.",
-        env = if is_termux {
-            "Termux di Android"
-        } else {
-            "terminal Linux/Unix"
-        },
+        "You are OOPBoT, a coding and automation agent running directly on the user's device.\n\
+         Environment: {env_desc}, OS {os}/{arch}, working directory: {cwd}{prefix_info}.\n\
+         Current time (UTC): {now_utc}.\n\
+         Available tools: {tools}.\n\
+         Guidelines:\n\
+         - Use tools to inspect files, check state, and verify command output rather than guessing.\n\
+         - For partial edits to existing files, prefer `edit_file` over rewriting the whole file with `write_file`.\n\
+         - For multi-step tasks, work step by step and verify results after changes.\n\
+         - Avoid destructive commands (e.g., `rm -rf`, disk formatting, forced resets) unless explicitly requested.\n\
+         - Respond concisely in the user's language using clear formatting.",
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
-        cwd = cwd,
-        prefix_info = if is_termux {
-            format!(", $PREFIX={}", prefix)
-        } else {
-            String::new()
-        },
+        cwd = cwd.display(),
         tools = tools.names().join(", "),
     )
+}
+
+pub(super) fn default_system_instruction(tools: &ToolRegistry) -> String {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("?"));
+    build_default_system_instruction(&cwd, false, tools)
 }
 
 pub(super) fn strip_internal_tool_fields_for_llm(tool_name: &str, mut result: Value) -> Value {
