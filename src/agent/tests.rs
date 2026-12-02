@@ -51,10 +51,12 @@ fn reg_todo_strips_internal_details_from_llm_payload_only() {
         "details": { "action": "create", "tasks": [{ "id": 1 }], "nextId": 2 },
         "message": "ok"
     });
-    let for_llm = strip_internal_tool_fields_for_llm("todo", raw.clone());
-    assert!(for_llm.get("details").is_none());
-    assert_eq!(for_llm["task"]["id"], 1);
-    assert_eq!(for_llm["message"], "ok");
+    for tool_name in ["todo", "task_create", "task_update", "task_list", "task_get"] {
+        let for_llm = strip_internal_tool_fields_for_llm(tool_name, raw.clone());
+        assert!(for_llm.get("details").is_none(), "failed for {tool_name}");
+        assert_eq!(for_llm["task"]["id"], 1);
+        assert_eq!(for_llm["message"], "ok");
+    }
 
     let other = strip_internal_tool_fields_for_llm("read_file", raw.clone());
     assert!(other.get("details").is_some());

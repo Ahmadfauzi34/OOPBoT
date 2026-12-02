@@ -24,6 +24,8 @@ class TermuxSetupTest {
     for (pkg in TermuxSetup.INTERNET_PACKAGES) {
       assertTrue("Missing Termux internet package $pkg", cmd.contains(pkg))
     }
+    assertTrue(TermuxSetup.INTERNET_PACKAGES.contains("ripgrep"))
+    assertTrue(cmd.contains("ripgrep:rg"))
     assertTrue(cmd.contains("aria2c -x 8 -s 8 -k 1M"))
     assertTrue(cmd.contains("curl -fsSL -m 120"))
     assertRunsInAnyShell(cmd)

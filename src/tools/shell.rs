@@ -115,10 +115,9 @@ impl Tool for RunShell {
         "run_shell"
     }
     fn description(&self) -> &'static str {
-        "Execute a shell command (`bash -c` on Termux/Linux, falling back to `sh -c`) in the current working directory. \
-         Supports bash features (`time`, `[[ ... ]]`, `pipefail`, `history`, arrays) and common CLI utilities \
-         (`curl`, `aria2c -x 8 -s 8` for fast multi-connection downloads, `wget`, `jq`, `dig`/`nslookup`, `nc`, `ssh`/`scp`, `git`). \
-         Returns `exit_code`, `stdout`, and `stderr`. On Termux, packages can be installed via `pkg install -y <name>`."
+        "Execute a shell command (`bash -c`, falling back to `sh -c`) in the current working directory on Linux/Termux. \
+         Standard Unix/Linux CLI utilities are available; on Termux, extra packages can be installed via `pkg install -y <name>`. \
+         Returns `exit_code`, `stdout`, and `stderr`."
     }
     fn parameters(&self) -> Value {
         json!({

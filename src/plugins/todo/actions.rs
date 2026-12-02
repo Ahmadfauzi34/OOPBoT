@@ -1,4 +1,4 @@
-//! Validasi argumen & eksekusi aksi `todo`: `create`, `update`, `batch`, `list`, `get`, `delete`, `clear`.
+//! Validasi argumen & eksekusi operasi task: `task_create`, `task_update`, `task_list`, `task_get`.
 
 use super::format::{format_get_lines, format_ids, format_list_line, sanitize_text};
 use super::state::{
@@ -110,10 +110,10 @@ fn validate_create_only_args(args: &Value) -> Result<(), String> {
     if let Some(st) = args.get("status").filter(|v| !v.is_null()) {
         let s = st
             .as_str()
-            .ok_or_else(|| "argumen 'status' pada create harus berupa string".to_string())?;
+            .ok_or_else(|| "argumen 'status' pada `task_create` harus berupa string".to_string())?;
         if s != "pending" {
             return Err(format!(
-                "aksi 'create' selalu membuat tugas berstatus 'pending' (status '{}' ditolak; gunakan aksi 'update' setelah tugas dibuat)",
+                "`task_create` selalu membuat tugas berstatus 'pending' (status '{}' ditolak; gunakan `task_update` setelah tugas dibuat)",
                 s
             ));
         }
@@ -132,7 +132,7 @@ fn validate_create_only_args(args: &Value) -> Result<(), String> {
             .unwrap_or(false)
     {
         return Err(
-            "gunakan 'blockedBy' (bukan 'addBlockedBy'/'removeBlockedBy') pada aksi 'create'"
+            "gunakan 'blockedBy' (bukan 'addBlockedBy'/'removeBlockedBy') pada `task_create`"
                 .to_string(),
         );
     }
@@ -440,8 +440,21 @@ pub(super) fn execute_update(state: &mut TodoState, args: &Value) -> Result<Valu
     }
 
     let changed = updated != current;
+    let mut unblocked_ids = Vec::new();
     if changed {
         state.tasks[idx] = updated.clone();
+        if target_status == TaskStatus::Deleted && current.status != TaskStatus::Deleted {
+            for t in &mut state.tasks {
+                if t.id == id || t.status == TaskStatus::Deleted {
+                    continue;
+                }
+                let before = t.blocked_by.len();
+                t.blocked_by.retain(|&dep| dep != id);
+                if t.blocked_by.len() != before {
+                    unblocked_ids.push(t.id);
+                }
+            }
+        }
     }
 
     let mut message = if !changed {
@@ -452,6 +465,14 @@ pub(super) fn execute_update(state: &mut TodoState, args: &Value) -> Result<Valu
         )
     } else if current.status == target_status {
         format!("Tugas #{} berhasil diperbarui", id)
+    } else if target_status == TaskStatus::Deleted && !unblocked_ids.is_empty() {
+        format!(
+            "Tugas #{} diperbarui ({} → {}); dihapus dari blockedBy pada {}",
+            id,
+            current.status.as_str(),
+            target_status.as_str(),
+            format_ids(&unblocked_ids, ", ")
+        )
     } else {
         format!(
             "Tugas #{} diperbarui ({} → {})",
@@ -473,12 +494,16 @@ pub(super) fn execute_update(state: &mut TodoState, args: &Value) -> Result<Valu
         "details": details,
         "message": message
     });
+    if !unblocked_ids.is_empty() {
+        resp["unblockedIds"] = json!(unblocked_ids);
+    }
     if !warnings.is_empty() {
         resp["warnings"] = json!(warnings);
     }
     Ok(resp)
 }
 
+#[cfg(test)]
 pub(super) fn execute_batch(state: &mut TodoState, args: &Value) -> Result<Value, String> {
     let ops = args
         .get("operations")
@@ -639,6 +664,7 @@ pub(super) fn execute_get(state: &TodoState, args: &Value) -> Result<Value, Stri
     }))
 }
 
+#[cfg(test)]
 pub(super) fn execute_delete(state: &mut TodoState, args: &Value) -> Result<Value, String> {
     let id = parse_task_id(&args["id"], "id")?;
     let idx = state
@@ -694,6 +720,7 @@ pub(super) fn execute_delete(state: &mut TodoState, args: &Value) -> Result<Valu
     }))
 }
 
+#[cfg(test)]
 pub(super) fn execute_clear(state: &mut TodoState, args: &Value) -> Result<Value, String> {
     let count = state.tasks.len();
     let changed = count > 0;

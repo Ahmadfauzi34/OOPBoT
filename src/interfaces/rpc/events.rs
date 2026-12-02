@@ -95,7 +95,7 @@ pub(super) fn format_tool_output(tool_name: &str, val: &Value) -> (String, bool)
                 (val.to_string(), false)
             }
         }
-        "todo" => {
+        "todo" | "task_create" | "task_update" | "task_list" | "task_get" => {
             if let Some(msg) = val["message"].as_str() {
                 (msg.to_string(), val["status"].as_str() == Some("error"))
             } else {
@@ -142,7 +142,11 @@ pub(super) fn format_tool_output(tool_name: &str, val: &Value) -> (String, bool)
             let content = val["content"].as_str().unwrap_or_default();
             (content.to_string(), false)
         }
-        "background" => {
+        "background"
+        | "background_start"
+        | "background_output"
+        | "background_list"
+        | "background_kill" => {
             if let Some(msg) = val["message"].as_str() {
                 (msg.to_string(), false)
             } else if let Some(out) = val["output"].as_str() {
@@ -494,41 +498,37 @@ impl EventSink for RpcEventSink {
                 }
 
                 if let Some(plugins) = &self.plugins {
-                    match tool_name.as_str() {
-                        "todo" => {
-                            if let Some(plugin) = plugins.get_plugin("oopbot-todo") {
-                                if let Some(lines) = plugin.render_widget("todos") {
-                                    self.emit(&json!({
-                                        "type": "extension_ui_request",
-                                        "id": "todos-widget",
-                                        "method": "setWidget",
-                                        "widgetKey": "todos",
-                                        "widgetLines": lines,
-                                        "widgetPlacement": "aboveEditor"
-                                    }));
-                                } else {
-                                    self.emit(&json!({
-                                        "type": "extension_ui_request",
-                                        "id": "todos-widget",
-                                        "method": "setWidget",
-                                        "widgetKey": "todos",
-                                        "widgetPlacement": "aboveEditor"
-                                    }));
-                                }
+                    if crate::plugins::is_task_tool_name(tool_name) {
+                        if let Some(plugin) = plugins.get_plugin("oopbot-todo") {
+                            if let Some(lines) = plugin.render_widget("todos") {
+                                self.emit(&json!({
+                                    "type": "extension_ui_request",
+                                    "id": "todos-widget",
+                                    "method": "setWidget",
+                                    "widgetKey": "todos",
+                                    "widgetLines": lines,
+                                    "widgetPlacement": "aboveEditor"
+                                }));
+                            } else {
+                                self.emit(&json!({
+                                    "type": "extension_ui_request",
+                                    "id": "todos-widget",
+                                    "method": "setWidget",
+                                    "widgetKey": "todos",
+                                    "widgetPlacement": "aboveEditor"
+                                }));
                             }
                         }
-                        "background" => {
-                            if let Some(plugin) = plugins.get_plugin("oopbot-background") {
-                                if let Some((topic, data)) = plugin.channel_status() {
-                                    self.emit(&json!({
-                                        "type": "oopbot_channel",
-                                        "topic": topic,
-                                        "data": data
-                                    }));
-                                }
+                    } else if crate::plugins::is_background_tool_name(tool_name) {
+                        if let Some(plugin) = plugins.get_plugin("oopbot-background") {
+                            if let Some((topic, data)) = plugin.channel_status() {
+                                self.emit(&json!({
+                                    "type": "oopbot_channel",
+                                    "topic": topic,
+                                    "data": data
+                                }));
                             }
                         }
-                        _ => {}
                     }
                 }
             }

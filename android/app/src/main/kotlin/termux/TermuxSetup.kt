@@ -25,6 +25,7 @@ internal object TermuxSetup {
     "netcat-openbsd",
     "openssh",
     "git",
+    "ripgrep",
   )
   private val INTERNET_TOOL_SPECS = listOf(
     "aria2:aria2c",
@@ -34,13 +35,14 @@ internal object TermuxSetup {
     "netcat-openbsd:nc",
     "openssh:ssh",
     "git:git",
+    "ripgrep:rg",
   )
   private val SAFE_VERSION = Regex("""^\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z._+-]+)?$""")
 
   internal fun sanitizeVersion(raw: String): String = raw.trim().takeIf(SAFE_VERSION::matches) ?: DEFAULT_OOPBOT_VERSION
 
   /**
-   * F-Droid: OOPBoT native binary, internet-bound CLI toolkit (aria2c, wget, jq, dnsutils/dig, netcat, openssh, git),
+   * F-Droid: OOPBoT native binary, CLI toolkit (aria2c, wget, jq, dnsutils/dig, netcat, openssh, git, ripgrep/rg),
    * allow-external-apps, then back to OOPBoT, the build with [packageName]: the debug build has its own package
    * beside the release. `dpkg --configure -a` finishes an upgrade an earlier paste left half done. `yes` answers
    * dpkg's conffile prompts. Storage access is its own setup step.

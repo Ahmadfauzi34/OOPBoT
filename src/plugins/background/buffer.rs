@@ -79,10 +79,29 @@ impl RingOutputBuffer {
     }
 
     pub fn contains_pattern(&self, pattern: &str) -> bool {
+        self.contains_pattern_since(pattern, None)
+    }
+
+    pub fn contains_pattern_since(&self, pattern: &str, since_byte: Option<u64>) -> bool {
         if pattern.is_empty() || self.bytes.is_empty() {
             return false;
         }
-        let raw: Vec<u8> = self.bytes.iter().copied().collect();
+        let rel_start = match since_byte {
+            None => 0usize,
+            Some(since) if since >= self.total_bytes => return false,
+            Some(since) => {
+                let window_start = self.window_start_byte();
+                if since <= window_start {
+                    0usize
+                } else {
+                    (since - window_start) as usize
+                }
+            }
+        };
+        if rel_start >= self.bytes.len() {
+            return false;
+        }
+        let raw: Vec<u8> = self.bytes.iter().skip(rel_start).copied().collect();
         let utf8_start = first_utf8_char_boundary(&raw);
         String::from_utf8_lossy(&raw[utf8_start..]).contains(pattern)
     }

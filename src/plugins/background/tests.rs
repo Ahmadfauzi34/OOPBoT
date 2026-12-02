@@ -108,19 +108,18 @@ fn incremental_cursor_since_byte_tail_lines_and_case_insensitive_filter() {
 #[tokio::test]
 async fn reg011_background_kill_terminates_os_child_and_preserves_killed_status() {
     let (_plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
 
-    let start = tool
-        .execute(&json!({ "action": "start", "command": "sleep 30" }))
+    let start = bg_start
+        .execute(&json!({ "command": "sleep 30" }))
         .await
         .unwrap();
     let id = start["id"].as_u64().unwrap();
     let pid = start["pid"].as_u64().expect("pid must be present") as i32;
 
-    let kill_res = tool
-        .execute(&json!({ "action": "kill", "id": id }))
-        .await
-        .unwrap();
+    let kill_res = bg_kill.execute(&json!({ "id": id })).await.unwrap();
     assert_eq!(kill_res["status"], "killed");
 
     // Tunggu sebentar agar OS selesai mematikan & menuai child process
@@ -132,10 +131,7 @@ async fn reg011_background_kill_terminates_os_child_and_preserves_killed_status(
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
-    let out = tool
-        .execute(&json!({ "action": "output", "id": id }))
-        .await
-        .unwrap();
+    let out = bg_output.execute(&json!({ "id": id })).await.unwrap();
     assert_eq!(out["status"], "killed");
 
     // Pastikan proses OS benar-benar sudah berhenti (bukan masih aktif)
@@ -149,7 +145,10 @@ async fn reg011_background_kill_terminates_os_child_and_preserves_killed_status(
 #[tokio::test]
 async fn live_output_is_readable_while_running_and_kill_cleans_child_group() {
     let (_plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_list = reg.get("background_list").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
 
     let marker = format!(
         "/tmp/oopbot-bg-subproc-{}-{}.pid",
@@ -163,20 +162,14 @@ async fn live_output_is_readable_while_running_and_kill_cleans_child_group() {
         "echo LIVE_LINE_1; sleep 30 & echo $! > '{}'; wait",
         marker
     );
-    let start = tool
-        .execute(&json!({ "action": "start", "command": cmd }))
-        .await
-        .unwrap();
+    let start = bg_start.execute(&json!({ "command": cmd })).await.unwrap();
     let id = start["id"].as_u64().unwrap();
 
     // Tunggu output live muncul dan file PID subprocess tercipta
     let mut live_seen = false;
     let mut sub_pid: Option<String> = None;
     for _ in 0..30 {
-        let out = tool
-            .execute(&json!({ "action": "output", "id": id }))
-            .await
-            .unwrap();
+        let out = bg_output.execute(&json!({ "id": id })).await.unwrap();
         if out["output"]
             .as_str()
             .unwrap_or("")
@@ -198,12 +191,10 @@ async fn live_output_is_readable_while_running_and_kill_cleans_child_group() {
     assert!(live_seen, "Output harus bisa dibaca saat proses masih berjalan");
     let sub_pid = sub_pid.expect("subprocess pid marker harus tercipta");
 
-    let list = tool.execute(&json!({ "action": "list" })).await.unwrap();
+    let list = bg_list.execute(&json!({})).await.unwrap();
     assert_eq!(list["active"], 1);
 
-    tool.execute(&json!({ "action": "kill", "id": id }))
-        .await
-        .unwrap();
+    bg_kill.execute(&json!({ "id": id })).await.unwrap();
     let _ = std::fs::remove_file(&marker);
 
     for _ in 0..40 {
@@ -222,49 +213,54 @@ async fn live_output_is_readable_while_running_and_kill_cleans_child_group() {
 #[tokio::test]
 async fn timeout_stops_long_running_process_and_clear_keeps_running_tasks() {
     let (_plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_list = reg.get("background_list").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
 
-    let timed = tool
-        .execute(&json!({ "action": "start", "command": "sleep 30", "timeout_secs": 1 }))
+    let timed = bg_start
+        .execute(&json!({ "command": "sleep 30", "timeout_secs": 1 }))
         .await
         .unwrap();
     let timed_id = timed["id"].as_u64().unwrap();
 
-    let keeper = tool
-        .execute(&json!({ "action": "start", "command": "sleep 30" }))
+    let keeper = bg_start
+        .execute(&json!({ "command": "sleep 30" }))
         .await
         .unwrap();
     let keeper_id = keeper["id"].as_u64().unwrap();
 
-    // Gunakan aksi `wait` untuk menunggu task timeout selesai secara event-driven
-    let waited = tool
-        .execute(&json!({ "action": "wait", "id": timed_id, "wait_timeout_secs": 5 }))
+    // Gunakan `background_output` dengan `wait_timeout_secs` untuk menunggu task timeout selesai secara event-driven
+    let waited = bg_output
+        .execute(&json!({ "id": timed_id, "wait_timeout_secs": 5 }))
         .await
         .unwrap();
     assert_eq!(waited["status"], "timeout");
     assert_eq!(waited["wait_timed_out"], false);
 
-    let cleared = tool.execute(&json!({ "action": "clear" })).await.unwrap();
+    let cleared = bg_list
+        .execute(&json!({ "clear_finished": true }))
+        .await
+        .unwrap();
     assert_eq!(cleared["removed"], 1);
     assert_eq!(cleared["remaining"], 1);
 
-    let list = tool.execute(&json!({ "action": "list" })).await.unwrap();
+    let list = bg_list.execute(&json!({})).await.unwrap();
     assert_eq!(list["active"], 1);
     assert_eq!(list["tasks"][0]["id"], keeper_id);
 
-    tool.execute(&json!({ "action": "kill", "id": keeper_id }))
-        .await
-        .unwrap();
+    bg_kill.execute(&json!({ "id": keeper_id })).await.unwrap();
 }
 
 #[tokio::test]
 async fn wait_returns_immediately_on_pattern_and_reports_wait_timed_out_without_killing() {
     let (_plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
 
-    let started = tool
+    let started = bg_start
         .execute(&json!({
-            "action": "start",
             "label": "server-boot",
             "command": "echo BOOTING; sleep 0.15; echo READY_ON_8080; sleep 30"
         }))
@@ -273,9 +269,8 @@ async fn wait_returns_immediately_on_pattern_and_reports_wait_timed_out_without_
     let id = started["id"].as_u64().unwrap();
 
     // Tunggu pattern READY_ON_8080 -> kembali saat proses masih running
-    let matched_res = tool
+    let matched_res = bg_output
         .execute(&json!({
-            "action": "wait",
             "id": id,
             "pattern": "READY_ON_8080",
             "wait_timeout_secs": 5
@@ -288,9 +283,8 @@ async fn wait_returns_immediately_on_pattern_and_reports_wait_timed_out_without_
     assert_eq!(matched_res["label"], "server-boot");
 
     // Tunggu pattern yang tidak pernah muncul -> wait_timed_out: true, tetapi proses tetap hidup
-    let timed_out_wait = tool
+    let timed_out_wait = bg_output
         .execute(&json!({
-            "action": "wait",
             "id": id,
             "pattern": "NEVER_APPEARS",
             "wait_timeout_secs": 1
@@ -301,20 +295,18 @@ async fn wait_returns_immediately_on_pattern_and_reports_wait_timed_out_without_
     assert_eq!(timed_out_wait["wait_timed_out"], true);
     assert_eq!(timed_out_wait["status"], "running");
 
-    tool.execute(&json!({ "action": "kill", "id": id }))
-        .await
-        .unwrap();
+    bg_kill.execute(&json!({ "id": id })).await.unwrap();
 }
 
 #[tokio::test]
 async fn start_supports_cwd_env_label_and_validates_inputs() {
     let (_plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
 
     // Error jika cwd tidak ada
-    let bad_cwd = tool
+    let bad_cwd = bg_start
         .execute(&json!({
-            "action": "start",
             "command": "pwd",
             "cwd": "/tmp/oopbot-nonexistent-dir-999999"
         }))
@@ -322,9 +314,8 @@ async fn start_supports_cwd_env_label_and_validates_inputs() {
     assert!(bad_cwd.is_err());
 
     // Error jika nama env mengandung '='
-    let bad_env = tool
+    let bad_env = bg_start
         .execute(&json!({
-            "action": "start",
             "command": "echo hi",
             "env": { "BAD=KEY": "1" }
         }))
@@ -335,9 +326,8 @@ async fn start_supports_cwd_env_label_and_validates_inputs() {
     std::fs::create_dir_all(&dir).unwrap();
     let dir_canonical = dir.canonicalize().unwrap();
 
-    let started = tool
+    let started = bg_start
         .execute(&json!({
-            "action": "start",
             "label": "env-cwd-check",
             "cwd": dir.to_string_lossy(),
             "env": { "OOPBOT_BG_TEST_VAR": "nilai_uji_42" },
@@ -348,8 +338,8 @@ async fn start_supports_cwd_env_label_and_validates_inputs() {
     let id = started["id"].as_u64().unwrap();
     assert_eq!(started["label"], "env-cwd-check");
 
-    let waited = tool
-        .execute(&json!({ "action": "wait", "id": id, "wait_timeout_secs": 5 }))
+    let waited = bg_output
+        .execute(&json!({ "id": id, "wait_timeout_secs": 5 }))
         .await
         .unwrap();
     assert_eq!(waited["status"], "completed");
@@ -363,7 +353,8 @@ async fn start_supports_cwd_env_label_and_validates_inputs() {
 #[tokio::test]
 async fn status_notifier_fires_when_task_finishes_naturally_and_shutdown_all_stops_active() {
     let (plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
 
     let notifications = Arc::new(Mutex::new(Vec::<usize>::new()));
     let notif_clone = Arc::clone(&notifications);
@@ -371,14 +362,14 @@ async fn status_notifier_fires_when_task_finishes_naturally_and_shutdown_all_sto
         notif_clone.lock().unwrap().push(active);
     }));
 
-    let short = tool
-        .execute(&json!({ "action": "start", "command": "echo done" }))
+    let short = bg_start
+        .execute(&json!({ "command": "echo done" }))
         .await
         .unwrap();
     let short_id = short["id"].as_u64().unwrap();
 
-    let waited = tool
-        .execute(&json!({ "action": "wait", "id": short_id, "wait_timeout_secs": 5 }))
+    let waited = bg_output
+        .execute(&json!({ "id": short_id, "wait_timeout_secs": 5 }))
         .await
         .unwrap();
     assert_eq!(waited["status"], "completed");
@@ -393,7 +384,8 @@ async fn status_notifier_fires_when_task_finishes_naturally_and_shutdown_all_sto
     assert_eq!(notifications.lock().unwrap().as_slice(), &[0]);
 
     // Sekarang uji shutdown_all
-    tool.execute(&json!({ "action": "start", "command": "sleep 30" }))
+    bg_start
+        .execute(&json!({ "command": "sleep 30" }))
         .await
         .unwrap();
     assert_eq!(plugin.active_count(), 1);
@@ -405,91 +397,95 @@ async fn status_notifier_fires_when_task_finishes_naturally_and_shutdown_all_sto
 #[test]
 fn requires_confirmation_flags_dangerous_background_commands_only_on_start() {
     let (_plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
 
-    assert!(!tool.requires_confirmation_for_args(&json!({
-        "action": "start",
+    assert!(!bg_start.requires_confirmation_for_args(&json!({
         "command": "npm run dev"
     })));
-    assert!(tool.requires_confirmation_for_args(&json!({
-        "action": "start",
+    assert!(bg_start.requires_confirmation_for_args(&json!({
         "command": "rm -rf /tmp/something"
     })));
-    assert!(!tool.requires_confirmation_for_args(&json!({
-        "action": "kill",
+    assert!(!bg_kill.requires_confirmation_for_args(&json!({
         "id": 1
     })));
-    assert!(!tool.requires_confirmation_for_args(&json!({
-        "action": "wait",
+    assert!(!bg_output.requires_confirmation_for_args(&json!({
         "id": 1,
         "pattern": "READY"
     })));
 }
 
 #[tokio::test]
-async fn error_handler_rejects_missing_action_and_invalid_argument_types() {
+async fn error_handler_rejects_missing_required_fields_and_invalid_argument_types() {
     let (_plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_list = reg.get("background_list").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
 
-    // Missing / wrong-type action must fail instead of falling back to list
-    assert!(tool.execute(&json!({})).await.is_err());
-    assert!(tool.execute(&json!({ "action": 123 })).await.is_err());
-    assert!(tool.execute(&json!({ "action": "unknown" })).await.is_err());
+    // Missing required fields fail cleanly
+    assert!(bg_start.execute(&json!({})).await.is_err());
+    assert!(bg_output.execute(&json!({})).await.is_err());
+    assert!(bg_kill.execute(&json!({})).await.is_err());
+    assert!(bg_list
+        .execute(&json!({ "clear_finished": "yes" }))
+        .await
+        .is_err());
 
     // Start: mistyped optional fields or timeout_secs == 0 must fail cleanly
-    assert!(tool
-        .execute(&json!({ "action": "start", "command": "echo hi", "timeout_secs": 0 }))
+    assert!(bg_start
+        .execute(&json!({ "command": "echo hi", "timeout_secs": 0 }))
         .await
         .is_err());
-    assert!(tool
-        .execute(&json!({ "action": "start", "command": "echo hi", "timeout_secs": -5 }))
+    assert!(bg_start
+        .execute(&json!({ "command": "echo hi", "timeout_secs": -5 }))
         .await
         .is_err());
-    assert!(tool
-        .execute(&json!({ "action": "start", "command": "echo hi", "timeout_secs": "10" }))
+    assert!(bg_start
+        .execute(&json!({ "command": "echo hi", "timeout_secs": "10" }))
         .await
         .is_err());
-    assert!(tool
-        .execute(&json!({ "action": "start", "command": "echo hi", "cwd": 123 }))
+    assert!(bg_start
+        .execute(&json!({ "command": "echo hi", "cwd": 123 }))
         .await
         .is_err());
-    assert!(tool
-        .execute(&json!({ "action": "start", "command": "echo hi", "label": 456 }))
+    assert!(bg_start
+        .execute(&json!({ "command": "echo hi", "label": 456 }))
         .await
         .is_err());
 
     // Output & wait: mistyped optional parameters must return Err, and huge tail_bytes clamps safely
-    let started = tool
-        .execute(&json!({ "action": "start", "command": "echo ok" }))
+    let started = bg_start
+        .execute(&json!({ "command": "echo ok" }))
         .await
         .unwrap();
     let id = started["id"].as_u64().unwrap();
 
-    assert!(tool
-        .execute(&json!({ "action": "output", "id": id, "since_byte": -1 }))
+    assert!(bg_output
+        .execute(&json!({ "id": id, "since_byte": -1 }))
         .await
         .is_err());
-    assert!(tool
-        .execute(&json!({ "action": "output", "id": id, "tail_lines": 0 }))
+    assert!(bg_output
+        .execute(&json!({ "id": id, "tail_lines": 0 }))
         .await
         .is_err());
-    assert!(tool
-        .execute(&json!({ "action": "output", "id": id, "filter": 999 }))
+    assert!(bg_output
+        .execute(&json!({ "id": id, "filter": 999 }))
         .await
         .is_err());
-    assert!(tool
-        .execute(&json!({ "action": "wait", "id": id, "wait_timeout_secs": -1 }))
+    assert!(bg_output
+        .execute(&json!({ "id": id, "wait_timeout_secs": -1 }))
         .await
         .is_err());
-    assert!(tool
-        .execute(&json!({ "action": "wait", "id": id, "pattern": 42 }))
+    assert!(bg_output
+        .execute(&json!({ "id": id, "wait_timeout_secs": 1, "pattern": 42 }))
         .await
         .is_err());
 
     // 2^32 + 1 must clamp to MAX_OUTPUT_BUFFER_BYTES (not truncate to 1 -> 256 on 32-bit)
-    let clamped = tool
+    let clamped = bg_output
         .execute(&json!({
-            "action": "wait",
             "id": id,
             "tail_bytes": 4_294_967_297u64,
             "wait_timeout_secs": 5
@@ -502,11 +498,13 @@ async fn error_handler_rejects_missing_action_and_invalid_argument_types() {
 #[tokio::test]
 async fn completion_notifier_fires_for_autonomous_tasks_and_respects_suppression() {
     let (plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
 
     // Mistyped notify_on_complete rejected cleanly
-    assert!(tool
-        .execute(&json!({ "action": "start", "command": "echo hi", "notify_on_complete": "yes" }))
+    assert!(bg_start
+        .execute(&json!({ "command": "echo hi", "notify_on_complete": "yes" }))
         .await
         .is_err());
 
@@ -517,13 +515,13 @@ async fn completion_notifier_fires_for_autonomous_tasks_and_respects_suppression
     }));
 
     // 1. Default notify_on_complete: true without active wait -> triggers completion event
-    tool.execute(&json!({
-        "action": "start",
-        "label": "auto-task",
-        "command": "echo AUTO_RESULT"
-    }))
-    .await
-    .unwrap();
+    bg_start
+        .execute(&json!({
+            "label": "auto-task",
+            "command": "echo AUTO_RESULT"
+        }))
+        .await
+        .unwrap();
 
     for _ in 0..40 {
         if !events.lock().unwrap().is_empty() {
@@ -541,32 +539,31 @@ async fn completion_notifier_fires_for_autonomous_tasks_and_respects_suppression
     events.lock().unwrap().clear();
 
     // 2. notify_on_complete: false -> suppressed
-    let silent = tool
+    let silent = bg_start
         .execute(&json!({
-            "action": "start",
             "command": "echo SILENT",
             "notify_on_complete": false
         }))
         .await
         .unwrap();
     let silent_id = silent["id"].as_u64().unwrap();
-    tool.execute(&json!({ "action": "wait", "id": silent_id, "wait_timeout_secs": 5 }))
+    bg_output
+        .execute(&json!({ "id": silent_id, "wait_timeout_secs": 5 }))
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(40)).await;
     assert!(events.lock().unwrap().is_empty());
 
-    // 3. Active waiter via `wait` -> suppressed (caller already receives wait result)
-    let waited = tool
+    // 3. Active waiter via `background_output(wait_timeout_secs)` -> suppressed (caller already receives result)
+    let waited = bg_start
         .execute(&json!({
-            "action": "start",
             "command": "sleep 0.15; echo WAITED_DONE"
         }))
         .await
         .unwrap();
     let waited_id = waited["id"].as_u64().unwrap();
-    let wres = tool
-        .execute(&json!({ "action": "wait", "id": waited_id, "wait_timeout_secs": 5 }))
+    let wres = bg_output
+        .execute(&json!({ "id": waited_id, "wait_timeout_secs": 5 }))
         .await
         .unwrap();
     assert_eq!(wres["status"], "completed");
@@ -574,14 +571,12 @@ async fn completion_notifier_fires_for_autonomous_tasks_and_respects_suppression
     assert!(events.lock().unwrap().is_empty());
 
     // 4. Killed task -> suppressed
-    let killed = tool
-        .execute(&json!({ "action": "start", "command": "sleep 30" }))
+    let killed = bg_start
+        .execute(&json!({ "command": "sleep 30" }))
         .await
         .unwrap();
     let killed_id = killed["id"].as_u64().unwrap();
-    tool.execute(&json!({ "action": "kill", "id": killed_id }))
-        .await
-        .unwrap();
+    bg_kill.execute(&json!({ "id": killed_id })).await.unwrap();
     tokio::time::sleep(Duration::from_millis(60)).await;
     assert!(events.lock().unwrap().is_empty());
 }
@@ -612,19 +607,19 @@ fn incremental_since_byte_truncated_by_tail_bytes_emits_skip_banner() {
 #[tokio::test]
 async fn bash_features_work_in_background_start() {
     let (_plugin, reg) = setup_bg_tool();
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
 
-    let started = tool
+    let started = bg_start
         .execute(&json!({
-            "action": "start",
             "command": "set -o pipefail; arr=({1..3}); [[ ${#arr[@]} -eq 3 ]] && time echo \"BG_BASH:${arr[*]}\""
         }))
         .await
         .unwrap();
     let id = started["id"].as_u64().unwrap();
 
-    let waited = tool
-        .execute(&json!({ "action": "wait", "id": id, "wait_timeout_secs": 5 }))
+    let waited = bg_output
+        .execute(&json!({ "id": id, "wait_timeout_secs": 5 }))
         .await
         .unwrap();
     assert_eq!(waited["status"], "completed");
@@ -641,20 +636,21 @@ async fn gate_background_plugin_dismiss_notifier_semantics() {
     plugin.set_wakeup_dismiss_notifier(Arc::new(move |ids| {
         dismissed_cb.lock().unwrap().extend_from_slice(ids);
     }));
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_list = reg.get("background_list").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
 
-    // 1. Running task inspected via `output` & pattern-matched `wait` MUST NOT be dismissed yet
-    let srv = tool
+    // 1. Running task inspected via `background_output` & pattern-matched wait MUST NOT be dismissed yet
+    let srv = bg_start
         .execute(&json!({
-            "action": "start",
             "command": "echo SERVER_READY; sleep 30"
         }))
         .await
         .unwrap();
     let srv_id = srv["id"].as_u64().unwrap() as u32;
-    let w = tool
+    let w = bg_output
         .execute(&json!({
-            "action": "wait",
             "id": srv_id,
             "pattern": "SERVER_READY",
             "wait_timeout_secs": 5
@@ -663,27 +659,23 @@ async fn gate_background_plugin_dismiss_notifier_semantics() {
         .unwrap();
     assert_eq!(w["status"], "running");
     assert_eq!(w["matched"], true);
-    let _ = tool
-        .execute(&json!({ "action": "output", "id": srv_id }))
-        .await
-        .unwrap();
+    let _ = bg_output.execute(&json!({ "id": srv_id })).await.unwrap();
     assert!(
         !dismissed.lock().unwrap().contains(&srv_id),
         "running task must not dismiss future completion wakeup"
     );
 
-    // 2. Instant failed task observed via `output` MUST dismiss its pending wakeup
-    let failed = tool
+    // 2. Instant failed task observed via `background_output` MUST dismiss its pending wakeup
+    let failed = bg_start
         .execute(&json!({
-            "action": "start",
             "command": "echo EADDRINUSE >&2; exit 1"
         }))
         .await
         .unwrap();
     let failed_id = failed["id"].as_u64().unwrap() as u32;
     for _ in 0..40 {
-        let st = tool
-            .execute(&json!({ "action": "output", "id": failed_id }))
+        let st = bg_output
+            .execute(&json!({ "id": failed_id }))
             .await
             .unwrap();
         if st["status"] != "running" {
@@ -693,18 +685,18 @@ async fn gate_background_plugin_dismiss_notifier_semantics() {
     }
     assert!(
         dismissed.lock().unwrap().contains(&failed_id),
-        "observing finished task via output must dismiss wakeup"
+        "observing finished task via background_output must dismiss wakeup"
     );
 
-    // 3. Finished task observed via `list` MUST dismiss its pending wakeup (while running srv_id is untouched)
+    // 3. Finished task observed via `background_list` MUST dismiss its pending wakeup (while running srv_id is untouched)
     dismissed.lock().unwrap().clear();
-    let failed2 = tool
-        .execute(&json!({ "action": "start", "command": "exit 2" }))
+    let failed2 = bg_start
+        .execute(&json!({ "command": "exit 2" }))
         .await
         .unwrap();
     let failed2_id = failed2["id"].as_u64().unwrap() as u32;
     tokio::time::sleep(Duration::from_millis(120)).await;
-    let listed = tool.execute(&json!({ "action": "list" })).await.unwrap();
+    let listed = bg_list.execute(&json!({})).await.unwrap();
     assert!(listed["count"].as_u64().unwrap() >= 2);
     {
         let d = dismissed.lock().unwrap();
@@ -712,9 +704,12 @@ async fn gate_background_plugin_dismiss_notifier_semantics() {
         assert!(!d.contains(&srv_id), "list must NOT dismiss running task wakeup");
     }
 
-    // 4. `clear` MUST emit dismiss for removed finished tasks
+    // 4. `background_list(clear_finished: true)` MUST emit dismiss for removed finished tasks
     dismissed.lock().unwrap().clear();
-    let cleared = tool.execute(&json!({ "action": "clear" })).await.unwrap();
+    let cleared = bg_list
+        .execute(&json!({ "clear_finished": true }))
+        .await
+        .unwrap();
     assert!(cleared["removed"].as_u64().unwrap() >= 2);
     {
         let d = dismissed.lock().unwrap();
@@ -723,12 +718,65 @@ async fn gate_background_plugin_dismiss_notifier_semantics() {
         assert!(!d.contains(&srv_id));
     }
 
-    // 5. `kill` on running task MUST emit dismiss
+    // 5. `background_kill` on running task MUST emit dismiss
     dismissed.lock().unwrap().clear();
-    let killed = tool
-        .execute(&json!({ "action": "kill", "id": srv_id }))
-        .await
-        .unwrap();
+    let killed = bg_kill.execute(&json!({ "id": srv_id })).await.unwrap();
     assert_eq!(killed["status"], "killed");
     assert!(dismissed.lock().unwrap().contains(&srv_id));
+}
+
+#[tokio::test]
+async fn background_output_since_byte_with_pattern_ignores_stale_matches_and_validates_pattern_type() {
+    let (_plugin, reg) = setup_bg_tool();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
+
+    let started = bg_start
+        .execute(&json!({
+            "command": "echo READY_BOOT; sleep 0.25; echo READY_RELOAD; sleep 30"
+        }))
+        .await
+        .unwrap();
+    let id = started["id"].as_u64().unwrap();
+
+    // Non-string `pattern` WITHOUT `wait_timeout_secs` must still return a type error (not silently query_output)
+    assert!(bg_output
+        .execute(&json!({ "id": id, "pattern": 42 }))
+        .await
+        .is_err());
+
+    // Wait for first READY
+    let first = bg_output
+        .execute(&json!({
+            "id": id,
+            "pattern": "READY",
+            "wait_timeout_secs": 5
+        }))
+        .await
+        .unwrap();
+    assert_eq!(first["matched"], true);
+    assert!(first["output"].as_str().unwrap_or("").contains("READY_BOOT"));
+    let cursor = first["next_byte"].as_u64().unwrap();
+
+    // Waiting again with `since_byte = cursor` MUST ignore old READY_BOOT and wait for READY_RELOAD
+    let second = bg_output
+        .execute(&json!({
+            "id": id,
+            "since_byte": cursor,
+            "pattern": "READY",
+            "wait_timeout_secs": 5
+        }))
+        .await
+        .unwrap();
+    assert_eq!(second["matched"], true);
+    assert_eq!(second["wait_timed_out"], false);
+    let second_out = second["output"].as_str().unwrap_or("");
+    assert!(
+        second_out.contains("READY_RELOAD"),
+        "expected post-cursor READY_RELOAD, got: {second_out:?}"
+    );
+    assert!(!second_out.contains("READY_BOOT"));
+
+    bg_kill.execute(&json!({ "id": id })).await.unwrap();
 }

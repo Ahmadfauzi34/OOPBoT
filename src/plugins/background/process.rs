@@ -361,7 +361,7 @@ pub(super) async fn start_task(state: &Arc<BgState>, args: &Value) -> Result<Val
     let cmd = args["command"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| "argumen 'command' (string) wajib diisi untuk aksi start".to_string())?;
+        .ok_or_else(|| "argumen 'command' (string) wajib diisi untuk `background_start`".to_string())?;
 
     let label = optional_str_arg(args, "label")?
         .map(str::trim)
@@ -381,7 +381,7 @@ pub(super) async fn start_task(state: &Arc<BgState>, args: &Value) -> Result<Val
         let running_count = lock.values().filter(|t| t.is_running()).count();
         if running_count >= MAX_RUNNING_TASKS {
             return Err(format!(
-                "Batas proses background aktif tercapai ({}/{}). Hentikan task yang tidak dipakai dengan `kill` terlebih dahulu.",
+                "Batas proses background aktif tercapai ({}/{}). Hentikan task yang tidak dipakai dengan `background_kill` terlebih dahulu.",
                 running_count, MAX_RUNNING_TASKS
             ));
         }
@@ -700,7 +700,10 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
     let pattern = optional_str_arg(args, "pattern")?
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let since_byte = optional_u64_arg(args, "since_byte")?;
     let tail_bytes = parse_tail_bytes(args)?;
+    let tail_lines = parse_tail_lines(args)?;
+    let filter = optional_str_arg(args, "filter")?;
 
     let mut rx = {
         let mut lock = state.tasks.lock().unwrap_or_else(|e| e.into_inner());
@@ -728,7 +731,7 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
                 .ok_or_else(|| format!("Task background #{} tidak ditemukan", id))?;
 
             let matched = pattern
-                .map(|pat| item.buffer.contains_pattern(pat))
+                .map(|pat| item.buffer.contains_pattern_since(pat, since_byte))
                 .unwrap_or(false);
 
             if !item.is_running() || matched {
@@ -736,7 +739,20 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
                 if finished {
                     item.notify_on_complete = false;
                 }
-                Some((build_wait_payload(item, tail_bytes, matched, false), finished))
+                Some((
+                    build_wait_payload(
+                        item,
+                        OutputQuery {
+                            since_byte,
+                            tail_bytes,
+                            tail_lines,
+                            filter,
+                        },
+                        matched,
+                        false,
+                    ),
+                    finished,
+                ))
             } else {
                 None
             }
@@ -756,7 +772,7 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
                         .get_mut(&id)
                         .ok_or_else(|| format!("Task background #{} tidak ditemukan", id))?;
                     let matched = pattern
-                        .map(|pat| item.buffer.contains_pattern(pat))
+                        .map(|pat| item.buffer.contains_pattern_since(pat, since_byte))
                         .unwrap_or(false);
                     let finished = !item.is_running();
                     if finished {
@@ -765,7 +781,12 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
                     (
                         build_wait_payload(
                             item,
-                            tail_bytes,
+                            OutputQuery {
+                                since_byte,
+                                tail_bytes,
+                                tail_lines,
+                                filter,
+                            },
                             matched,
                             item.is_running() && !matched,
                         ),
@@ -785,13 +806,26 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
                         .get_mut(&id)
                         .ok_or_else(|| format!("Task background #{} tidak ditemukan", id))?;
                     let matched = pattern
-                        .map(|pat| item.buffer.contains_pattern(pat))
+                        .map(|pat| item.buffer.contains_pattern_since(pat, since_byte))
                         .unwrap_or(false);
                     let finished = !item.is_running();
                     if finished {
                         item.notify_on_complete = false;
                     }
-                    (build_wait_payload(item, tail_bytes, matched, false), finished)
+                    (
+                        build_wait_payload(
+                            item,
+                            OutputQuery {
+                                since_byte,
+                                tail_bytes,
+                                tail_lines,
+                                filter,
+                            },
+                            matched,
+                            false,
+                        ),
+                        finished,
+                    )
                 };
                 if finished {
                     state.emit_wakeup_dismiss(&[id]);
@@ -805,16 +839,11 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
 
 fn build_wait_payload(
     item: &TaskRecord,
-    tail_bytes: usize,
+    query: OutputQuery<'_>,
     matched: bool,
     wait_timed_out: bool,
 ) -> Value {
-    let slice = item.buffer.query(OutputQuery {
-        since_byte: None,
-        tail_bytes,
-        tail_lines: None,
-        filter: None,
-    });
+    let slice = item.buffer.query(query);
     let output = if item.is_running() {
         slice.text
     } else {
@@ -827,9 +856,12 @@ fn build_wait_payload(
         "pid": item.pid,
         "exit_code": item.exit_code,
         "elapsed_secs": item.elapsed_secs(),
+        "total_output_bytes": item.buffer.total_bytes,
+        "window_start_byte": slice.window_start_byte,
         "matched": matched,
         "wait_timed_out": wait_timed_out,
         "next_byte": slice.next_byte,
+        "cursor_reset": slice.cursor_reset,
         "truncated": slice.truncated,
         "output": output
     })

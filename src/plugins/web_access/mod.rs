@@ -63,9 +63,7 @@ impl Plugin for WebAccessPlugin {
     fn system_prompt_append(&self) -> Option<String> {
         Some(
             "## Web Access Guidelines\n\
-            - Use `web_search` to look up up-to-date information, library documentation, technical issues, or online references.\n\
-            - `web_search` automatically selects Google Search (Gemini grounding) when a Gemini account is connected, or another configured provider (Tavily/Brave/Serper/SearXNG), falling back to public APIs (Wikipedia, GitHub, Hacker News, DDG Instant) if DuckDuckGo blocks requests. Optional `engine`: `auto`, `google_search`, `tavily`, `brave`, `serper`, `searxng`, `wikipedia`, `github`, `hn`, `ddg_instant`, `ddg`.\n\
-            - Use `fetch_page` to retrieve and read the cleaned text content of a web URL."
+            - Use `web_search` for up-to-date online information or documentation, and `fetch_page` to read the full text of a URL."
                 .to_string(),
         )
     }
