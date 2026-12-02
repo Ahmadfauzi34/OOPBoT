@@ -45,11 +45,7 @@ internal class AlarmScheduler(
    * Arms the single wake alarm for [nextTriggerAtMillis], or cancels any existing alarm when null, while synchronously
    * ordering [onReceiverEnabledChanged] around `AlarmManager` calls (enable BEFORE arm, cancel BEFORE disable).
    */
-  fun sync(
-    nextTriggerAtMillis: Long?,
-    preferExact: Boolean,
-    hasEnabledJobs: Boolean = nextTriggerAtMillis != null,
-  ) {
+  fun sync(nextTriggerAtMillis: Long?, preferExact: Boolean, hasEnabledJobs: Boolean = nextTriggerAtMillis != null) {
     if (nextTriggerAtMillis == null) {
       driver.cancel()
       onReceiverEnabledChanged(hasEnabledJobs)
