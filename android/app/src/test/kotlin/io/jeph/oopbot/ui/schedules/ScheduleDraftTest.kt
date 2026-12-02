@@ -239,4 +239,35 @@ class ScheduleDraftTest {
     assertEquals(jakarta, resetZone.effectiveCronZone(jakarta))
     assertEquals("Asia/Jakarta", resetZone.applyTo(existing, baseNow, jakarta).timezone)
   }
+
+  @Test
+  fun resolveReusableSessionSkipsCrossWorkspaceSessions() {
+    val sessionCwds = mapOf(
+      "/s/old-alpha.jsonl" to "/w/alpha",
+      "/s/beta.jsonl" to "/w/beta/",
+    )
+    assertNull(
+      ScheduleDraft.resolveReusableSession(
+        jobCwd = "/w/beta",
+        runSessionPaths = listOf("/s/old-alpha.jsonl"),
+        sessionCwdByPath = sessionCwds,
+      ),
+    )
+    assertEquals(
+      "/s/beta.jsonl",
+      ScheduleDraft.resolveReusableSession(
+        jobCwd = "/w/beta",
+        runSessionPaths = listOf("/s/old-alpha.jsonl", "/s/beta.jsonl"),
+        sessionCwdByPath = sessionCwds,
+      ),
+    )
+    assertEquals(
+      "/s/unindexed.jsonl",
+      ScheduleDraft.resolveReusableSession(
+        jobCwd = "/w/beta",
+        runSessionPaths = listOf("/s/old-alpha.jsonl", "/s/unindexed.jsonl"),
+        sessionCwdByPath = sessionCwds,
+      ),
+    )
+  }
 }

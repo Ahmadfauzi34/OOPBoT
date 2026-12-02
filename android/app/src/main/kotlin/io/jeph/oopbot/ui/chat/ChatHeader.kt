@@ -10,6 +10,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.schedule.ScheduledPromptEnvelope
 import io.jeph.oopbot.ui.theme.oopbotColors
 import io.jeph.oopbot.ui.workspace.PaneControls
 import io.jeph.oopbot.ui.workspace.PaneHeader
@@ -43,6 +44,9 @@ internal fun chatTitle(process: AgentProcess): String {
   val extensionTitle by process.extensionTitle.collectAsStateWithLifecycle()
   val sessionFile by process.sessionFile.collectAsStateWithLifecycle()
   val sessions by graph.sessionRepository.sessions.collectAsStateWithLifecycle()
-  val firstMessage = sessions.firstOrNull { it.path == sessionFile }?.firstMessage?.takeIf { it.isNotBlank() }
+  val firstMessage = sessions.firstOrNull { it.path == sessionFile }
+    ?.firstMessage
+    ?.takeIf { it.isNotBlank() }
+    ?.let(ScheduledPromptEnvelope::displayTitle)
   return extensionTitle ?: sessionName ?: firstMessage ?: stringResource(R.string.chat_new_chat)
 }

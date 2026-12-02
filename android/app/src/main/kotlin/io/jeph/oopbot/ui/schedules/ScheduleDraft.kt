@@ -282,6 +282,22 @@ internal data class ScheduleDraft(
       .toInstant()
       .toEpochMilli()
 
+    /**
+     * Picks the most recent run session path eligible for reuse in [jobCwd], skipping sessions known to belong to a
+     * different workspace so moving a job's `cwd` never re-offers stale cross-workspace transcripts.
+     */
+    fun resolveReusableSession(
+      jobCwd: String,
+      runSessionPaths: Iterable<String>,
+      sessionCwdByPath: Map<String, String>,
+    ): String? {
+      val targetCwd = normalizePath(jobCwd)
+      return runSessionPaths.firstOrNull { path ->
+        val knownCwd = sessionCwdByPath[path]
+        knownCwd == null || normalizePath(knownCwd) == targetCwd
+      }
+    }
+
     private fun truncateToMinute(epochMillis: Long): Long =
       Instant.ofEpochMilli(epochMillis).truncatedTo(ChronoUnit.MINUTES).toEpochMilli()
 

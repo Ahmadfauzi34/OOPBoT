@@ -67,4 +67,14 @@ class ScheduledPromptEnvelopeTest {
     assertNull(ScheduledPromptEnvelope.parse("Hello agent"))
     assertNull(ScheduledPromptEnvelope.parse("[Scheduled: spoofed]\nNot a real envelope"))
   }
+
+  @Test
+  fun displayTitleExtractsSingleLineHeaderAndPreservesPlainMessages() {
+    val truncatedFirstMessage =
+      "[Scheduled: Morning check]\n- Trigger: cron (0 8 * * * · UTC)\n- Fired at: 2026-12-01T08:00:00Z"
+    assertEquals("[Scheduled: Morning check]", ScheduledPromptEnvelope.displayTitle(truncatedFirstMessage))
+    assertEquals("Hello agent\nsecond line", ScheduledPromptEnvelope.displayTitle("Hello agent\nsecond line"))
+    assertEquals("[Scheduled: ]", ScheduledPromptEnvelope.displayTitle("[Scheduled: ]"))
+    assertEquals("[Scheduled: unclosed", ScheduledPromptEnvelope.displayTitle("[Scheduled: unclosed"))
+  }
 }

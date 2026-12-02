@@ -36,6 +36,7 @@ import io.jeph.oopbot.agent.AgentProcessState
 import io.jeph.oopbot.files.FileTab
 import io.jeph.oopbot.git.CommitTab
 import io.jeph.oopbot.host.SessionInfo
+import io.jeph.oopbot.schedule.ScheduledPromptEnvelope
 import io.jeph.oopbot.terminal.TerminalSession
 import io.jeph.oopbot.ui.chat.extensionStatusLine
 import io.jeph.oopbot.ui.components.LucideIcon
@@ -232,7 +233,7 @@ private fun DetailText(text: String) {
 /** The chat's name, else its first message, else "New chat". */
 @Composable
 internal fun sessionTitle(session: SessionInfo): String = session.name?.takeIf { it.isNotBlank() }
-  ?: session.firstMessage.takeIf { it.isNotBlank() }
+  ?: session.firstMessage.takeIf { it.isNotBlank() }?.let(ScheduledPromptEnvelope::displayTitle)
   ?: stringResource(R.string.shell_session_untitled)
 
 /** The simmering pot while the chat works, a danger dot after Pi exited with a failure, otherwise [IdleMark]. */

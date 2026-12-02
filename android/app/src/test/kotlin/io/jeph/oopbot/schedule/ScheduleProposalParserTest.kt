@@ -174,14 +174,16 @@ class ScheduleProposalParserTest {
     val unbound = fresh.toNewScheduledJob(baseNow, activeSessionFile = "/s/creator.jsonl")
     assertNull((unbound as ScheduleJobBuildResult.Ready).draft.sessionPath)
 
-    val badTarget = ScheduleProposalParser.parse(
-      newJson.put("targetChat", "unknown"),
-      processCwd,
-      emptyList(),
-      baseNow,
-      utc,
-    )
-    assertTrue(badTarget is ScheduleProposalParseResult.Invalid)
+    for (invalid in listOf("unknown", "", "   ")) {
+      val badTarget = ScheduleProposalParser.parse(
+        newJson.put("targetChat", invalid),
+        processCwd,
+        emptyList(),
+        baseNow,
+        utc,
+      )
+      assertTrue(badTarget is ScheduleProposalParseResult.Invalid)
+    }
 
     val conflict = ScheduleProposalParser.parse(
       currentJson.put("reuseSession", false),

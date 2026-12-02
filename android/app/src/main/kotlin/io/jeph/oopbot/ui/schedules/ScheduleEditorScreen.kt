@@ -56,7 +56,7 @@ internal fun ScheduleEditorScreen(jobId: String?, onBack: () -> Unit, onSaved: (
     if (jobId == null) R.string.schedule_editor_new_title else R.string.schedule_editor_edit_title,
   )
   val nowMillis = rememberMinuteClockMillis()
-  val canSave = !state.saving && state.draft.validate(nowMillis, zoneId) == null
+  val canSave = !state.saving && !state.deleting && state.draft.validate(nowMillis, zoneId) == null
 
   SettingsPage(title = title, onBack = onBack, snackbar = snackbar) {
     if (!state.hydrated) return@SettingsPage
@@ -74,7 +74,12 @@ internal fun ScheduleEditorScreen(jobId: String?, onBack: () -> Unit, onSaved: (
       enabled = canSave,
       onClick = { scope.launch { state.save(context, graph, snackbar, zoneId, onSaved, onDeleted) } },
     )
-    if (state.existingJob != null) DeleteScheduleRow(onDelete = { state.confirmDelete = true })
+    if (state.existingJob != null) {
+      DeleteScheduleRow(
+        enabled = !state.saving && !state.deleting,
+        onDelete = { state.confirmDelete = true },
+      )
+    }
   }
 
   val targetToDelete = state.existingJob
@@ -83,29 +88,11 @@ internal fun ScheduleEditorScreen(jobId: String?, onBack: () -> Unit, onSaved: (
       job = targetToDelete,
       onConfirm = {
         state.confirmDelete = false
-        scope.launch { deleteScheduleJob(context, graph, snackbar, targetToDelete.id, onDeleted) }
+        scope.launch { state.delete(context, graph, snackbar, onDeleted) }
       },
       onDismiss = { state.confirmDelete = false },
     )
   }
-}
-
-private suspend fun deleteScheduleJob(
-  context: Context,
-  graph: AppGraph,
-  snackbar: SnackbarStackState,
-  jobId: String,
-  onDeleted: () -> Unit,
-) {
-  val deleted = graph.scope.async(Dispatchers.IO) {
-    try {
-      graph.scheduleRepository.deleteJob(jobId)
-      true
-    } catch (_: OopbotSqlException) {
-      false
-    }
-  }.await()
-  if (deleted) onDeleted() else snackbar.show(context.getString(R.string.schedules_action_failed))
 }
 
 @Stable
@@ -118,6 +105,7 @@ private class ScheduleEditorState(
   var missingJob by mutableStateOf(false)
   var hydrated by mutableStateOf(initiallyHydrated)
   var saving by mutableStateOf(false)
+  var deleting by mutableStateOf(false)
   var confirmDelete by mutableStateOf(false)
   var saveError by mutableStateOf<String?>(null)
 
@@ -141,7 +129,7 @@ private class ScheduleEditorState(
     onSaved: () -> Unit,
     onDeleted: () -> Unit,
   ) {
-    if (saving) return
+    if (saving || deleting) return
     val currentNow = System.currentTimeMillis()
     val error = draft.validate(currentNow, zoneId)
     if (error != null) {
@@ -163,6 +151,26 @@ private class ScheduleEditorState(
         saveError = outcome.message
         saving = false
       }
+    }
+  }
+
+  suspend fun delete(context: Context, graph: AppGraph, snackbar: SnackbarStackState, onDeleted: () -> Unit) {
+    val jobId = existingJob?.id ?: return
+    if (saving || deleting) return
+    deleting = true
+    val deleted = graph.scope.async(Dispatchers.IO) {
+      try {
+        graph.scheduleRepository.deleteJob(jobId)
+        true
+      } catch (_: OopbotSqlException) {
+        false
+      }
+    }.await()
+    if (deleted) {
+      onDeleted()
+    } else {
+      deleting = false
+      snackbar.show(context.getString(R.string.schedules_action_failed))
     }
   }
 }
@@ -198,7 +206,9 @@ private suspend fun loadEditableJob(graph: AppGraph, jobId: String): Pair<Schedu
   graph.scheduleRepository.ensureInitialized()
   val loaded = graph.scheduleRepository.getJob(jobId) ?: return null
   val latestSession = if (loaded.sessionPath == null) {
-    graph.scheduleRepository.listRuns(jobId).firstOrNull { it.sessionPath != null }?.sessionPath
+    val runPaths = graph.scheduleRepository.listRuns(jobId).mapNotNull { it.sessionPath }
+    val sessionCwdByPath = graph.sessionRepository.sessions.value.associate { it.path to it.cwd }
+    ScheduleDraft.resolveReusableSession(loaded.cwd, runPaths, sessionCwdByPath)
   } else {
     null
   }
@@ -246,17 +256,17 @@ private fun ScheduleEditorBody(
 }
 
 @Composable
-private fun DeleteScheduleRow(onDelete: () -> Unit) {
+private fun DeleteScheduleRow(enabled: Boolean, onDelete: () -> Unit) {
   SettingsSection(title = null) {
     SettingsRow(
       title = stringResource(R.string.schedule_editor_delete),
-      titleColor = oopbotColors.destructive,
-      onClick = onDelete,
+      titleColor = if (enabled) oopbotColors.destructive else oopbotColors.foregroundMuted,
+      onClick = if (enabled) onDelete else null,
       leading = {
         LucideIcon(
           icon = R.drawable.ic_lucide_trash_2,
           contentDescription = null,
-          tint = oopbotColors.destructive,
+          tint = if (enabled) oopbotColors.destructive else oopbotColors.foregroundMuted,
         )
       },
     )

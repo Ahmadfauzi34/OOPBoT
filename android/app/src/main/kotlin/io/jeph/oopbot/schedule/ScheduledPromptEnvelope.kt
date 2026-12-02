@@ -79,6 +79,20 @@ internal object ScheduledPromptEnvelope {
     return ParsedScheduledPrompt(scheduleName = scheduleName, prompt = body)
   }
 
+  /**
+   * Returns a clean single-line display title for a session's `firstMessage`. If [firstMessage] begins with a
+   * scheduled envelope header (`[Scheduled: <name>]`), extracts just that header line so tab labels, headers,
+   * TalkBack announcements, and archive filters never leak raw multi-line metadata.
+   */
+  fun displayTitle(firstMessage: String): String {
+    if (!firstMessage.startsWith(HEADER_PREFIX)) return firstMessage
+    val lineEnd = firstMessage.indexOf('\n')
+    val firstLine = (if (lineEnd >= 0) firstMessage.substring(0, lineEnd) else firstMessage).trim()
+    if (!firstLine.endsWith(']')) return firstMessage
+    val name = firstLine.substring(HEADER_PREFIX.length, firstLine.length - 1).trim()
+    return if (name.isNotEmpty()) firstLine else firstMessage
+  }
+
   private fun sanitizeHeaderName(raw: String): String = raw
     .replace(']', ')')
     .replace(Regex("\\s+"), " ")

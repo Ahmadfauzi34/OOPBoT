@@ -185,17 +185,18 @@ internal fun RecurrenceEditorSection(
   }
 }
 
+private val INTERVAL_PRESETS = listOf(
+  15 to R.string.schedule_preset_15m,
+  30 to R.string.schedule_preset_30m,
+  60 to R.string.schedule_preset_1h,
+  360 to R.string.schedule_preset_6h,
+  720 to R.string.schedule_preset_12h,
+  1440 to R.string.schedule_preset_24h,
+)
+
 @Composable
 private fun IntervalEditorFields(draft: ScheduleDraft, onChange: (ScheduleDraft) -> Unit) {
   val spacing = OopbotTokens.Spacing
-  val presets = listOf(
-    15 to R.string.schedule_preset_15m,
-    30 to R.string.schedule_preset_30m,
-    60 to R.string.schedule_preset_1h,
-    360 to R.string.schedule_preset_6h,
-    720 to R.string.schedule_preset_12h,
-    1440 to R.string.schedule_preset_24h,
-  )
   val currentMinutes = draft.intervalMinutesText.trim().toIntOrNull()
   val isInvalid = !draft.isIntervalValid
   Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
@@ -203,7 +204,7 @@ private fun IntervalEditorFields(draft: ScheduleDraft, onChange: (ScheduleDraft)
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(spacing.s8),
     ) {
-      presets.forEach { (minutes, labelRes) ->
+      INTERVAL_PRESETS.forEach { (minutes, labelRes) ->
         PresetChip(
           label = stringResource(labelRes),
           selected = currentMinutes == minutes,
@@ -312,15 +313,16 @@ private fun CronUpcomingPreview(upcomingMillis: List<Long>, nowMillis: Long, zon
   }
 }
 
+private val MAX_RUN_OPTIONS = listOf(
+  300 to R.string.schedule_editor_max_run_5m,
+  900 to R.string.schedule_editor_max_run_15m,
+  1800 to R.string.schedule_editor_max_run_30m,
+  3600 to R.string.schedule_editor_max_run_60m,
+)
+
 @Composable
 internal fun AdvancedEditorSection(draft: ScheduleDraft, onChange: (ScheduleDraft) -> Unit) {
   var expanded by rememberSaveable { mutableStateOf(false) }
-  val maxRunOptions = listOf(
-    300 to R.string.schedule_editor_max_run_5m,
-    900 to R.string.schedule_editor_max_run_15m,
-    1800 to R.string.schedule_editor_max_run_30m,
-    3600 to R.string.schedule_editor_max_run_60m,
-  )
   SettingsSection(title = null) {
     SettingsRow(
       title = stringResource(R.string.schedule_editor_advanced_title),
@@ -362,7 +364,7 @@ internal fun AdvancedEditorSection(draft: ScheduleDraft, onChange: (ScheduleDraf
       SettingsDivider()
       MaxRunRow(
         selectedSeconds = draft.maxRunSeconds,
-        options = maxRunOptions,
+        options = MAX_RUN_OPTIONS,
         onSelect = { onChange(draft.copy(maxRunSeconds = it)) },
       )
     }

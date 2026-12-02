@@ -313,18 +313,25 @@ fn parse_proposal_args(
         None => None,
     };
 
-    let target_chat = match optional_non_empty_str(args, "targetChat")? {
-        None => None,
-        Some(v) => match v.to_ascii_lowercase().as_str() {
-            "current" => Some(true),
-            "new" => Some(false),
-            _ => {
-                return Err(format!(
-                    "argumen 'targetChat' tidak valid: '{}' (harus 'current' atau 'new')",
-                    v
-                ))
+    let target_chat = {
+        let val = &args["targetChat"];
+        if val.is_null() {
+            None
+        } else {
+            let raw = val.as_str().ok_or_else(|| {
+                "argumen 'targetChat' harus berupa string ('current' atau 'new')".to_string()
+            })?;
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "current" => Some(true),
+                "new" => Some(false),
+                _ => {
+                    return Err(format!(
+                        "argumen 'targetChat' tidak valid: '{}' (harus 'current' atau 'new')",
+                        raw
+                    ))
+                }
             }
-        },
+        }
     };
 
     let reuse_session_arg = if args["reuseSession"].is_null() {
@@ -777,18 +784,20 @@ mod tests {
         assert_eq!(proposals[1].to_wire_json()["reuseSession"], false);
         assert_eq!(proposals[1].to_wire_json()["targetChat"], "new");
 
-        // Invalid targetChat value rejected
-        let bad_err = tool
-            .execute(&json!({
-                "name": "Bad",
-                "prompt": "p",
-                "kind": "cron",
-                "expression": "@daily",
-                "targetChat": "same"
-            }))
-            .await
-            .unwrap_err();
-        assert!(bad_err.contains("targetChat"));
+        // Invalid / empty / whitespace targetChat values rejected
+        for invalid in ["same", "", "   "] {
+            let bad_err = tool
+                .execute(&json!({
+                    "name": "Bad",
+                    "prompt": "p",
+                    "kind": "cron",
+                    "expression": "@daily",
+                    "targetChat": invalid
+                }))
+                .await
+                .unwrap_err();
+            assert!(bad_err.contains("targetChat"));
+        }
 
         // Conflicting targetChat + reuseSession rejected
         let conflict_err = tool
