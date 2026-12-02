@@ -153,7 +153,7 @@ internal class ScheduleDbStore(private val db: SqlDb) {
           cleared += matches
           exec(
             "UPDATE scheduled_jobs SET session_path = NULL, updated_at = ? WHERE session_path IN ($placeholders)",
-            arrayOf<Any?>(updatedAt) + args,
+            Array<Any?>(chunk.size + 1) { index -> if (index == 0) updatedAt else chunk[index - 1] },
           )
         }
       }
