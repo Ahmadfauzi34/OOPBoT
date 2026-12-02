@@ -361,7 +361,7 @@ pub(super) async fn start_task(state: &Arc<BgState>, args: &Value) -> Result<Val
     let cmd = args["command"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| "argumen 'command' (string) wajib diisi untuk aksi start".to_string())?;
+        .ok_or_else(|| "argumen 'command' (string) wajib diisi untuk `background_start`".to_string())?;
 
     let label = optional_str_arg(args, "label")?
         .map(str::trim)
@@ -381,7 +381,7 @@ pub(super) async fn start_task(state: &Arc<BgState>, args: &Value) -> Result<Val
         let running_count = lock.values().filter(|t| t.is_running()).count();
         if running_count >= MAX_RUNNING_TASKS {
             return Err(format!(
-                "Batas proses background aktif tercapai ({}/{}). Hentikan task yang tidak dipakai dengan `kill` terlebih dahulu.",
+                "Batas proses background aktif tercapai ({}/{}). Hentikan task yang tidak dipakai dengan `background_kill` terlebih dahulu.",
                 running_count, MAX_RUNNING_TASKS
             ));
         }
@@ -731,7 +731,7 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
                 .ok_or_else(|| format!("Task background #{} tidak ditemukan", id))?;
 
             let matched = pattern
-                .map(|pat| item.buffer.contains_pattern(pat))
+                .map(|pat| item.buffer.contains_pattern_since(pat, since_byte))
                 .unwrap_or(false);
 
             if !item.is_running() || matched {
@@ -772,7 +772,7 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
                         .get_mut(&id)
                         .ok_or_else(|| format!("Task background #{} tidak ditemukan", id))?;
                     let matched = pattern
-                        .map(|pat| item.buffer.contains_pattern(pat))
+                        .map(|pat| item.buffer.contains_pattern_since(pat, since_byte))
                         .unwrap_or(false);
                     let finished = !item.is_running();
                     if finished {
@@ -806,7 +806,7 @@ pub(super) async fn wait_for_task(state: &Arc<BgState>, args: &Value) -> Result<
                         .get_mut(&id)
                         .ok_or_else(|| format!("Task background #{} tidak ditemukan", id))?;
                     let matched = pattern
-                        .map(|pat| item.buffer.contains_pattern(pat))
+                        .map(|pat| item.buffer.contains_pattern_since(pat, since_byte))
                         .unwrap_or(false);
                     let finished = !item.is_running();
                     if finished {

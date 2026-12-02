@@ -724,3 +724,59 @@ async fn gate_background_plugin_dismiss_notifier_semantics() {
     assert_eq!(killed["status"], "killed");
     assert!(dismissed.lock().unwrap().contains(&srv_id));
 }
+
+#[tokio::test]
+async fn background_output_since_byte_with_pattern_ignores_stale_matches_and_validates_pattern_type() {
+    let (_plugin, reg) = setup_bg_tool();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
+    let bg_kill = reg.get("background_kill").unwrap();
+
+    let started = bg_start
+        .execute(&json!({
+            "command": "echo READY_BOOT; sleep 0.25; echo READY_RELOAD; sleep 30"
+        }))
+        .await
+        .unwrap();
+    let id = started["id"].as_u64().unwrap();
+
+    // Non-string `pattern` WITHOUT `wait_timeout_secs` must still return a type error (not silently query_output)
+    assert!(bg_output
+        .execute(&json!({ "id": id, "pattern": 42 }))
+        .await
+        .is_err());
+
+    // Wait for first READY
+    let first = bg_output
+        .execute(&json!({
+            "id": id,
+            "pattern": "READY",
+            "wait_timeout_secs": 5
+        }))
+        .await
+        .unwrap();
+    assert_eq!(first["matched"], true);
+    assert!(first["output"].as_str().unwrap_or("").contains("READY_BOOT"));
+    let cursor = first["next_byte"].as_u64().unwrap();
+
+    // Waiting again with `since_byte = cursor` MUST ignore old READY_BOOT and wait for READY_RELOAD
+    let second = bg_output
+        .execute(&json!({
+            "id": id,
+            "since_byte": cursor,
+            "pattern": "READY",
+            "wait_timeout_secs": 5
+        }))
+        .await
+        .unwrap();
+    assert_eq!(second["matched"], true);
+    assert_eq!(second["wait_timed_out"], false);
+    let second_out = second["output"].as_str().unwrap_or("");
+    assert!(
+        second_out.contains("READY_RELOAD"),
+        "expected post-cursor READY_RELOAD, got: {second_out:?}"
+    );
+    assert!(!second_out.contains("READY_BOOT"));
+
+    bg_kill.execute(&json!({ "id": id })).await.unwrap();
+}

@@ -175,7 +175,7 @@ impl RpcRuntime {
             prompt_msg.push_str(&format!("- Output tail:\n```\n{}\n```\n", evt.output_tail));
         }
         prompt_msg.push_str(
-            "\nSampaikan hasil/ringkasannya ke user (atau lanjutkan langkah kerja berikutnya bila relevan). Jika butuh log lebih lengkap, gunakan `background` action `output`.",
+            "\nSampaikan hasil/ringkasannya ke user (atau lanjutkan langkah kerja berikutnya bila relevan). Jika butuh log lebih lengkap, gunakan `background_output`.",
         );
 
         let queued = QueuedPrompt::wakeup(

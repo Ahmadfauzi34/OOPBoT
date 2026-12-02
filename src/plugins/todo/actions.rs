@@ -1,4 +1,4 @@
-//! Validasi argumen & eksekusi aksi `todo`: `create`, `update`, `batch`, `list`, `get`, `delete`, `clear`.
+//! Validasi argumen & eksekusi operasi task: `task_create`, `task_update`, `task_list`, `task_get`.
 
 use super::format::{format_get_lines, format_ids, format_list_line, sanitize_text};
 use super::state::{
@@ -110,10 +110,10 @@ fn validate_create_only_args(args: &Value) -> Result<(), String> {
     if let Some(st) = args.get("status").filter(|v| !v.is_null()) {
         let s = st
             .as_str()
-            .ok_or_else(|| "argumen 'status' pada create harus berupa string".to_string())?;
+            .ok_or_else(|| "argumen 'status' pada `task_create` harus berupa string".to_string())?;
         if s != "pending" {
             return Err(format!(
-                "aksi 'create' selalu membuat tugas berstatus 'pending' (status '{}' ditolak; gunakan aksi 'update' setelah tugas dibuat)",
+                "`task_create` selalu membuat tugas berstatus 'pending' (status '{}' ditolak; gunakan `task_update` setelah tugas dibuat)",
                 s
             ));
         }
@@ -132,7 +132,7 @@ fn validate_create_only_args(args: &Value) -> Result<(), String> {
             .unwrap_or(false)
     {
         return Err(
-            "gunakan 'blockedBy' (bukan 'addBlockedBy'/'removeBlockedBy') pada aksi 'create'"
+            "gunakan 'blockedBy' (bukan 'addBlockedBy'/'removeBlockedBy') pada `task_create`"
                 .to_string(),
         );
     }

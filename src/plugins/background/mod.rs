@@ -306,12 +306,12 @@ impl Tool for BackgroundOutputTool {
     }
 
     async fn execute(&self, args: &Value) -> Result<Value, String> {
+        let pattern = process::optional_str_arg(args, "pattern")?
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let should_wait = args.get("wait_timeout_secs").is_some_and(|v| !v.is_null())
             || args.get("timeout_secs").is_some_and(|v| !v.is_null())
-            || args
-                .get("pattern")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty());
+            || pattern.is_some();
         if should_wait {
             process::wait_for_task(&self.state, args).await
         } else {

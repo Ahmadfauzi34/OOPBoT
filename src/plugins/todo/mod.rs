@@ -1,7 +1,7 @@
 //! TodoPlugin — Manajemen checklist tugas & progress multi-langkah.
 //!
 //! Kompatibel dengan ekstensi OOPBoT `oopbot-todo`:
-//! - Tool `todo` dengan aksi `create`, `update`, `batch`, `list`, `get`, `delete`, `clear`.
+//! - Tool `task_create`, `task_update`, `task_list`, `task_get`.
 //! - Mesin status 4-kondisi (`pending` → `in_progress` → `completed`, plus `deleted` tombstone).
 //! - Pelacakan dependensi `blockedBy` (`addBlockedBy` / `removeBlockedBy`) dengan deteksi siklus graf.
 //! - Dukungan `owner` dan `metadata` (merge dengan penghapusan key bernilai `null`).
@@ -11,7 +11,7 @@
 //!
 //! Struktur modul:
 //! - [`state`]: model data (`TaskStatus`, `TaskItem`, `TodoState`, `TodoDetails`), graf dependensi, replay branch.
-//! - [`actions`]: validasi argumen & eksekusi aksi `create`/`update`/`batch`/`list`/`get`/`delete`/`clear`.
+//! - [`actions`]: validasi argumen & eksekusi operasi `task_create`/`task_update`/`task_list`/`task_get`.
 //! - [`format`]: sanitasi teks (ANSI/bidi), formatter `list`/`get`, widget Android, dan `/todos`.
 
 mod actions;
