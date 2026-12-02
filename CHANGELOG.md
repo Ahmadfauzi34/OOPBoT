@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.25] - 2026-12-02
+
+### Added
+- **Scheduled Prompt Framing & `SCHEDULED` Chat UI Badge (#72):**
+  - Added `ScheduledPromptEnvelope` (`format()` / `parse()` / `displayTitle()`) so `AgentProcessJobExecutor` wraps non-slash-command scheduled prompts with structured metadata (`[Scheduled: <name>]`, trigger, ISO-8601 fired-at timestamp, and automated-source note), enabling both native OOPBoT and external ACP agents to distinguish automated scheduled runs from live interactive user input.
+  - Updated `UserMessage` to render a clean `SCHEDULED · <name>` header and clean body/copy text, and updated `sessionTitle`, `chatTitle`, and `ArchiveScreen` search/TalkBack labels to extract the single-line `[Scheduled: <name>]` header.
+- **Explicit Agent Target Chat Choice (`targetChat`: `"current"` vs `"new"` — #72):**
+  - Updated `propose_schedule` (`src/plugins/schedules.rs`) to expose a required `targetChat` (`"current"` | `"new"`) enum and system-prompt guidance so the agent can choose whether a schedule runs in its own current chat or opens a clean new chat (while retaining backwards-compatible `reuseSession` alias and cross-workspace guardrails).
+  - Updated Android `ScheduleProposalParser` and `ScheduleProposalCard` to accept `targetChat` and always display an explicit target badge (`Reuses this chat` vs `New chat`).
+
+### Fixed
+- **Schedules UI Persistence, Validation & Timezone Clarity (#72):**
+  - Moved `toggleScheduleEnabled`, `persistDraft`, and `deleteScheduleJob` onto `AppGraph.scope` (`Dispatchers.IO`) with `OopbotSqlException` handling and a `deleting` concurrency guard so navigating back or rotating never cancels SQLite writes.
+  - Kept `ExactTimingSection` visible when the job list is empty, initialized `canScheduleExact` synchronously to eliminate `Active` → `NeedsPermission` flashes, appended non-local Cron timezone suffixes with a device-timezone reset chip, enforced cross-workspace `sessionCwd` / `resolveReusableSession` guardrails, added inline Interval bounds errors, preserved custom `maxRunSeconds` chips, made `ScheduleRunsScreen`'s Enabled row full-row toggleable, and added `rememberMinuteClockMillis()` for live timestamps.
+
 ## [0.5.24] - 2026-12-01
 
 ### Added
