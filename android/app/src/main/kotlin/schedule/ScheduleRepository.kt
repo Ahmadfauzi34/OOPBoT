@@ -40,7 +40,6 @@ internal class ScheduleRepository(
   scope: CoroutineScope,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val clock: ScheduleClock = ScheduleClock(),
-  private val onReceiverEnabledChanged: (Boolean) -> Unit = {},
 ) {
   private val mutex = Mutex()
 
@@ -338,9 +337,7 @@ internal class ScheduleRepository(
   suspend fun resyncAlarm() = mutex.withLock {
     ensureInitializedLocked()
     withContext(ioDispatcher) {
-      val nextTrigger = store.nextTriggerAt()
-      if (nextTrigger != null) onReceiverEnabledChanged(true)
-      alarmScheduler.sync(nextTrigger, preferExactAlarms.value)
+      alarmScheduler.sync(store.nextTriggerAt(), preferExactAlarms.value, hasEnabledJobs = store.hasEnabledJobs())
     }
   }
 
@@ -355,18 +352,11 @@ internal class ScheduleRepository(
 
   private fun refreshAndSyncAlarmLocked() {
     val all = refreshSnapshotLocked()
-    val hasEnabled = all.any { it.enabled }
-    val nextTrigger = store.nextTriggerAt()
-    if (hasEnabled) {
-      // Enable manifest-disabled ScheduleAlarmReceiver synchronously BEFORE arming AlarmManager so an imminent
-      // alarm can never fire into a disabled receiver component.
-      onReceiverEnabledChanged(true)
-      alarmScheduler.sync(nextTrigger, preferExactAlarms.value)
-    } else {
-      // Cancel AlarmManager first, then disable the receiver so no pending alarm targets a disabled component.
-      alarmScheduler.sync(null, preferExactAlarms.value)
-      onReceiverEnabledChanged(false)
-    }
+    alarmScheduler.sync(
+      nextTriggerAtMillis = store.nextTriggerAt(),
+      preferExact = preferExactAlarms.value,
+      hasEnabledJobs = all.any { it.enabled },
+    )
   }
 
   private fun refreshSnapshotLocked(): List<ScheduledJob> {

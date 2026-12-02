@@ -45,6 +45,7 @@ internal fun interface ScheduledJobExecutor {
  * Coordinates headless execution of due scheduled jobs under [KeepAliveMode.Active] holds with per-job overlap guards,
  * a global concurrency cap ([MAX_CONCURRENT_RUNS]), and per-job timeouts so runaway runs cannot leak wake locks.
  */
+@Suppress("LongParameterList")
 internal class ScheduleRunner(
   private val repository: ScheduleRepository,
   private val keepAlive: KeepAlive,

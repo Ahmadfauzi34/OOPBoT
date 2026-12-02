@@ -43,7 +43,6 @@ import app.oopbot.schedule.AgentProcessJobExecutor
 import app.oopbot.schedule.AlarmScheduler
 import app.oopbot.schedule.DefaultScheduleProposalHandler
 import app.oopbot.schedule.ParsedScheduleProposal
-import app.oopbot.schedule.ScheduleAlarmReceiver
 import app.oopbot.schedule.ScheduleRepository
 import app.oopbot.schedule.ScheduleRunner
 import app.oopbot.workspace.CommitTabRegistry
@@ -113,7 +112,6 @@ internal class AppGraph(
     alarmScheduler = alarmScheduler,
     preferExactAlarms = preferences.exactScheduleAlarms,
     scope = scope,
-    onReceiverEnabledChanged = { enabled -> ScheduleAlarmReceiver.syncEnabled(application, enabled) },
   )
   private val scheduleProposalApprover = object : ScheduleProposalApprover {
     override suspend fun createJob(draft: NewScheduledJob): ScheduledJob = scheduleRepository.createJob(draft)

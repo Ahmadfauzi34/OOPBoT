@@ -404,15 +404,15 @@ class ScheduleRunnerTest {
     harness.now = 5_000L
 
     harness.repository.ensureInitialized()
-    assertEquals(listOf("alarm:cancel", "receiver:false"), harness.orderingEvents)
+    assertEquals(listOf("alarm:cancel", "receiver:false"), harness.alarmDriver.events)
 
-    harness.orderingEvents.clear()
+    harness.alarmDriver.events.clear()
     val job = harness.repository.createJob(intervalDraft("first", everyMinutes = 15, anchorMillis = 10_000L))
-    assertEquals(listOf("receiver:true", "alarm:inexact:10000"), harness.orderingEvents)
+    assertEquals(listOf("receiver:true", "alarm:inexact:10000"), harness.alarmDriver.events)
 
-    harness.orderingEvents.clear()
+    harness.alarmDriver.events.clear()
     harness.repository.setEnabled(job.id, false)
-    assertEquals(listOf("alarm:cancel", "receiver:false"), harness.orderingEvents)
+    assertEquals(listOf("alarm:cancel", "receiver:false"), harness.alarmDriver.events)
   }
 
   @Test
@@ -494,18 +494,16 @@ class ScheduleRunnerTest {
       transitions += mode
       true
     }
-    val orderingEvents = CopyOnWriteArrayList<String>()
-    val alarmDriver = FakeAlarmDriver(orderingEvents)
+    val alarmDriver = FakeAlarmDriver()
     val preferExact = MutableStateFlow(false)
     val clockBox = MutableClock()
     val repo = ScheduleRepository(
       store = store,
-      alarmScheduler = AlarmScheduler(alarmDriver),
+      alarmScheduler = AlarmScheduler(alarmDriver) { enabled -> alarmDriver.events += "receiver:$enabled" },
       preferExactAlarms = preferExact,
       scope = testScope.backgroundScope,
       ioDispatcher = dispatcher,
       clock = ScheduleClock(nowMillis = { clockBox.now }, systemZoneId = { "UTC" }),
-      onReceiverEnabledChanged = { enabled -> orderingEvents += "receiver:$enabled" },
     )
     val runner = ScheduleRunner(
       repository = repo,
@@ -516,7 +514,7 @@ class ScheduleRunnerTest {
       maxConcurrentRuns = maxConcurrentRuns,
       isSessionUsable = isSessionUsable,
     )
-    return Harness(repo, runner, keepAlive, transitions, alarmDriver, orderingEvents, clockBox)
+    return Harness(repo, runner, keepAlive, transitions, alarmDriver, clockBox)
   }
 
   private class MutableClock(var now: Long = 0L)
@@ -527,7 +525,6 @@ class ScheduleRunnerTest {
     val keepAlive: KeepAlive,
     val modeTransitions: CopyOnWriteArrayList<KeepAliveMode>,
     val alarmDriver: FakeAlarmDriver,
-    val orderingEvents: CopyOnWriteArrayList<String>,
     private val clockBox: MutableClock,
   ) {
     var now: Long
@@ -537,7 +534,8 @@ class ScheduleRunnerTest {
       }
   }
 
-  private class FakeAlarmDriver(private val events: MutableList<String>) : AlarmDriver {
+  private class FakeAlarmDriver : AlarmDriver {
+    val events = CopyOnWriteArrayList<String>()
     var lastTriggerAt: Long? = null
 
     override fun canScheduleExactAlarms(): Boolean = false
