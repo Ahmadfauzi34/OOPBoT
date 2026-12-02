@@ -15,7 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.compose.LifecycleStartEffect
 import io.jeph.oopbot.agent.AgentProcess
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.core.model.Pane
 import io.jeph.oopbot.ui.chat.ChatScreen
 import io.jeph.oopbot.ui.chat.ChatViews

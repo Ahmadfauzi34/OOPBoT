@@ -1,6 +1,6 @@
 package io.jeph.oopbot.ui.chat
 
-import io.jeph.oopbot.agent.ExtensionWidget
+import io.jeph.oopbot.core.model.ExtensionWidget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

@@ -24,7 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.host.AuthStatus
 import io.jeph.oopbot.localmodel.catalog.LocalModelCatalog
 import io.jeph.oopbot.ui.auth.ProviderLogo

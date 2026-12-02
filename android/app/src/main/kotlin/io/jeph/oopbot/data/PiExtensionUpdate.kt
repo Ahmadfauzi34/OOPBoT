@@ -1,7 +1,7 @@
 package io.jeph.oopbot.data
 
-import io.jeph.oopbot.agent.AgentRegistry
-import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.platform.AgentPoolControl
+import io.jeph.oopbot.core.platform.KeepAliveHandle
 import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.host.HostRejected
 import java.io.IOException
@@ -27,8 +27,8 @@ internal sealed interface PiExtensionUpdateOutcome {
  */
 internal class PiExtensionUpdate(
   private val hostClient: HostClient,
-  private val registry: AgentRegistry<*>,
-  private val keepAlive: KeepAlive,
+  private val registry: AgentPoolControl,
+  private val keepAlive: KeepAliveHandle,
   private val sessions: SessionRepository,
   private val scope: CoroutineScope,
 ) {

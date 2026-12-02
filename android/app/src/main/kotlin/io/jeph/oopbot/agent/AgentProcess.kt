@@ -3,10 +3,14 @@ package io.jeph.oopbot.agent
 import android.os.SystemClock
 import android.util.Log
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.model.AppNotice
+import io.jeph.oopbot.core.model.ExtensionWidget
+import io.jeph.oopbot.core.model.NoticeLevel
 import io.jeph.oopbot.core.model.PendingScheduleDraft
 import io.jeph.oopbot.core.model.ScheduleJobBuildOutcome
 import io.jeph.oopbot.core.model.ScheduleProposalHandler
 import io.jeph.oopbot.core.model.ScheduleProposalParseOutcome
+import io.jeph.oopbot.core.model.withWidget
 import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.data.RemoteHosts
 import io.jeph.oopbot.data.SessionRepository

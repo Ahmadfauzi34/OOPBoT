@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import io.jeph.oopbot.R
 import io.jeph.oopbot.core.model.FolderDisplay
+import io.jeph.oopbot.core.model.InboxReason
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow

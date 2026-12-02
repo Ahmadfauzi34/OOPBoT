@@ -45,7 +45,7 @@ import io.github.sagernet.libghostty.compose.GhosttyTerminal
 import io.github.sagernet.libghostty.compose.GhosttyTerminalState
 import io.github.sagernet.libghostty.compose.rememberGhosttyTerminalState
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.ui.components.PillButton
 import io.jeph.oopbot.ui.components.PillTone
 import io.jeph.oopbot.ui.remote.AutoReconnect

@@ -1,5 +1,8 @@
 package io.jeph.oopbot.agent
 
+import io.jeph.oopbot.core.model.ChatLocation
+import io.jeph.oopbot.core.model.InboxEntry
+import io.jeph.oopbot.core.model.InboxReason
 import io.jeph.oopbot.data.JdbcSqlDb
 import io.jeph.oopbot.data.OopbotDatabase
 import java.util.concurrent.Executor

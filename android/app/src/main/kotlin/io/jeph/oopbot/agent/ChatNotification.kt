@@ -4,12 +4,12 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import io.jeph.oopbot.MainActivity
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.model.ChatLocation
 import io.jeph.oopbot.core.model.FolderDisplay
-
-/** A chat a notification opens: its project folder and session file. */
-internal data class ChatLocation(val cwd: String, val sessionPath: String)
+import io.jeph.oopbot.core.model.InboxEntry
+import io.jeph.oopbot.core.model.InboxReason
+import io.jeph.oopbot.core.platform.AppEntry
 
 /** What OOPBoT's notifications about one chat share: their tag, title and look, and the chat a tap opens. */
 internal object ChatNotification {
@@ -55,7 +55,7 @@ internal object ChatNotification {
   fun builder(context: Context, channel: String, process: AgentProcess, names: FolderDisplay): Notification.Builder {
     val project = names.name(process.cwd)
     val model = process.timeline.state.value.model?.optString("id")?.takeIf { it.isNotBlank() }
-    val open = Intent(context, MainActivity::class.java)
+    val open = AppEntry.mainActivityIntent(context)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     process.sessionFile.value?.let { open.putExtra(EXTRA_CWD, process.cwd).putExtra(EXTRA_SESSION, it) }
     return Notification.Builder(context, channel)

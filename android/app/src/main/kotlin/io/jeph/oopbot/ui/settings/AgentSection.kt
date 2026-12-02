@@ -11,8 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
+import io.jeph.oopbot.app.AppGraph
 import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.termux.TermuxInstall

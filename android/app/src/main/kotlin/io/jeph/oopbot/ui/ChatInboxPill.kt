@@ -66,10 +66,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
-import io.jeph.oopbot.agent.ChatLocation
-import io.jeph.oopbot.agent.InboxEntry
-import io.jeph.oopbot.agent.InboxReason
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
+import io.jeph.oopbot.core.model.ChatLocation
+import io.jeph.oopbot.core.model.InboxEntry
+import io.jeph.oopbot.core.model.InboxReason
 import io.jeph.oopbot.ui.components.HeaderBarHeight
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.theme.OopbotTokens

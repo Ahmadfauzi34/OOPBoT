@@ -35,7 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.host.AuthStatus
 import io.jeph.oopbot.host.ExternalEngineInfo
 import io.jeph.oopbot.host.HostRejected

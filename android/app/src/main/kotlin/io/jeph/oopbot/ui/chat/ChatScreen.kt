@@ -37,7 +37,7 @@ import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.agent.AgentProcessState
 import io.jeph.oopbot.agent.TimelineState
 import io.jeph.oopbot.agent.askingSubagent
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.ui.ShellActions
 import io.jeph.oopbot.ui.TransitionFrame
 import io.jeph.oopbot.ui.components.HeaderBar

@@ -6,11 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
-import io.jeph.oopbot.MainActivity
-import io.jeph.oopbot.core.platform.KeepAliveHandle
-import io.jeph.oopbot.host.HostLauncher
-import io.jeph.oopbot.host.PlaySetup
-import io.jeph.oopbot.host.TermuxBuild
+import io.jeph.oopbot.core.platform.AppEntry
+import io.jeph.oopbot.core.platform.TermuxBuild
 
 /**
  * One-paste Termux preparation. Every part checks before it acts, so pasting a command again after a failure (no
@@ -89,27 +86,20 @@ internal object TermuxSetup {
         "chmod 755 \"$rootBin.tmp\" && mv -f \"$rootBin.tmp\" \"$rootBin\"; } || rm -f \"$rootBin.tmp\"; } && " +
         "mkdir -p ~/.termux && { grep -qx allow-external-apps=true ~/.termux/termux.properties 2>/dev/null " +
         "|| echo allow-external-apps=true >> ~/.termux/termux.properties; } && termux-reload-settings " +
-        "&& echo \"OOPBoT setup done\" && am start -n $packageName/${MainActivity::class.java.name} >/dev/null " +
+        "&& echo \"OOPBoT setup done\" && am start -n $packageName/${AppEntry.MAIN_ACTIVITY_CLASS} >/dev/null " +
         "|| echo \"OOPBoT setup did not finish. Check your internet connection, then paste the command again.\"",
     )
   }
 
   /**
-   * F-Droid: opens Termux on a session that shows Termux's own storage prompt; F-Droid's build only, as it needs
-   * RUN_COMMAND. The broadcast in `termux-setup-storage` only reaches a Termux on screen, so it waits a moment for
-   * Termux to open. Its question about rebuilding an existing `~/storage` stays the user's to answer: Termux empties
-   * that folder, files included. OOPBoT comes back once access is granted, after a minute, or at once on a "no"; the
-   * line it prints is what a user who declined the prompt sees meanwhile. The wait checks shared storage itself, as
-   * the host does.
+   * Shell command run in a foreground F-Droid Termux session to show `termux-setup-storage` and return to OOPBoT once
+   * shared storage is writable (or after a minute / declined prompt).
    */
-  fun requestFDroidStorage(context: Context) {
-    val command = "echo \"OOPBoT: waiting for storage access. Switch back to OOPBoT any time.\"; sleep 1; " +
+  fun fdroidStorageCommand(packageName: String): String =
+    "echo \"OOPBoT: waiting for storage access. Switch back to OOPBoT any time.\"; sleep 1; " +
       "termux-setup-storage && " +
       "for i in $(seq 60); do [ -w \"${'$'}{EXTERNAL_STORAGE:-/sdcard}\" ] && break; sleep 1; done; " +
-      "am start -n ${context.packageName}/${MainActivity::class.java.name} >/dev/null"
-    HostLauncher.runInTerminal(context, "storage", command)
-    TermuxInstall.openTermux(context)
-  }
+      "am start -n $packageName/${AppEntry.MAIN_ACTIVITY_CLASS} >/dev/null"
 
   /**
    * A command that runs [script] with bash, so it works in whichever shell Termux runs, fish included. [script] has
@@ -117,15 +107,6 @@ internal object TermuxSetup {
    * so neither could be written the same way for both.
    */
   fun inBash(script: String): String = "bash -c '$script'"
-
-  /**
-   * The setup command for the installed build. The Play build's carries a fresh single-use pairing token, so ask for
-   * it only when it's about to be copied; [keepAlive] keeps OOPBoT serving its installer while the user is in Termux.
-   */
-  fun command(context: Context, keepAlive: KeepAliveHandle): String = when {
-    TermuxInstall.status(context).isPlay -> PlaySetup.newCommand(context, keepAlive)
-    else -> fdroidCommand(context.packageName, DEFAULT_OOPBOT_VERSION)
-  }
 
   /** Puts [command] on the clipboard and opens Termux so the user can paste it. */
   fun copyAndOpen(context: Context, command: String) {

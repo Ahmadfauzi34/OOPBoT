@@ -1,4 +1,4 @@
-package io.jeph.oopbot.host
+package io.jeph.oopbot.core.platform
 
 /**
  * OOPBoT Dev's names in Termux, apart from the release's (src/release) so both builds can share one Termux: Pi's

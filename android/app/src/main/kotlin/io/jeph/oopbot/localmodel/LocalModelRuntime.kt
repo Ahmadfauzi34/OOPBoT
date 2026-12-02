@@ -5,8 +5,8 @@ import android.content.Context
 import android.content.res.Configuration
 import android.util.Log
 import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.platform.TermuxBuild
 import io.jeph.oopbot.data.Preferences
-import io.jeph.oopbot.host.TermuxBuild
 import io.jeph.oopbot.localmodel.catalog.kind
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope

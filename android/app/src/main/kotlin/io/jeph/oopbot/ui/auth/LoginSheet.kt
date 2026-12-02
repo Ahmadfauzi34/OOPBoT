@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.components.OopbotSheet
 import io.jeph.oopbot.ui.components.PillButton

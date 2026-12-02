@@ -3,12 +3,12 @@ package io.jeph.oopbot.localmodel
 import android.content.Context
 import android.util.Log
 import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.platform.TermuxBuild
 import io.jeph.oopbot.data.AccountRepository
 import io.jeph.oopbot.data.Preferences
 import io.jeph.oopbot.host.HostFailure
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.ModelConfig
-import io.jeph.oopbot.host.TermuxBuild
 import io.jeph.oopbot.localmodel.catalog.ModelStore
 import java.security.SecureRandom
 import java.util.Base64

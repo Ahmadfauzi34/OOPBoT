@@ -33,8 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
-import io.jeph.oopbot.agent.ChatLocation
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
+import io.jeph.oopbot.core.model.ChatLocation
 import io.jeph.oopbot.core.model.OverlapPolicy
 import io.jeph.oopbot.core.model.ScheduleRun
 import io.jeph.oopbot.core.model.ScheduleRunStatus

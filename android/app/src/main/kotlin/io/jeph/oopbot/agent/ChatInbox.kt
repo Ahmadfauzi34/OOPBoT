@@ -1,27 +1,12 @@
 package io.jeph.oopbot.agent
 
+import io.jeph.oopbot.core.model.InboxEntry
+import io.jeph.oopbot.core.model.InboxReason
 import io.jeph.oopbot.data.OopbotDatabase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-
-/** Why a chat is in the [ChatInbox]. */
-internal enum class InboxReason { Finished, Failed, Exited, Waiting }
-
-/**
- * A chat the user hasn't seen since [reason] happened in it at [at] (epoch millis): its [title] and [detail] (the
- * reply, error or question) as they were then, either null when there was none. [asker] names the subagent whose
- * question the chat waits on, set only when no one else could have asked it (see [askingSubagent]).
- */
-internal data class InboxEntry(
-  val location: ChatLocation,
-  val reason: InboxReason,
-  val title: String?,
-  val detail: String?,
-  val at: Long,
-  val asker: String? = null,
-)
 
 /**
  * Chats whose work ended or that wait on a dialog while they were off screen, newest first, one entry per chat. An

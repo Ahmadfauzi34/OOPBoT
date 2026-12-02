@@ -1,9 +1,9 @@
 package io.jeph.oopbot.data
 
 import io.jeph.oopbot.R
-import io.jeph.oopbot.agent.AgentRegistry
-import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.platform.AgentPoolControl
 import io.jeph.oopbot.core.platform.AppStrings
+import io.jeph.oopbot.core.platform.KeepAliveHandle
 import io.jeph.oopbot.host.AuthStatus
 import io.jeph.oopbot.host.ExternalEngineInfo
 import io.jeph.oopbot.host.HostClient
@@ -28,8 +28,8 @@ import org.json.JSONException
  */
 internal class AccountRepository(
   private val hostClient: HostClient,
-  private val registry: AgentRegistry<*>,
-  private val keepAlive: KeepAlive,
+  private val registry: AgentPoolControl,
+  private val keepAlive: KeepAliveHandle,
 ) {
   private val statusState = MutableStateFlow<AuthStatus?>(null)
   private val enginesState = MutableStateFlow<List<ExternalEngineInfo>>(emptyList())

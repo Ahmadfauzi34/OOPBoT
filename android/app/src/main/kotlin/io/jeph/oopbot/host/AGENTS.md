@@ -5,12 +5,13 @@ Manages communication between the Android app and Termux / remote SSH hosts: loc
 
 ## Ownership
 - **Socket Server & Client Coordination:** `HostServer.kt`, `HostClient.kt`, `SessionHost.kt`, `HostChannel.kt`, `HostProtocol.kt`, `HostModels.kt`, `HostFailure.kt`, `HostRejected.kt`, `SharedHost.kt`, `LineReader.kt`.
-- **Termux Launch & Variant Isolation:** `HostLauncher.kt`, `HostResultReceiver.kt`, `TermuxWakeActivity.kt`, `TermuxWaker.kt`, `PlaySetup.kt` (uses `core/platform/KeepAliveHandle` rather than `agent/KeepAlive`), and variant-specific `TermuxBuild.kt` (`src/debug/.../TermuxBuild.kt` & `src/release/.../TermuxBuild.kt`).
+- **Termux Launch & Identity:** `HostLauncher.kt` (`requestFDroidStorage`), `HostResultReceiver.kt`, `TermuxIdentity.kt`, `TermuxWakeActivity.kt`, `TermuxWakeHost.kt`, `TermuxWaker.kt`, `PlaySetup.kt` (`setupCommand`, using `core/platform/KeepAliveHandle`).
 - **Helper Daemon Bridge:** `HelperBridge.kt`, `HelperPairing.kt`, `HelperProtocol.kt`.
 - **Domain RPC Clients & In-Process JNI:** `FileHost.kt`, `FolderBrowser.kt`, `GitHost.kt`, `ModelConfig.kt`, `RemoteModels.kt`, `OopbotBridge.kt`.
 
 ## Local Contracts
-- **Strict Build Isolation (`TermuxBuild`):** Debug (`OOPBoT Dev`) and Release builds MUST keep disjoint `TermuxBuild` names, folder paths, and helper ports (`src/debug/` vs `src/release/`) so both apps can share one Termux install safely.
+- **Strict Build Isolation (`core/platform/TermuxBuild`):** Debug (`OOPBoT Dev`) and Release builds MUST keep disjoint `TermuxBuild` names, folder paths, and helper ports (`src/debug/.../core/platform/TermuxBuild.kt` vs `src/release/.../core/platform/TermuxBuild.kt`) so both apps can share one Termux install safely.
+- **Layer 2 Acyclicity:** `host/` depends strictly one-way on `core/` and `termux/`; never import `(root)` (use `TermuxWakeHost`), `data/`, `agent/`, or `ui/`.
 - **Socket Token & Handshake Integrity:** Every incoming TCP connection to `HostServer` MUST authenticate via the one-time `OOPBOT_TOKEN` handshake (`oopbot_hello`) before dispatching `oopbot_request` / `oopbot_utility_request`. Never bind `HostServer` beyond loopback.
 - **Client Version Enforcement:** `HostClient` version checks (`HostClientVersionGuardTest.kt`) MUST match `src/host/mod.rs` (`check_rpc_expected_version`) so outdated Termux binaries fail fast with an actionable upgrade signal (`fixedInTermux`).
 - **JNI Bridge Contract (`OopbotBridge.kt` <-> `src/ffi.rs`):** Keep `package io.jeph.oopbot.host`, `object OopbotBridge`, and all `@JvmStatic external fun` names/signatures locked to `Java_io_jeph_oopbot_host_OopbotBridge_*` exports in `src/ffi.rs`, and guard `System.loadLibrary("oopbot")` failures via `isAvailable`.

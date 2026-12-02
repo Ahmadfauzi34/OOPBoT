@@ -50,8 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcess
-import io.jeph.oopbot.agent.ChatLocation
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
+import io.jeph.oopbot.core.model.ChatLocation
 import io.jeph.oopbot.core.model.Pane
 import io.jeph.oopbot.ui.chat.ChatScreen
 import io.jeph.oopbot.ui.components.LocalPotsSimmer
@@ -410,10 +410,11 @@ private fun WorkspacePanes(
   onOpenOnboarding: () -> Unit,
   sidebar: @Composable (pane: Pane, onShownInSplit: (() -> Unit)?) -> Unit,
 ) {
-  val graph = LocalContext.current.appGraph
+  val context = LocalContext.current
+  val graph = context.appGraph
   val items = rememberPaneItems()
   // Shared by both panes, so a chat that moves to the other pane keeps its scroll position, parsed replies and draft.
-  val views = graph.chatViews
+  val views = context.uiGraph.chatViews
   LaunchedEffect(views, graph.registry) { views.warmHidden(graph.registry) }
   // Not shown for the frame before a narrowed window closes split screen.
   val split = splitAvailable && items[Pane.Secondary] != null
@@ -471,7 +472,7 @@ private fun WorkspacePaneSlot(
   onOpenOnboarding: () -> Unit,
   sidebar: @Composable (pane: Pane, onShownInSplit: (() -> Unit)?) -> Unit,
 ) {
-  val views = LocalContext.current.appGraph.chatViews
+  val views = LocalContext.current.uiGraph.chatViews
   val panelState = panels[pane]
   val hasOpenPanel by remember(panelState) { derivedStateOf { panelState.targetValue != Panel.Chat } }
   // The session sheet belongs to the pane rather than either of its screens, so it stays open when archiving from

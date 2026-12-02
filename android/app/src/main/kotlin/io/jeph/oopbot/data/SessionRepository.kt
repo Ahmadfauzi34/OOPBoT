@@ -1,8 +1,8 @@
 package io.jeph.oopbot.data
 
 import android.util.Log
-import io.jeph.oopbot.agent.ExtensionWidget
-import io.jeph.oopbot.agent.KeptBySession
+import io.jeph.oopbot.core.model.ExtensionWidget
+import io.jeph.oopbot.core.model.KeptBySession
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.SessionHost
 import io.jeph.oopbot.host.SessionInfo

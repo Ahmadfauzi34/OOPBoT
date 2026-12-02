@@ -1,7 +1,7 @@
-package io.jeph.oopbot.agent
+package io.jeph.oopbot.core.model
 
 /**
- * How long a chat that is neither working nor shown keeps its Pi before [AgentRegistry] parks it. [Never] parks a chat
+ * How long a chat that is neither working nor shown keeps its Pi before `AgentRegistry` parks it. [Never] parks a chat
  * only to make room for another.
  */
 internal enum class IdleStop(val millis: Long?) {

@@ -138,6 +138,12 @@ def main() -> int:
             f"[stale-baseline] Theme root import '{entry}' is gone! Remove it from android/scripts/layering-baseline.json."
         )
 
+    # Rule 7: Full package-graph DAG acyclicity via Tarjan SCC (forbids 3+ node cycles too once baseline is empty).
+    sccs = find_nontrivial_sccs(pkg_edges)
+    if not allowed_cycles:
+        for scc in sccs:
+            errors.append(f"[package-scc-cycle] Non-acyclic package SCC detected: {' -> '.join(scc)}")
+
     if errors:
         print(f"Android layering check FAILED ({len(errors)} violation(s)):", file=sys.stderr)
         for err in errors:
@@ -146,9 +152,48 @@ def main() -> int:
 
     print(
         f"Android layering check PASSED ({file_count} files; "
-        f"core-leaf=0, non-ui->ui=0, pure-components=0, ratchet-cycles={len(observed_cycles)})"
+        f"core-leaf=0, non-ui->ui=0, pure-components=0, ratchet-cycles={len(observed_cycles)}, scc-cycles={len(sccs)})"
     )
     return 0
+
+
+def find_nontrivial_sccs(pkg_edges: dict[str, set[str]]) -> list[list[str]]:
+    """Return sorted strongly connected components with > 1 package node using Tarjan's algorithm."""
+    nodes = sorted(set(pkg_edges.keys()) | {t for targets in pkg_edges.values() for t in targets})
+    index_counter = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    sccs: list[list[str]] = []
+
+    def strongconnect(node: str) -> None:
+        nonlocal index_counter
+        indices[node] = lowlink[node] = index_counter
+        index_counter += 1
+        stack.append(node)
+        on_stack.add(node)
+        for nxt in sorted(pkg_edges.get(node, set())):
+            if nxt not in indices:
+                strongconnect(nxt)
+                lowlink[node] = min(lowlink[node], lowlink[nxt])
+            elif nxt in on_stack:
+                lowlink[node] = min(lowlink[node], indices[nxt])
+        if lowlink[node] == indices[node]:
+            comp: list[str] = []
+            while True:
+                w = stack.pop()
+                on_stack.remove(w)
+                comp.append(w)
+                if w == node:
+                    break
+            if len(comp) > 1:
+                sccs.append(sorted(comp))
+
+    for n in nodes:
+        if n not in indices:
+            strongconnect(n)
+    return sorted(sccs)
 
 
 if __name__ == "__main__":

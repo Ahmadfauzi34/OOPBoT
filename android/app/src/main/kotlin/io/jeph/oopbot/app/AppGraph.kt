@@ -1,4 +1,4 @@
-package io.jeph.oopbot
+package io.jeph.oopbot.app
 
 import android.app.Application
 import android.content.Context
@@ -16,6 +16,7 @@ import io.jeph.oopbot.agent.DialogNotifications
 import io.jeph.oopbot.agent.KeepAlive
 import io.jeph.oopbot.agent.KeepAliveMode
 import io.jeph.oopbot.agent.TurnNotifications
+import io.jeph.oopbot.core.model.FolderDisplay
 import io.jeph.oopbot.core.model.NewScheduledJob
 import io.jeph.oopbot.core.model.SavedLayout
 import io.jeph.oopbot.core.model.SavedTab
@@ -41,13 +42,9 @@ import io.jeph.oopbot.localmodel.LocalModels
 import io.jeph.oopbot.schedule.AgentProcessJobExecutor
 import io.jeph.oopbot.schedule.AlarmScheduler
 import io.jeph.oopbot.schedule.DefaultScheduleProposalHandler
+import io.jeph.oopbot.schedule.ParsedScheduleProposal
 import io.jeph.oopbot.schedule.ScheduleRepository
 import io.jeph.oopbot.schedule.ScheduleRunner
-import io.jeph.oopbot.ui.chat.ChatViews
-import io.jeph.oopbot.ui.files.ExplorerTrees
-import io.jeph.oopbot.ui.git.GitWorkspaces
-import io.jeph.oopbot.ui.schedules.ScheduleFormat
-import io.jeph.oopbot.ui.sidebar.folderNames
 import io.jeph.oopbot.workspace.CommitTabRegistry
 import io.jeph.oopbot.workspace.FileTabRegistry
 import io.jeph.oopbot.workspace.OpenTabs
@@ -55,6 +52,9 @@ import io.jeph.oopbot.workspace.Panes
 import io.jeph.oopbot.workspace.TerminalRegistry
 import io.jeph.oopbot.workspace.WorkspaceLayout
 import java.io.File
+import java.time.ZoneId
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,8 +70,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
-/** The app's long-lived objects, built once by [OopbotApplication]. Reach it with [Context.appGraph]. */
-internal class AppGraph(private val application: Application) {
+/** The app's headless long-lived objects, built once by `OopbotApplication`. Reach it with [Context.appGraph]. */
+internal class AppGraph(
+  private val application: Application,
+  onSessionsDeleted: (Collection<String>) -> Unit = {},
+  private val folderDisplay: (AppGraph) -> FolderDisplay = { FolderDisplay { cwd -> cwd } },
+  scheduleProposalSummaryFormatter: ((ParsedScheduleProposal, Long, ZoneId) -> String)? = null,
+) {
   /** Lives as long as the process; main-thread confined. */
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   val keepAlive = KeepAlive(application)
@@ -84,15 +89,12 @@ internal class AppGraph(private val application: Application) {
   val database = OopbotDatabase.open(application)
   val preferences = Preferences(application, database)
   val remoteHosts = RemoteHosts(hostClient, preferences, RemotePasswords.of(application), keepAlive, scope)
-
-  /** What the chat screens keep of each chat, such as unsent drafts, backed by SQLite across process restarts. */
-  val chatViews = ChatViews(database)
   val sessionRepository = SessionRepository(
     hostClient = hostClient,
     notices = NoticeStore(db = database, dir = File(application.filesDir, "notices")),
     scope = scope,
     db = database,
-    onSessionsDeleted = chatViews::forget,
+    onSessionsDeleted = onSessionsDeleted,
   )
   val sessionArchive = SessionArchive(sessionRepository, preferences, scope)
   private val visibility = AppVisibility(application)
@@ -100,7 +102,7 @@ internal class AppGraph(private val application: Application) {
   /** The chats the user sees: those the panes show while OOPBoT is on screen and nothing covers them. */
   val chatsOnScreen = MutableStateFlow<Set<AgentProcess>>(emptySet())
   val chatInbox = ChatInbox(database)
-  private val turnNotifications = TurnNotifications(application, visibility, chatInbox) { folderNames() }
+  private val turnNotifications = TurnNotifications(application, visibility, chatInbox) { folderDisplay(this) }
   val alarmScheduler = AlarmScheduler(application)
   val scheduleRepository = ScheduleRepository(
     database.schedules,
@@ -113,12 +115,14 @@ internal class AppGraph(private val application: Application) {
 
     override suspend fun deleteJob(jobId: String) = scheduleRepository.deleteJob(jobId)
   }
-  private val scheduleProposalHandler = DefaultScheduleProposalHandler(
-    approver = scheduleProposalApprover,
-    summaryFormatter = { proposal, nowMillis, zone ->
-      ScheduleFormat.formatProposalSummary(proposal, application.resources, nowMillis, zone)
-    },
-  )
+  private val scheduleProposalHandler = if (scheduleProposalSummaryFormatter != null) {
+    DefaultScheduleProposalHandler(
+      approver = scheduleProposalApprover,
+      summaryFormatter = scheduleProposalSummaryFormatter,
+    )
+  } else {
+    DefaultScheduleProposalHandler(approver = scheduleProposalApprover)
+  }
   val registry: AgentRegistry<AgentProcess> =
     AgentRegistry(
       scope,
@@ -155,9 +159,7 @@ internal class AppGraph(private val application: Application) {
   val fileHost = FileHost(hostClient, scope, remoteHosts::isRemote)
   val files = FileTabRegistry(fileHost, tabs)
   val gitHost = GitHost(hostClient, scope)
-  private val explorerCache = ExplorerCache(File(application.cacheDir, "explorer_cache"))
-  val explorerTrees = ExplorerTrees(fileHost, explorerCache, scope)
-  val gitWorkspaces = GitWorkspaces(gitHost, explorerCache, scope)
+  val explorerCache = ExplorerCache(File(application.cacheDir, "explorer_cache"))
   val commits = CommitTabRegistry(gitHost, tabs, preferences.trustedRepositories, scope)
   val layout = WorkspaceLayout(
     tabs = tabs,
@@ -207,7 +209,7 @@ internal class AppGraph(private val application: Application) {
     endLocalModelLeases()
     scope.launch(Dispatchers.IO) { scheduleRepository.ensureInitialized() }
     val dialogNotifications =
-      DialogNotifications(application, registry, chatsOnScreen, visibility, chatInbox) { folderNames() }
+      DialogNotifications(application, registry, chatsOnScreen, visibility, chatInbox) { folderDisplay(this) }
     scope.launch { dialogNotifications.watch() }
     ProcessLifecycleOwner.get().lifecycle.addObserver(
       object : DefaultLifecycleObserver {
@@ -380,6 +382,18 @@ internal class AppGraph(private val application: Application) {
         .collect { session -> session?.let(localModels.runtime::endLease) }
     }
   }
+
+  companion object {
+    private val graphs = Collections.synchronizedMap(WeakHashMap<Application, AppGraph>())
+
+    fun attach(application: Application, graph: AppGraph) {
+      graphs[application] = graph
+    }
+
+    fun of(context: Context): AppGraph = checkNotNull(graphs[context.applicationContext as Application]) {
+      "AppGraph not attached to ${context.applicationContext}"
+    }
+  }
 }
 
-internal val Context.appGraph: AppGraph get() = (applicationContext as OopbotApplication).graph
+internal val Context.appGraph: AppGraph get() = AppGraph.of(this)

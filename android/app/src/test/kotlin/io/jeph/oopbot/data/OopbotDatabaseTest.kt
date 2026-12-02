@@ -1,8 +1,8 @@
 package io.jeph.oopbot.data
 
-import io.jeph.oopbot.agent.ChatLocation
-import io.jeph.oopbot.agent.InboxEntry
-import io.jeph.oopbot.agent.InboxReason
+import io.jeph.oopbot.core.model.ChatLocation
+import io.jeph.oopbot.core.model.InboxEntry
+import io.jeph.oopbot.core.model.InboxReason
 import io.jeph.oopbot.host.SessionInfo
 import java.util.concurrent.Executor
 import org.json.JSONArray

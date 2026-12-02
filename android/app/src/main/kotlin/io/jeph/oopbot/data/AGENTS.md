@@ -20,7 +20,7 @@ Manages durable app state, session indexing, transcript caching, FTS full-text a
 
 ## Work Guidance
 - Mirror every SQL schema or query change with JVM tests against `org.xerial:sqlite-jdbc` via `JdbcSqlDb` and Android framework `SQLiteOpenHelper` via Robolectric (`AndroidSqlDbTest`) under `android/app/src/test/kotlin/io/jeph/oopbot/data/`.
-- `data/` depends one-way on `core/model/` and `host/` (`SessionHost` lives in `host/SessionHost.kt`); do not reintroduce `data <-> host`, `data <-> schedule`, `data <-> localmodel`, or `data <-> workspace` cycles.
+- `data/` sits at Layer 3 and depends strictly one-way on `core/` (`AgentPoolControl`, `KeepAliveHandle`, value models) and `host/` (`SessionHost`, `HostClient`); never import `agent/`, `schedule/`, `localmodel/`, `workspace/`, `ui/`, or `(root)`.
 
 ## Verification
 - `cd android && gradle :app:testDebugUnitTest --tests "io.jeph.oopbot.data.*"`

@@ -1,8 +1,8 @@
 package io.jeph.oopbot.data
 
-import io.jeph.oopbot.agent.AppNotice
-import io.jeph.oopbot.agent.NoticeLevel
-import io.jeph.oopbot.agent.SavedNotice
+import io.jeph.oopbot.core.model.AppNotice
+import io.jeph.oopbot.core.model.NoticeLevel
+import io.jeph.oopbot.core.model.SavedNotice
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit

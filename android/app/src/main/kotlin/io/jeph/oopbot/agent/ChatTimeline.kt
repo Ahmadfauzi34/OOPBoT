@@ -8,6 +8,10 @@ import io.jeph.oopbot.agent.TimelineItem.Thinking
 import io.jeph.oopbot.agent.TimelineItem.ToolCall
 import io.jeph.oopbot.agent.TimelineItem.TurnFooter
 import io.jeph.oopbot.agent.TimelineItem.User
+import io.jeph.oopbot.core.model.AppNotice
+import io.jeph.oopbot.core.model.NoticeLevel
+import io.jeph.oopbot.core.model.SavedNotice
+import io.jeph.oopbot.core.model.typedText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -808,16 +812,6 @@ private fun extensionMessage(message: JSONObject, key: String): TimelineItem.Ext
 
 /** The key prefix of an [ExtensionNotice], followed by the notice's index among the session's notices. */
 private const val NOTICE_KEY = "en"
-
-/** Pi's expansion of `/skill:name args` (its `parseSkillBlock` format): the skill's file wrapped in a tag, then the args. */
-private val SKILL_BLOCK = Regex("""<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n</skill>(?:\n\n([\s\S]+))?""")
-
-/** A user message as typed: an expanded skill shows as its `/skill:name args` command, like Pi's terminal UI. */
-internal fun typedText(text: String): String {
-  val match = SKILL_BLOCK.matchEntire(text) ?: return text
-  val args = match.groupValues[2].trim()
-  return "/skill:${match.groupValues[1]}" + if (args.isEmpty()) "" else " $args"
-}
 
 private fun assistantItems(message: JSONObject, prefix: String, settled: Boolean, timestamp: Long): List<TimelineItem> =
   buildList {

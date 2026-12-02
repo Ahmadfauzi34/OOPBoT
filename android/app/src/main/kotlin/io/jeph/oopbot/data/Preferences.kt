@@ -4,12 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import androidx.core.content.edit
-import io.jeph.oopbot.agent.AgentRegistry
-import io.jeph.oopbot.agent.IdleStop
 import io.jeph.oopbot.core.model.AppTheme
 import io.jeph.oopbot.core.model.BundledExtension
 import io.jeph.oopbot.core.model.ExplorerSort
 import io.jeph.oopbot.core.model.ExplorerTab
+import io.jeph.oopbot.core.model.IdleStop
 import io.jeph.oopbot.core.model.LocalModelSettings
 import io.jeph.oopbot.core.model.SavedLayout
 import io.jeph.oopbot.core.model.SortKey
@@ -17,6 +16,7 @@ import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.core.model.sameFolder
 import io.jeph.oopbot.core.model.savedLayoutOf
 import io.jeph.oopbot.core.model.toJson
+import io.jeph.oopbot.core.platform.AgentPoolControl
 import io.jeph.oopbot.host.GitDiffMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,7 +76,7 @@ internal class Preferences internal constructor(
   private val diffHideWhitespaceState = MutableStateFlow(prefs.getBoolean(DIFF_HIDE_WHITESPACE, false))
   private val commitsCollapsedState = MutableStateFlow(prefs.getBoolean(COMMITS_COLLAPSED, true))
   private val maxRunningChatsState = MutableStateFlow(
-    prefs.getInt(MAX_RUNNING_CHATS, AgentRegistry.DEFAULT_MAX_RUNNING).coerceIn(AgentRegistry.RUNNING_LIMITS),
+    prefs.getInt(MAX_RUNNING_CHATS, AgentPoolControl.DEFAULT_MAX_RUNNING).coerceIn(AgentPoolControl.RUNNING_LIMITS),
   )
   private val idleStopState = prefs.getString(IDLE_STOP, null).let { name ->
     MutableStateFlow(IdleStop.entries.firstOrNull { it.name == name } ?: IdleStop.Default)
@@ -166,7 +166,7 @@ internal class Preferences internal constructor(
   /** Whether the Changes tab's Commits section is folded; Paseo starts it folded. */
   val commitsCollapsed: StateFlow<Boolean> = commitsCollapsedState.asStateFlow()
 
-  /** How many chats may have Pi running at once, within [AgentRegistry.RUNNING_LIMITS]. */
+  /** How many chats may have Pi running at once, within [AgentPoolControl.RUNNING_LIMITS]. */
   val maxRunningChats: StateFlow<Int> = maxRunningChatsState.asStateFlow()
 
   /** Whether chats that finish or wait on a dialog off screen show in the pill under the header bar. */
@@ -372,9 +372,9 @@ internal class Preferences internal constructor(
     commitsCollapsedState.value = collapsed
   }
 
-  /** Sets [maxRunningChats], kept within [AgentRegistry.RUNNING_LIMITS]. */
+  /** Sets [maxRunningChats], kept within [AgentPoolControl.RUNNING_LIMITS]. */
   fun setMaxRunningChats(limit: Int) {
-    val allowed = limit.coerceIn(AgentRegistry.RUNNING_LIMITS)
+    val allowed = limit.coerceIn(AgentPoolControl.RUNNING_LIMITS)
     prefs.edit { putInt(MAX_RUNNING_CHATS, allowed) }
     maxRunningChatsState.value = allowed
   }

@@ -3,8 +3,8 @@ package io.jeph.oopbot.ui.theme
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
-import io.jeph.oopbot.MainActivity
 import io.jeph.oopbot.core.model.AppTheme
+import io.jeph.oopbot.core.platform.AppEntry
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -23,7 +23,7 @@ internal object LauncherIcon {
     val shown = entry(theme)
     // The new entry is enabled before the others go, so the app is never left without one.
     for (entry in Entry.entries.sortedByDescending { it == shown }) {
-      val component = ComponentName(context, "$PACKAGE.${entry.alias}")
+      val component = ComponentName(context, "${AppEntry.BASE_PACKAGE}.${entry.alias}")
       val wanted = when {
         entry == shown && entry.enabledByDefault -> PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
         entry == shown -> PackageManager.COMPONENT_ENABLED_STATE_ENABLED
@@ -52,7 +52,4 @@ internal object LauncherIcon {
     Stone("LauncherStone"),
     Obsidian("LauncherObsidian"),
   }
-
-  /** The aliases' class names sit in the source package, which the debug build's package name doesn't match. */
-  private val PACKAGE = MainActivity::class.java.name.substringBeforeLast('.')
 }

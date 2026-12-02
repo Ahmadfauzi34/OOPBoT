@@ -26,7 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.ChatTimeline
 import io.jeph.oopbot.agent.TimelineItem
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.theme.OopbotTokens

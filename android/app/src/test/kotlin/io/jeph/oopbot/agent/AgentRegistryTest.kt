@@ -1,5 +1,6 @@
 package io.jeph.oopbot.agent
 
+import io.jeph.oopbot.core.model.IdleStop
 import io.jeph.oopbot.core.model.Pane
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

@@ -1,7 +1,9 @@
 package io.jeph.oopbot.agent
 
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.model.IdleStop
 import io.jeph.oopbot.core.model.Pane
+import io.jeph.oopbot.core.platform.AgentPoolControl
 import io.jeph.oopbot.core.platform.AppStrings
 import java.util.IdentityHashMap
 import java.util.UUID
@@ -123,7 +125,7 @@ internal class AgentRegistry<P : ManagedProcess>(
   private val idleParkMillis: Flow<Long?> = flowOf(IdleStop.Default.millis),
   private val onWorkEnded: (P) -> Unit = {},
   private val factory: (cwd: String, sessionPath: String?, options: ProcessLaunchOptions) -> P,
-) {
+) : AgentPoolControl {
   private class Entry(var lastShown: Long) {
     var watcher: Job? = null
   }
@@ -231,7 +233,7 @@ internal class AgentRegistry<P : ManagedProcess>(
    * Applies changed Pi configuration to every idle process: shown ones are reloaded; hidden ones are parked, since
    * they restart with the new configuration when shown. Processes that hold their Pi are untouched.
    */
-  fun reloadIdle() {
+  override fun reloadIdle() {
     for (process in processState.value.values.toList()) {
       if (process.holdsPi.value) continue
       if (paneOf(process) != null) reload(process) else park(process)
@@ -253,7 +255,7 @@ internal class AgentRegistry<P : ManagedProcess>(
    * Ends every chat's Pi so its configuration can be replaced, aborting working chats first. Hidden chats are parked;
    * shown ones keep their history on screen until [restartShown] starts their Pi again.
    */
-  suspend fun stopAll() {
+  override suspend fun stopAll() {
     for (process in processState.value.values.toList()) {
       if (process.busy.value) {
         try {
@@ -267,7 +269,7 @@ internal class AgentRegistry<P : ManagedProcess>(
   }
 
   /** Starts Pi again for every chat a pane shows, after [stopAll]. */
-  fun restartShown() {
+  override fun restartShown() {
     for (process in shownState.value.values) process.restart()
   }
 
@@ -390,8 +392,8 @@ internal class AgentRegistry<P : ManagedProcess>(
 
   companion object {
     /** The choices for [maxRunning]; at least two, so split screen can show a chat in each pane. */
-    val RUNNING_LIMITS = 2..16
-    const val DEFAULT_MAX_RUNNING = 6
+    val RUNNING_LIMITS = AgentPoolControl.RUNNING_LIMITS
+    const val DEFAULT_MAX_RUNNING = AgentPoolControl.DEFAULT_MAX_RUNNING
     const val MAX_PARKED = 12
   }
 }

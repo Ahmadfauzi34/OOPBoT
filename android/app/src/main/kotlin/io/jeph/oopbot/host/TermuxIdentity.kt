@@ -1,9 +1,8 @@
-package io.jeph.oopbot.termux
+package io.jeph.oopbot.host
 
 import android.content.Context
 import androidx.core.content.edit
-import io.jeph.oopbot.host.HelperPairing
-import io.jeph.oopbot.host.HostFailure
+import io.jeph.oopbot.termux.TermuxInstall
 
 /**
  * Remembers which installation of Termux OOPBoT last reached, to notice when Termux was reinstalled or swapped between

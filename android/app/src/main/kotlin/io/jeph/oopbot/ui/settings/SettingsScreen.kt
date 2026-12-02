@@ -34,9 +34,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.AppGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.core.model.BundledExtension
 import io.jeph.oopbot.data.AccountRepository
 import io.jeph.oopbot.data.PiExtensionUpdate

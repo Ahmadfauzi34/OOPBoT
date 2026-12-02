@@ -3,7 +3,6 @@ package io.jeph.oopbot.host
 import android.content.Context
 import android.util.Log
 import io.jeph.oopbot.core.model.BundledExtension
-import io.jeph.oopbot.termux.TermuxIdentity
 import io.jeph.oopbot.termux.TermuxSetup
 import java.io.IOException
 import java.util.Base64

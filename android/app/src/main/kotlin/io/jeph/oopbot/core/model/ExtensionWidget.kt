@@ -1,4 +1,4 @@
-package io.jeph.oopbot.agent
+package io.jeph.oopbot.core.model
 
 import androidx.compose.runtime.Immutable
 import org.json.JSONObject

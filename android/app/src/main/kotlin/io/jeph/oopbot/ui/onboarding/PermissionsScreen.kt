@@ -22,8 +22,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.host.HostFailure
+import io.jeph.oopbot.host.HostLauncher
 import io.jeph.oopbot.termux.TermuxInstall
 import io.jeph.oopbot.termux.TermuxSetup
 import io.jeph.oopbot.ui.components.HeaderBar
@@ -97,7 +98,7 @@ internal fun rememberSetupActions(
         if (state.storageInSettings) {
           TermuxInstall.openTermuxFilesAccess(context)
         } else {
-          TermuxSetup.requestFDroidStorage(context)
+          HostLauncher.requestFDroidStorage(context)
           SetupProgress.markStoragePromptShown()
         }
       }

@@ -41,9 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.jeph.oopbot.R
-import io.jeph.oopbot.agent.NoticeLevel
 import io.jeph.oopbot.agent.TimelineItem
 import io.jeph.oopbot.agent.text
+import io.jeph.oopbot.core.model.NoticeLevel
 import io.jeph.oopbot.ui.components.CapsLabel
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.components.MarkdownCache

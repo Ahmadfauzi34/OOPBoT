@@ -1,5 +1,8 @@
 package io.jeph.oopbot.agent
 
+import io.jeph.oopbot.core.model.ChatLocation
+import io.jeph.oopbot.core.model.InboxEntry
+import io.jeph.oopbot.core.model.InboxReason
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

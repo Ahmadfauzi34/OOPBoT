@@ -6,9 +6,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.R
-import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.app.AppGraph
+import io.jeph.oopbot.app.appGraph
 import io.jeph.oopbot.core.model.FolderDisplay
 import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.core.platform.AppStrings

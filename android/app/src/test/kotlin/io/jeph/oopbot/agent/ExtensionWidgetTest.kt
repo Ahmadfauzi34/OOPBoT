@@ -1,5 +1,7 @@
 package io.jeph.oopbot.agent
 
+import io.jeph.oopbot.core.model.ExtensionWidget
+import io.jeph.oopbot.core.model.withWidget
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
