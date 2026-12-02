@@ -3,7 +3,7 @@ package io.jeph.oopbot.agent
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import io.jeph.oopbot.AppStrings
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.data.NoticeStore
 import io.jeph.oopbot.data.PasswordCipher
 import io.jeph.oopbot.data.Preferences

@@ -1,0 +1,33 @@
+{
+  "_comment": "Monotonic architecture ratchet for android/scripts/check-layering.py. Entries may only be REMOVED as Phase 2/3 decouple remaining packages toward a 0-cycle DAG.",
+  "allowed_mutual_cycles": [
+    ["(root)", "agent"],
+    ["(root)", "host"],
+    ["(root)", "schedule"],
+    ["(root)", "ui"],
+    ["agent", "data"],
+    ["agent", "host"],
+    ["agent", "schedule"],
+    ["agent", "workspace"],
+    ["data", "host"],
+    ["data", "localmodel"],
+    ["data", "schedule"],
+    ["data", "workspace"],
+    ["files", "workspace"],
+    ["git", "workspace"],
+    ["host", "termux"],
+    ["terminal", "workspace"]
+  ],
+  "allowed_non_ui_root_imports": [
+    "agent/AgentService.kt -> MainActivity",
+    "agent/AgentService.kt -> appGraph",
+    "agent/ChatNotification.kt -> MainActivity",
+    "agent/StandbyBootReceiver.kt -> appGraph",
+    "host/TermuxWaker.kt -> appGraph",
+    "schedule/ScheduleAlarmReceiver.kt -> appGraph",
+    "termux/TermuxSetup.kt -> MainActivity"
+  ],
+  "allowed_theme_root_imports": [
+    "ui/theme/LauncherIcon.kt -> MainActivity"
+  ]
+}

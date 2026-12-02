@@ -47,6 +47,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.core.model.ExplorerSort
+import io.jeph.oopbot.core.model.ExplorerTab
+import io.jeph.oopbot.core.model.SortKey
 import io.jeph.oopbot.data.folderKey
 import io.jeph.oopbot.host.GitCommit
 import io.jeph.oopbot.ui.components.HeaderButton
@@ -54,7 +57,6 @@ import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.components.RoundIconButton
 import io.jeph.oopbot.ui.components.SnackbarStackState
 import io.jeph.oopbot.ui.git.ChangesContent
-import io.jeph.oopbot.ui.git.ExplorerTab
 import io.jeph.oopbot.ui.git.GitLoss
 import io.jeph.oopbot.ui.git.GitWorkspace
 import io.jeph.oopbot.ui.git.TrustPrompt

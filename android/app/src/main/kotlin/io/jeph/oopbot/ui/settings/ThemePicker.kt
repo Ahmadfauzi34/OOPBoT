@@ -28,12 +28,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.model.AppTheme
 import io.jeph.oopbot.ui.components.EvenRows
-import io.jeph.oopbot.ui.theme.AppTheme
 import io.jeph.oopbot.ui.theme.OopbotColors
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.PorcelainColors
 import io.jeph.oopbot.ui.theme.StoneColors
+import io.jeph.oopbot.ui.theme.colors
 import io.jeph.oopbot.ui.theme.oopbotColors
 
 /** The Theme setting: the themes in even rows, each a small chat drawn in its colours over its name. */

@@ -80,6 +80,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-robolectric-m2-
 
+      - name: Verify Android package layering
+        working-directory: android
+        run: python3 scripts/check-layering.py
+
       - name: Run Android ktlint, detekt & JVM unit tests
         working-directory: android
         env:

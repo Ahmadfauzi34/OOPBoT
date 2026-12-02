@@ -40,6 +40,7 @@ import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.components.StatusDot
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
+import io.jeph.oopbot.ui.theme.pathTextStyle
 
 /**
  * The folder picker's machine row: the machine it browses, [host] or the phone when null, with a remote host's

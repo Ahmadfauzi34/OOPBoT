@@ -2,30 +2,27 @@ package io.jeph.oopbot.git
 
 import io.jeph.oopbot.data.folderKey
 import io.jeph.oopbot.host.GitCommit
+import io.jeph.oopbot.host.GitDiff
 import io.jeph.oopbot.host.GitErrorCode
 import io.jeph.oopbot.host.GitHost
 import io.jeph.oopbot.host.GitReply
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.RemoteFailure
-import io.jeph.oopbot.ui.git.DiffDocument
 import io.jeph.oopbot.workspace.OpenTabs
 import io.jeph.oopbot.workspace.Pane
 import io.jeph.oopbot.workspace.WorkspaceTab
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal sealed interface CommitDiffState {
   data object Loading : CommitDiffState
 
   /** The diff as git gave it with whitespace changes left out or not, as [ignoreWhitespace] says. */
-  class Loaded(val ignoreWhitespace: Boolean, val document: DiffDocument) : CommitDiffState
+  class Loaded(val ignoreWhitespace: Boolean, val diff: GitDiff) : CommitDiffState
 
   /** Git can't find the commit any more. */
   data object NotFound : CommitDiffState
@@ -69,11 +66,7 @@ internal class CommitTab(val id: Int, val cwd: String, val commit: GitCommit, pr
         CommitDiffState.Failed(reply.message, reply.remote)
       }
 
-      is GitReply.Loaded -> {
-        val previous = (shown as? CommitDiffState.Loaded)?.document
-        val document = withContext(Dispatchers.Default) { DiffDocument.build(reply.value, previous) }
-        CommitDiffState.Loaded(ignoreWhitespace, document)
-      }
+      is GitReply.Loaded -> CommitDiffState.Loaded(ignoreWhitespace, reply.value)
     }
   }
 }

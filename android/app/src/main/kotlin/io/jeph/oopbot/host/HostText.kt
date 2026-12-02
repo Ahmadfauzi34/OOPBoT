@@ -5,8 +5,8 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.platform.AppStrings
 import org.json.JSONObject
 
 /**

@@ -55,10 +55,10 @@ import io.jeph.oopbot.ui.components.SnackbarStackOverlay
 import io.jeph.oopbot.ui.components.SnackbarStackState
 import io.jeph.oopbot.ui.components.SwipeAway
 import io.jeph.oopbot.ui.components.scrollFades
-import io.jeph.oopbot.ui.sidebar.pathTextStyle
 import io.jeph.oopbot.ui.sidebar.rememberFolderNames
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
+import io.jeph.oopbot.ui.theme.pathTextStyle
 import io.jeph.oopbot.workspace.Pane
 import io.jeph.oopbot.workspace.WorkspaceTab
 

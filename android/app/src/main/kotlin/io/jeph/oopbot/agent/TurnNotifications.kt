@@ -6,7 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import io.jeph.oopbot.R
-import io.jeph.oopbot.ui.sidebar.FolderNames
+import io.jeph.oopbot.core.model.FolderDisplay
 
 /**
  * Tells the user a chat's work ended while the chat was off screen: in the [inbox] always, and while OOPBoT is in the
@@ -18,7 +18,7 @@ internal class TurnNotifications(
   application: Application,
   private val visibility: AppVisibility,
   private val inbox: ChatInbox,
-  private val names: () -> FolderNames,
+  private val names: () -> FolderDisplay,
 ) {
   private val context: Context = application
   private val manager = context.getSystemService(NotificationManager::class.java)

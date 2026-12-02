@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import io.jeph.oopbot.core.model.ExplorerSort
 import io.jeph.oopbot.data.ExplorerCache
 import io.jeph.oopbot.data.FileTreeSnapshot
 import io.jeph.oopbot.host.FileEntry

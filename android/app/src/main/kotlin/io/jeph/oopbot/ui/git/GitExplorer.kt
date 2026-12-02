@@ -1,13 +1,11 @@
 package io.jeph.oopbot.ui.git
 
+import io.jeph.oopbot.core.model.ExplorerTab
 import io.jeph.oopbot.host.GitChanges
 import io.jeph.oopbot.host.GitDetection
 import io.jeph.oopbot.host.GitDiffMode
 import java.math.BigDecimal
 import java.math.RoundingMode
-
-/** The Explorer panel's tabs, Changes first as in Paseo. */
-internal enum class ExplorerTab { Changes, Files }
 
 /**
  * The tab the Explorer shows: the [remembered] one, Changes when there's none, except that Files shows while Changes

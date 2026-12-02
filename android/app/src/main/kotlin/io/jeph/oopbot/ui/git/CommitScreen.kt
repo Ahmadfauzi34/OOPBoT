@@ -24,6 +24,7 @@ import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.appGraph
 import io.jeph.oopbot.git.CommitDiffState
 import io.jeph.oopbot.git.CommitTab
+import io.jeph.oopbot.host.GitDiff
 import io.jeph.oopbot.ui.components.OopbotSheet
 import io.jeph.oopbot.ui.components.SheetRow
 import io.jeph.oopbot.ui.remote.AutoReconnect
@@ -37,7 +38,9 @@ import io.jeph.oopbot.ui.workspace.PaneHeader
 import io.jeph.oopbot.ui.workspace.PublishTabActions
 import io.jeph.oopbot.ui.workspace.TabAction
 import io.jeph.oopbot.workspace.WorkspaceTab
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * One open commit in a pane: the pane's header with the commit's title and the commit's actions, which acts through
@@ -79,13 +82,14 @@ internal fun CommitScreen(commit: CommitTab, controls: PaneControls, modifier: M
 
   Column(modifier = modifier.fillMaxSize().background(oopbotColors.surface0)) {
     PaneHeader(title = commit.title, cwd = commit.cwd, controls = controls)
-    CommitBody(state, wrapLines, list, connect, Modifier.weight(1f))
+    CommitBody(commit.id, state, wrapLines, list, connect, Modifier.weight(1f))
   }
 }
 
 /** What the commit changed, or a note in its place; an error only connecting the remote host fixes offers [onConnect]. */
 @Composable
 private fun CommitBody(
+  commitKey: Int,
   state: CommitDiffState,
   wrapLines: Boolean,
   list: LazyListState,
@@ -103,23 +107,42 @@ private fun CommitBody(
       onConnect = onConnect?.takeIf { state.remote?.needsConnect == true },
     )
 
-    is CommitDiffState.Loaded -> when {
-      state.document.tooLarge -> DiffTooLarge(modifier)
+    is CommitDiffState.Loaded -> CommitDiffContent(commitKey, state.diff, wrapLines, list, modifier)
+  }
+}
 
-      state.document.sections.isEmpty() -> DiffNote(stringResource(R.string.git_empty), modifier)
+@Composable
+private fun CommitDiffContent(
+  commitKey: Int,
+  diff: GitDiff,
+  wrapLines: Boolean,
+  list: LazyListState,
+  modifier: Modifier,
+) {
+  var document by remember(commitKey) { mutableStateOf<DiffDocument?>(null) }
+  LaunchedEffect(commitKey, diff) {
+    val previous = document
+    document = withContext(Dispatchers.Default) { DiffDocument.build(diff, previous) }
+  }
+  val shown = document
+  when {
+    shown == null -> DiffNote(text = null, modifier = modifier, loading = true)
 
-      else -> DiffView(
-        document = state.document,
-        wrapLines = wrapLines,
-        collapsed = emptySet(),
-        onToggle = null,
-        state = list,
-        modifier = modifier,
-        contentPadding = PaddingValues(
-          bottom = OopbotTokens.Spacing.s16 + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-        ),
-      )
-    }
+    shown.tooLarge -> DiffTooLarge(modifier)
+
+    shown.sections.isEmpty() -> DiffNote(stringResource(R.string.git_empty), modifier)
+
+    else -> DiffView(
+      document = shown,
+      wrapLines = wrapLines,
+      collapsed = emptySet(),
+      onToggle = null,
+      state = list,
+      modifier = modifier,
+      contentPadding = PaddingValues(
+        bottom = OopbotTokens.Spacing.s16 + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+      ),
+    )
   }
 }
 

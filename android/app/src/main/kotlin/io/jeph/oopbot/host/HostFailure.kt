@@ -1,8 +1,8 @@
 package io.jeph.oopbot.host
 
 import androidx.annotation.StringRes
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.termux.TermuxSetup
 import java.io.IOException
 

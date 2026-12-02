@@ -17,7 +17,7 @@ Place every UI file strictly in its matching feature folder:
 - **Design Tokens (`ui/theme/`):** `AppTheme.kt`, `OopbotTheme.kt`, `OopbotColors.kt`, `OopbotTokens.kt`, `OopbotFonts.kt`, `LauncherIcon.kt`.
 
 ## Local Contracts
-- **Strict UI / Business Separation:** Composables under `ui/` MUST NOT manage sockets, file I/O, or RPC transport directly; delegate actions and observe state from `AppGraph` repositories (`agent/`, `host/`, `data/`, `workspace/`).
+- **Strict UI / Business Separation:** Composables under `ui/` MUST NOT manage sockets, file I/O, or RPC transport directly; delegate actions and observe state from `AppGraph` repositories (`agent/`, `host/`, `data/`, `workspace/`). Non-UI packages MUST NEVER import `ui/*`, and `ui/components/` + `ui/theme/` MUST remain pure design-system packages free of feature screen or domain imports (enforced by `android/scripts/check-layering.py`).
 - **Compose Draw & Allocation Performance:**
   - Prefer `Modifier.drawWithCache` over `drawBehind` / `drawWithContent` whenever creating `Brush`, gradient shaders, `Path`, or `Paint` objects per frame.
   - Reuse `Path` buffers via `Path.rewind()` instead of `reset()` on animated shapes (`SimmeringPot.kt`).

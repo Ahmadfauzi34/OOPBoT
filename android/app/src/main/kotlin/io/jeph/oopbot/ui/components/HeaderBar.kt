@@ -35,10 +35,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.jeph.oopbot.R
-import io.jeph.oopbot.ui.sidebar.pathTextStyle
 import io.jeph.oopbot.ui.theme.OopbotFonts
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
+import io.jeph.oopbot.ui.theme.pathTextStyle
 
 /** The size of [HeaderBar]'s buttons. */
 val HeaderButtonSize = 36.dp

@@ -8,12 +8,12 @@ import androidx.test.core.app.ApplicationProvider
 import io.jeph.oopbot.agent.ChatLocation
 import io.jeph.oopbot.agent.InboxEntry
 import io.jeph.oopbot.agent.InboxReason
+import io.jeph.oopbot.core.model.ExplorerTab
 import io.jeph.oopbot.host.GitDiffMode
 import io.jeph.oopbot.host.SessionInfo
 import io.jeph.oopbot.schedule.ScheduleRunStatus
 import io.jeph.oopbot.schedule.ScheduleSpec
 import io.jeph.oopbot.schedule.ScheduledJob
-import io.jeph.oopbot.ui.git.ExplorerTab
 import java.util.UUID
 import java.util.concurrent.Executor
 import org.junit.After

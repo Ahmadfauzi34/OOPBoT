@@ -1,7 +1,7 @@
 package io.jeph.oopbot.agent
 
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.host.HostRejected
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap

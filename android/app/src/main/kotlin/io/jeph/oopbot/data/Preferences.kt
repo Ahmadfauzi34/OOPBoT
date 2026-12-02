@@ -6,12 +6,12 @@ import android.os.Build
 import androidx.core.content.edit
 import io.jeph.oopbot.agent.AgentRegistry
 import io.jeph.oopbot.agent.IdleStop
+import io.jeph.oopbot.core.model.AppTheme
+import io.jeph.oopbot.core.model.ExplorerSort
+import io.jeph.oopbot.core.model.ExplorerTab
+import io.jeph.oopbot.core.model.SortKey
 import io.jeph.oopbot.host.GitDiffMode
 import io.jeph.oopbot.localmodel.catalog.LocalModelSettings
-import io.jeph.oopbot.ui.files.ExplorerSort
-import io.jeph.oopbot.ui.files.SortKey
-import io.jeph.oopbot.ui.git.ExplorerTab
-import io.jeph.oopbot.ui.theme.AppTheme
 import io.jeph.oopbot.workspace.SavedLayout
 import io.jeph.oopbot.workspace.savedLayoutOf
 import io.jeph.oopbot.workspace.toJson

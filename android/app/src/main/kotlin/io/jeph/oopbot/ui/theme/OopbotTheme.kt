@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
+import io.jeph.oopbot.core.model.AppTheme
 
 val LocalOopbotColors = staticCompositionLocalOf { StoneColors }
 

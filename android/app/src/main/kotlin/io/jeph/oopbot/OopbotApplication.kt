@@ -2,6 +2,7 @@ package io.jeph.oopbot
 
 import android.app.Application
 import io.jeph.oopbot.agent.StandbyBootReceiver
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.schedule.ScheduleAlarmReceiver
 import io.jeph.oopbot.ui.theme.LauncherIcon
 import io.jeph.oopbot.ui.theme.OopbotFonts

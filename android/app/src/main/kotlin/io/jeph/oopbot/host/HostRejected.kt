@@ -1,7 +1,7 @@
 package io.jeph.oopbot.host
 
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.platform.AppStrings
 import org.json.JSONObject
 
 /**
