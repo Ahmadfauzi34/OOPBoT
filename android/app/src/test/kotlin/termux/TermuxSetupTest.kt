@@ -26,6 +26,9 @@ class TermuxSetupTest {
     }
     assertTrue(TermuxSetup.INTERNET_PACKAGES.contains("ripgrep"))
     assertTrue(cmd.contains("ripgrep:rg"))
+    assertFalse("Termux setup must never force global pkg upgrade", cmd.contains("pkg upgrade"))
+    assertTrue(cmd.contains("pkg update"))
+    assertTrue(cmd.contains("pkg install -y \$m"))
     assertTrue(cmd.contains("aria2c -x 8 -s 8 -k 1M"))
     assertTrue(cmd.contains("curl -fsSL -m 120"))
     assertRunsInAnyShell(cmd)
