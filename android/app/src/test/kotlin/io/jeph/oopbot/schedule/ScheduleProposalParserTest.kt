@@ -1,5 +1,8 @@
 package io.jeph.oopbot.schedule
 
+import io.jeph.oopbot.core.model.MisfirePolicy
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.ScheduleSpec
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.json.JSONObject

@@ -46,8 +46,6 @@ import io.github.sagernet.libghostty.compose.GhosttyTerminalState
 import io.github.sagernet.libghostty.compose.rememberGhosttyTerminalState
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
-import io.jeph.oopbot.terminal.TerminalSession
-import io.jeph.oopbot.terminal.TerminalState
 import io.jeph.oopbot.ui.components.PillButton
 import io.jeph.oopbot.ui.components.PillTone
 import io.jeph.oopbot.ui.remote.AutoReconnect
@@ -60,6 +58,8 @@ import io.jeph.oopbot.ui.workspace.PaneControls
 import io.jeph.oopbot.ui.workspace.PaneHeader
 import io.jeph.oopbot.ui.workspace.PublishTabActions
 import io.jeph.oopbot.ui.workspace.TabAction
+import io.jeph.oopbot.workspace.TerminalSession
+import io.jeph.oopbot.workspace.TerminalState
 import io.jeph.oopbot.workspace.WorkspaceTab
 
 /**

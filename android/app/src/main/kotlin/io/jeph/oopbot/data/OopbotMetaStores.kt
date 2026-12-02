@@ -5,6 +5,7 @@ import io.jeph.oopbot.agent.AppNotice
 import io.jeph.oopbot.agent.NoticeLevel
 import io.jeph.oopbot.agent.SavedNotice
 import io.jeph.oopbot.core.model.ExplorerTab
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.host.GitDiffMode
 
 internal data class LegacyPrefsData(

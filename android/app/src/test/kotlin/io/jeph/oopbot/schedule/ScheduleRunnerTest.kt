@@ -2,6 +2,10 @@ package io.jeph.oopbot.schedule
 
 import io.jeph.oopbot.agent.KeepAlive
 import io.jeph.oopbot.agent.KeepAliveMode
+import io.jeph.oopbot.core.model.NewScheduledJob
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduleSpec
 import io.jeph.oopbot.data.JdbcSqlDb
 import io.jeph.oopbot.data.ScheduleDbStore
 import java.util.concurrent.CopyOnWriteArrayList

@@ -1,5 +1,11 @@
 package io.jeph.oopbot.workspace
 
+import io.jeph.oopbot.core.model.Pane
+import io.jeph.oopbot.core.model.SavedLayout
+import io.jeph.oopbot.core.model.SavedPaneItem
+import io.jeph.oopbot.core.model.SavedTab
+import io.jeph.oopbot.core.model.savedLayoutOf
+import io.jeph.oopbot.core.model.toJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

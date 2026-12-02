@@ -32,9 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.jeph.oopbot.R
-import io.jeph.oopbot.schedule.MisfirePolicy
-import io.jeph.oopbot.schedule.OverlapPolicy
-import io.jeph.oopbot.schedule.ScheduleKind
+import io.jeph.oopbot.core.model.MisfirePolicy
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.ScheduleKind
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.settings.SegmentedControl
 import io.jeph.oopbot.ui.settings.SettingsCaption

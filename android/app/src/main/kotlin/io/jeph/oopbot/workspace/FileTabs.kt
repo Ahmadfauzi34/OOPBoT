@@ -1,16 +1,14 @@
-package io.jeph.oopbot.files
+package io.jeph.oopbot.workspace
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import io.jeph.oopbot.data.folderKey
+import io.jeph.oopbot.core.model.Pane
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.host.FileContent
 import io.jeph.oopbot.host.FileError
 import io.jeph.oopbot.host.FileHost
 import io.jeph.oopbot.host.HostRejected
-import io.jeph.oopbot.workspace.OpenTabs
-import io.jeph.oopbot.workspace.Pane
-import io.jeph.oopbot.workspace.WorkspaceTab
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

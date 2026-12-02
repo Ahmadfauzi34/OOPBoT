@@ -49,8 +49,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.core.model.Pane
+import io.jeph.oopbot.core.model.sameFolder
 import io.jeph.oopbot.data.Workspace
-import io.jeph.oopbot.data.sameFolder
 import io.jeph.oopbot.data.workspaces
 import io.jeph.oopbot.ui.ShellActions
 import io.jeph.oopbot.ui.chat.ConfirmDialog
@@ -66,7 +67,6 @@ import io.jeph.oopbot.ui.files.sidebarHighlight
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
 import io.jeph.oopbot.ui.workspace.rememberPaneItems
-import io.jeph.oopbot.workspace.Pane
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 

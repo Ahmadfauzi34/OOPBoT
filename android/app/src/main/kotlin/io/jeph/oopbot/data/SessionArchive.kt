@@ -1,5 +1,6 @@
 package io.jeph.oopbot.data
 
+import io.jeph.oopbot.core.model.sameFolder
 import io.jeph.oopbot.host.SessionInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted

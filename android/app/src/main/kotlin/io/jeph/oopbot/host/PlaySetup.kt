@@ -1,7 +1,7 @@
 package io.jeph.oopbot.host
 
 import android.content.Context
-import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.platform.KeepAliveHandle
 import io.jeph.oopbot.termux.TermuxSetup
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -37,7 +37,7 @@ internal object PlaySetup {
    * the user is in Termux, Android would freeze OOPBoT and stall the installer's downloads, so [keepAlive] holds
    * OOPBoT in the foreground until a helper pairs or the session expires.
    */
-  fun newCommand(context: Context, keepAlive: KeepAlive): String {
+  fun newCommand(context: Context, keepAlive: KeepAliveHandle): String {
     val app = context.applicationContext
     val session = SetupSession.create(
       read = { HelperAssets.read(app, it) },

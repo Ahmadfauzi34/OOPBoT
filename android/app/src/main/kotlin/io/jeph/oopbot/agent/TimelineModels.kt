@@ -1,6 +1,7 @@
 package io.jeph.oopbot.agent
 
 import androidx.compose.runtime.Immutable
+import io.jeph.oopbot.core.model.ScheduleProposalUi
 import org.json.JSONObject
 
 /** Everything the chat screen renders for one Pi process. [model] is Pi's model JSON (`provider`, `id`, `input`). */
@@ -214,25 +215,6 @@ data class SavedNotice(
 )
 
 enum class ToolStatus { Pending, Running, Done }
-
-/**
- * Compose-stable schedule proposal details carried by an [ExtensionUiRequest] (`method = "schedule_proposal"`).
- */
-@Immutable
-data class ScheduleProposalUi(
-  val name: String,
-  val cwd: String,
-  val prompt: String,
-  val kind: String,
-  val everyMinutes: Int?,
-  val cronExpression: String?,
-  val onceTriggerAtMillis: Long?,
-  val timezone: String,
-  val reuseSession: Boolean,
-  val overlapPolicy: String,
-  val misfirePolicy: String,
-  val maxRunSeconds: Int,
-)
 
 /**
  * A blocking `extension_ui_request` dialog (`select`, `confirm`, `input`, `editor`, or `schedule_proposal`) awaiting

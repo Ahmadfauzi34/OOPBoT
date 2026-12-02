@@ -4,16 +4,16 @@
 Layer 0 neutral foundation for the Android app, mirroring Rust `src/common/`: shared value models, narrow port/contract interfaces, and low-level Android platform helpers with **zero dependencies on feature, storage, transport, or UI packages**.
 
 ## Ownership
-- **Shared Value Models & Contracts (`core/model/`):** `AppTheme.kt`, `ExplorerModels.kt` (`SortKey`, `ExplorerSort`, `ExplorerTab`), `FolderDisplay.kt`.
-- **Android Platform Primitives (`core/platform/`):** `AppStrings.kt`.
+- **Shared Value Models & Contracts (`core/model/`):** `AppTheme.kt`, `BundledExtension.kt`, `ExplorerModels.kt` (`SortKey`, `ExplorerSort`, `ExplorerTab`), `FolderDisplay.kt`, `FolderPaths.kt` (`folderKey`, `sameFolder`), `LocalModelSettings.kt`, `Pane.kt`, `SavedLayout.kt`, `ScheduleModels.kt`, `ScheduleProposalPort.kt` (`ScheduleProposalUi`, `ScheduleProposalApprover`, `PendingScheduleDraft`, `ScheduleJobBuildOutcome`, `ScheduleProposalParseOutcome`, `ScheduleProposalHandler`).
+- **Android Platform Primitives (`core/platform/`):** `AppStrings.kt`, `KeepAliveHandle.kt`.
 
 ## Local Contracts
 - **Strict Zero-Dependency Leaf (Enforced by `android/scripts/check-layering.py`):** Files under `core/` MUST NEVER import any other `io.jeph.oopbot.*` package (except generated `io.jeph.oopbot.R` when `@StringRes` / resource helpers are needed). No Compose UI, no `AppGraph`, no `host/`, `data/`, `agent/`, `schedule/`, `localmodel/`, `workspace/`, or `ui/` imports.
-- **Keep Contracts Narrow:** Prefer small pure enums, `@Immutable`/value data classes, and `fun interface` ports (`FolderDisplay`) so higher layers decouple without leaking implementation details into `core/`.
+- **Keep Contracts Narrow:** Prefer small pure enums, `@Immutable`/value data classes, and `fun interface` / narrow port interfaces (`FolderDisplay`, `KeepAliveHandle`, `ScheduleProposalHandler`) so higher layers decouple without leaking implementation details into `core/`.
 
 ## Work Guidance
-- Promote a type into `core/model/` only when shared across 2+ layers or needed to break a reverse dependency (for example `data -> ui` or `agent -> ui`).
-- Keep Compose-only extensions (such as `AppTheme.colors()` in `ui/theme/`) inside `ui/`, leaving `core/model/` free of Compose UI imports.
+- Promote a type into `core/model/` or `core/platform/` only when shared across 2+ layers or needed to break a reverse dependency / mutual package cycle.
+- Keep Compose-only extensions (such as `AppTheme.colors()` in `ui/theme/`) inside `ui/`, leaving `core/model/` free of Compose UI imports (only `androidx.compose.runtime.Immutable` annotations are allowed on shared value models).
 
 ## Verification
 - Layering gate: `python3 android/scripts/check-layering.py`

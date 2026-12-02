@@ -7,7 +7,7 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import io.jeph.oopbot.MainActivity
-import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.platform.KeepAliveHandle
 import io.jeph.oopbot.host.HostLauncher
 import io.jeph.oopbot.host.PlaySetup
 import io.jeph.oopbot.host.TermuxBuild
@@ -122,7 +122,7 @@ internal object TermuxSetup {
    * The setup command for the installed build. The Play build's carries a fresh single-use pairing token, so ask for
    * it only when it's about to be copied; [keepAlive] keeps OOPBoT serving its installer while the user is in Termux.
    */
-  fun command(context: Context, keepAlive: KeepAlive): String = when {
+  fun command(context: Context, keepAlive: KeepAliveHandle): String = when {
     TermuxInstall.status(context).isPlay -> PlaySetup.newCommand(context, keepAlive)
     else -> fdroidCommand(context.packageName, DEFAULT_OOPBOT_VERSION)
   }

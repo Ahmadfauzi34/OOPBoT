@@ -1,4 +1,4 @@
-package io.jeph.oopbot.terminal
+package io.jeph.oopbot.workspace
 
 import android.content.Context
 import android.os.SystemClock

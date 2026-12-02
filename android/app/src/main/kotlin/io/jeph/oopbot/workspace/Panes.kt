@@ -3,10 +3,8 @@ package io.jeph.oopbot.workspace
 import io.jeph.oopbot.agent.AgentRegistry
 import io.jeph.oopbot.agent.ManagedProcess
 import io.jeph.oopbot.agent.TooManyRunning
-import io.jeph.oopbot.data.sameFolder
-import io.jeph.oopbot.files.FileTab
-import io.jeph.oopbot.git.CommitTab
-import io.jeph.oopbot.terminal.TerminalSession
+import io.jeph.oopbot.core.model.Pane
+import io.jeph.oopbot.core.model.sameFolder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

@@ -16,6 +16,11 @@ import io.jeph.oopbot.agent.DialogNotifications
 import io.jeph.oopbot.agent.KeepAlive
 import io.jeph.oopbot.agent.KeepAliveMode
 import io.jeph.oopbot.agent.TurnNotifications
+import io.jeph.oopbot.core.model.NewScheduledJob
+import io.jeph.oopbot.core.model.SavedLayout
+import io.jeph.oopbot.core.model.SavedTab
+import io.jeph.oopbot.core.model.ScheduleProposalApprover
+import io.jeph.oopbot.core.model.ScheduledJob
 import io.jeph.oopbot.data.AccountRepository
 import io.jeph.oopbot.data.ConfigBackups
 import io.jeph.oopbot.data.ExplorerCache
@@ -28,8 +33,6 @@ import io.jeph.oopbot.data.RemoteHosts
 import io.jeph.oopbot.data.RemotePasswords
 import io.jeph.oopbot.data.SessionArchive
 import io.jeph.oopbot.data.SessionRepository
-import io.jeph.oopbot.files.FileTabRegistry
-import io.jeph.oopbot.git.CommitTabRegistry
 import io.jeph.oopbot.host.FileHost
 import io.jeph.oopbot.host.GitCommit
 import io.jeph.oopbot.host.GitHost
@@ -37,21 +40,19 @@ import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.localmodel.LocalModels
 import io.jeph.oopbot.schedule.AgentProcessJobExecutor
 import io.jeph.oopbot.schedule.AlarmScheduler
-import io.jeph.oopbot.schedule.NewScheduledJob
-import io.jeph.oopbot.schedule.ScheduleProposalApprover
+import io.jeph.oopbot.schedule.DefaultScheduleProposalHandler
 import io.jeph.oopbot.schedule.ScheduleRepository
 import io.jeph.oopbot.schedule.ScheduleRunner
-import io.jeph.oopbot.schedule.ScheduledJob
-import io.jeph.oopbot.terminal.TerminalRegistry
 import io.jeph.oopbot.ui.chat.ChatViews
 import io.jeph.oopbot.ui.files.ExplorerTrees
 import io.jeph.oopbot.ui.git.GitWorkspaces
 import io.jeph.oopbot.ui.schedules.ScheduleFormat
 import io.jeph.oopbot.ui.sidebar.folderNames
+import io.jeph.oopbot.workspace.CommitTabRegistry
+import io.jeph.oopbot.workspace.FileTabRegistry
 import io.jeph.oopbot.workspace.OpenTabs
 import io.jeph.oopbot.workspace.Panes
-import io.jeph.oopbot.workspace.SavedLayout
-import io.jeph.oopbot.workspace.SavedTab
+import io.jeph.oopbot.workspace.TerminalRegistry
 import io.jeph.oopbot.workspace.WorkspaceLayout
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -112,6 +113,12 @@ internal class AppGraph(private val application: Application) {
 
     override suspend fun deleteJob(jobId: String) = scheduleRepository.deleteJob(jobId)
   }
+  private val scheduleProposalHandler = DefaultScheduleProposalHandler(
+    approver = scheduleProposalApprover,
+    summaryFormatter = { proposal, nowMillis, zone ->
+      ScheduleFormat.formatProposalSummary(proposal, application.resources, nowMillis, zone)
+    },
+  )
   val registry: AgentRegistry<AgentProcess> =
     AgentRegistry(
       scope,
@@ -134,11 +141,8 @@ internal class AppGraph(private val application: Application) {
         preferences.disabledExtensions,
         preferences.activeEngine,
         launchOptions = options,
-        scheduleApprover = scheduleProposalApprover,
+        scheduleProposalHandler = scheduleProposalHandler,
         knownWorkspaces = preferences.workspaces,
-        scheduleSpecFormatter = { proposal, nowMillis, zone ->
-          ScheduleFormat.formatProposalSummary(proposal, application.resources, nowMillis, zone)
-        },
       )
     }
   val accountRepository = AccountRepository(hostClient, registry, keepAlive)

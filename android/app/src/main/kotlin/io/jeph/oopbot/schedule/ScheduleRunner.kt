@@ -2,6 +2,10 @@ package io.jeph.oopbot.schedule
 
 import android.util.Log
 import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduleSpec
+import io.jeph.oopbot.core.model.ScheduledJob
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

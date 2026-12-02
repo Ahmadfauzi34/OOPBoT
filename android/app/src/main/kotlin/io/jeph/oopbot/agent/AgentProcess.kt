@@ -3,6 +3,10 @@ package io.jeph.oopbot.agent
 import android.os.SystemClock
 import android.util.Log
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.model.PendingScheduleDraft
+import io.jeph.oopbot.core.model.ScheduleJobBuildOutcome
+import io.jeph.oopbot.core.model.ScheduleProposalHandler
+import io.jeph.oopbot.core.model.ScheduleProposalParseOutcome
 import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.data.RemoteHosts
 import io.jeph.oopbot.data.SessionRepository
@@ -15,11 +19,6 @@ import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.RemoteFailure
 import io.jeph.oopbot.host.objects
 import io.jeph.oopbot.host.strings
-import io.jeph.oopbot.schedule.ParsedScheduleProposal
-import io.jeph.oopbot.schedule.ScheduleJobBuildResult
-import io.jeph.oopbot.schedule.ScheduleProposalApprover
-import io.jeph.oopbot.schedule.ScheduleProposalParseResult
-import io.jeph.oopbot.schedule.ScheduleProposalParser
 import java.io.IOException
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
@@ -108,24 +107,20 @@ internal class AgentProcess(
   private val sessions: SessionRepository,
   /** Where a remote chat learns its host from, and tells what Pi's tool calls found of the host's connection. */
   remoteHosts: RemoteHosts,
-  /** [io.jeph.oopbot.data.BundledExtension.id]s the user turned off, which each new Pi leaves out. */
+  /** [io.jeph.oopbot.core.model.BundledExtension.id]s the user turned off, which each new Pi leaves out. */
   private val disabledExtensions: StateFlow<Set<String>>,
   /** Optional external ACP engine selector (e.g. `acp:antigravity`) used when starting a brand-new session. */
   private val activeEngine: StateFlow<String?> = MutableStateFlow(null),
   /** Optional launch policy for background wakeups or per-run engine overrides. */
   private val launchOptions: ProcessLaunchOptions = ProcessLaunchOptions(),
-  /** Approver persisting user-accepted schedule proposals from `propose_schedule`. */
-  private val scheduleApprover: ScheduleProposalApprover? = null,
+  /** Parser, formatter, and approver for user-accepted schedule proposals from `propose_schedule`. */
+  private val scheduleProposalHandler: ScheduleProposalHandler? = null,
   /** Registered workspace paths allowed as explicit `cwd` targets in `propose_schedule`. */
   private val knownWorkspaces: StateFlow<List<String>> = MutableStateFlow(emptyList()),
   /** Injectable wall clock for schedule proposal parsing and approval-time anchoring. */
   private val scheduleClock: () -> Long = System::currentTimeMillis,
   /** Injectable system timezone for schedule proposal parsing and formatting. */
   private val scheduleZone: () -> ZoneId = ZoneId::systemDefault,
-  /** Formats a proposal into a concise summary line for dialog notifications and inbox alerts. */
-  private val scheduleSpecFormatter: (ParsedScheduleProposal, Long, ZoneId) -> String = { proposal, _, _ ->
-    "${proposal.name} · ${proposal.specSummaryFallback()}"
-  },
 ) : ManagedProcess {
   private class Connection(val channel: HostChannel) {
     val rpc = RpcClient(channel::send)
@@ -146,7 +141,7 @@ internal class AgentProcess(
     }
   }
 
-  private class PendingScheduleProposal(val connection: Connection, val proposal: ParsedScheduleProposal) {
+  private class PendingScheduleProposal(val connection: Connection, val proposal: PendingScheduleDraft) {
     @Volatile
     var timerJob: Job? = null
   }
@@ -565,16 +560,16 @@ internal class AgentProcess(
       return sendScheduleResponse(target, requestId, status = "rejected", error = reason)
     }
 
-    val approver = scheduleApprover
+    val approver = scheduleProposalHandler?.approver
       ?: return sendScheduleResponse(target, requestId, status = "invalid", error = "Scheduling is unavailable")
     val built = pending.proposal.toNewScheduledJob(
       approvalNowMillis = scheduleClock(),
       activeSessionFile = sessionFileState.value,
     )
-    if (built is ScheduleJobBuildResult.Invalid) {
+    if (built is ScheduleJobBuildOutcome.Invalid) {
       return sendScheduleResponse(target, requestId, status = "invalid", error = built.error)
     }
-    val draft = (built as ScheduleJobBuildResult.Ready).draft
+    val draft = (built as ScheduleJobBuildOutcome.Ready).draft
     val created = try {
       approver.createJob(draft)
     } catch (error: CancellationException) {
@@ -944,7 +939,8 @@ internal class AgentProcess(
       rejectScheduleProposalAsync(current, requestId, "Schedule proposals are disabled during automated scheduled runs")
       return
     }
-    if (scheduleApprover == null) {
+    val handler = scheduleProposalHandler
+    if (handler == null) {
       rejectScheduleProposalAsync(current, requestId, "Scheduling is unavailable")
       return
     }
@@ -955,18 +951,18 @@ internal class AgentProcess(
     }
     val now = scheduleClock()
     val zone = scheduleZone()
-    val parsed = ScheduleProposalParser.parse(
+    val parsed = handler.parse(
       proposalJson = proposalJson,
       processCwd = cwd,
       knownWorkspaces = knownWorkspaces.value,
       nowMillis = now,
       systemZoneId = zone,
     )
-    if (parsed is ScheduleProposalParseResult.Invalid) {
+    if (parsed is ScheduleProposalParseOutcome.Invalid) {
       rejectScheduleProposalAsync(current, requestId, parsed.error)
       return
     }
-    val proposal = (parsed as ScheduleProposalParseResult.Valid).proposal
+    val proposal = (parsed as ScheduleProposalParseOutcome.Valid).proposal
     val timeoutMillis = (data.opt("timeout") as? Number)?.toLong()?.takeIf { it > 0L }
     enqueueScheduleProposal(current, requestId, proposal, timeoutMillis, now, zone)
   }
@@ -980,7 +976,7 @@ internal class AgentProcess(
   private fun enqueueScheduleProposal(
     current: Connection,
     requestId: String,
-    proposal: ParsedScheduleProposal,
+    proposal: PendingScheduleDraft,
     timeoutMillis: Long?,
     nowMillis: Long,
     zone: ZoneId,
@@ -1008,12 +1004,12 @@ internal class AgentProcess(
         id = requestId,
         method = SCHEDULE_PROPOSAL_METHOD,
         title = AppStrings.get(R.string.chat_schedule_proposal_title),
-        message = scheduleSpecFormatter(proposal, nowMillis, zone),
+        message = proposal.summary(nowMillis, zone),
         options = emptyList(),
         placeholder = null,
         prefill = null,
         expiresAt = timeoutMillis?.let { nowMillis + it },
-        scheduleProposal = proposal.toUiModel(),
+        scheduleProposal = proposal.uiModel,
       ),
     )
     if (current.closing || connection !== current) {

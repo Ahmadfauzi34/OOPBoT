@@ -1,4 +1,4 @@
-package io.jeph.oopbot.schedule
+package io.jeph.oopbot.core.model
 
 import androidx.compose.runtime.Immutable
 
@@ -149,4 +149,19 @@ internal data class ScheduleRun(
   val sessionPath: String? = null,
   val summary: String? = null,
   val error: String? = null,
+)
+
+/** Input payload for creating a new [ScheduledJob] via `ScheduleRepository.createJob`. */
+internal data class NewScheduledJob(
+  val name: String,
+  val cwd: String,
+  val sessionPath: String? = null,
+  val prompt: String,
+  val engine: String? = null,
+  val spec: ScheduleSpec,
+  val timezone: String = "",
+  val enabled: Boolean = true,
+  val overlapPolicy: OverlapPolicy = OverlapPolicy.Skip,
+  val misfirePolicy: MisfirePolicy = MisfirePolicy.Skip,
+  val maxRunSeconds: Int = ScheduleSpec.DEFAULT_MAX_RUN_SECONDS,
 )

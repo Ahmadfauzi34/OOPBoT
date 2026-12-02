@@ -7,12 +7,12 @@ import io.jeph.oopbot.agent.AgentProcessState
 import io.jeph.oopbot.agent.ChatKey
 import io.jeph.oopbot.agent.RpcError
 import io.jeph.oopbot.agent.TooManyRunning
+import io.jeph.oopbot.core.model.Pane
+import io.jeph.oopbot.core.model.folderKey
+import io.jeph.oopbot.core.model.sameFolder
 import io.jeph.oopbot.data.AutoArchive
-import io.jeph.oopbot.data.folderKey
-import io.jeph.oopbot.data.sameFolder
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.SessionInfo
-import io.jeph.oopbot.workspace.Pane
 import io.jeph.oopbot.workspace.PaneItem
 import io.jeph.oopbot.workspace.WorkspaceTab
 import java.io.IOException

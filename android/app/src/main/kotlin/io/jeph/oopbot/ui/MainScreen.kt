@@ -52,7 +52,7 @@ import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.agent.ChatLocation
 import io.jeph.oopbot.appGraph
-import io.jeph.oopbot.terminal.TerminalSession
+import io.jeph.oopbot.core.model.Pane
 import io.jeph.oopbot.ui.chat.ChatScreen
 import io.jeph.oopbot.ui.components.LocalPotsSimmer
 import io.jeph.oopbot.ui.components.SnackbarStack
@@ -70,7 +70,6 @@ import io.jeph.oopbot.ui.workspace.PaneControls
 import io.jeph.oopbot.ui.workspace.WorkspaceTabsSheet
 import io.jeph.oopbot.ui.workspace.rememberPaneItems
 import io.jeph.oopbot.ui.workspace.splitScreenAvailable
-import io.jeph.oopbot.workspace.Pane
 import io.jeph.oopbot.workspace.PaneItem
 import io.jeph.oopbot.workspace.WorkspaceTab
 import kotlinx.coroutines.CoroutineScope

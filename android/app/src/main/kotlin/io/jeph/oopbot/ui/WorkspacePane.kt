@@ -16,7 +16,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.compose.LifecycleStartEffect
 import io.jeph.oopbot.agent.AgentProcess
 import io.jeph.oopbot.appGraph
-import io.jeph.oopbot.terminal.TerminalSession
+import io.jeph.oopbot.core.model.Pane
 import io.jeph.oopbot.ui.chat.ChatScreen
 import io.jeph.oopbot.ui.chat.ChatViews
 import io.jeph.oopbot.ui.chat.rememberPaneChats
@@ -24,9 +24,9 @@ import io.jeph.oopbot.ui.components.SnackbarStackState
 import io.jeph.oopbot.ui.files.ExplorerPanel
 import io.jeph.oopbot.ui.workspace.PaneControls
 import io.jeph.oopbot.ui.workspace.WorkspaceTabScreen
-import io.jeph.oopbot.workspace.Pane
 import io.jeph.oopbot.workspace.PaneItem
 import io.jeph.oopbot.workspace.Panes
+import io.jeph.oopbot.workspace.TerminalSession
 import io.jeph.oopbot.workspace.WorkspaceTab
 import io.jeph.oopbot.workspace.sameAs
 

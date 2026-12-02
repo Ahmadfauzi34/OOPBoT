@@ -11,6 +11,8 @@ import io.jeph.oopbot.agent.TimelineItem
 import io.jeph.oopbot.agent.TimelineState
 import io.jeph.oopbot.agent.TooManyRunning
 import io.jeph.oopbot.agent.text
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduledJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable

@@ -53,8 +53,6 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
-import io.jeph.oopbot.files.FileState
-import io.jeph.oopbot.files.FileTab
 import io.jeph.oopbot.host.FileContent
 import io.jeph.oopbot.ui.components.OopbotSheet
 import io.jeph.oopbot.ui.components.SheetRow
@@ -73,6 +71,8 @@ import io.jeph.oopbot.ui.workspace.PaneControls
 import io.jeph.oopbot.ui.workspace.PaneHeader
 import io.jeph.oopbot.ui.workspace.PublishTabActions
 import io.jeph.oopbot.ui.workspace.TabAction
+import io.jeph.oopbot.workspace.FileState
+import io.jeph.oopbot.workspace.FileTab
 import io.jeph.oopbot.workspace.WorkspaceTab
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers

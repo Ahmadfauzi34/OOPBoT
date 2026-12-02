@@ -6,7 +6,7 @@ Root Kotlin package for the Android OOPBoT application: dependency graph (`AppGr
 ## Ownership & Package Map
 Every feature has a strict home—do NOT place code in unrelated packages or dump helpers at the root package:
 - **App Entry & Manual DI:** `OopbotApplication.kt`, `AppGraph.kt`, `LauncherActivity.kt`, `MainActivity.kt`.
-- **Layer 0 Core Foundation (`core/`):** See [core/AGENTS.md](core/AGENTS.md) — zero-dependency shared models (`AppTheme`, `ExplorerSort`, `SortKey`, `ExplorerTab`, `FolderDisplay`) and platform helpers (`AppStrings`).
+- **Layer 0 Core Foundation (`core/`):** See [core/AGENTS.md](core/AGENTS.md) — zero-dependency shared models (`AppTheme`, `ExplorerModels`, `FolderDisplay`, `FolderPaths`, `Pane`, `SavedLayout`, `LocalModelSettings`, `BundledExtension`, `ScheduleModels`, `ScheduleProposalPort`) and platform primitives (`AppStrings`, `KeepAliveHandle`).
 - **Agent Lifecycle & RPC State (`agent/`):** See [agent/AGENTS.md](agent/AGENTS.md).
 - **Persistent Agent Scheduler (`schedule/`):** See [schedule/AGENTS.md](schedule/AGENTS.md).
 - **Termux & Remote Host Transport (`host/`):** See [host/AGENTS.md](host/AGENTS.md).
@@ -14,8 +14,7 @@ Every feature has a strict home—do NOT place code in unrelated packages or dum
 - **Compose Screens, Theme & Components (`ui/`):** See [ui/AGENTS.md](ui/AGENTS.md).
 - **Persistent State & Repositories (`data/`):** See [data/AGENTS.md](data/AGENTS.md) (`OopbotDatabase`, `Preferences`, `SessionRepository`, `NoticeStore`, `SessionArchive`, `RemoteHosts`, `RemotePasswords`, etc.).
 - **Termux Installation & Properties Setup (`termux/`):** `TermuxSetup.kt` (`DEFAULT_OOPBOT_VERSION`), `TermuxInstall.kt`, `TermuxIdentity.kt`.
-- **Interactive Shell Sessions (`terminal/`):** `TerminalRegistry.kt`, `TerminalSession.kt`.
-- **Multi-Pane & Tab Workspace State (`workspace/`, `files/`, `git/`):** `OpenTabs.kt`, `Pane.kt`, `Panes.kt`, `SavedLayout.kt`, `WorkspaceLayout.kt`, `FileTabs.kt`, `CommitTabs.kt`.
+- **Multi-Pane, Tabs & Terminal Workspace State (`workspace/`):** See [workspace/AGENTS.md](workspace/AGENTS.md) (`Panes`, `OpenTabs`, `WorkspaceLayout`, `FileTabs`, `CommitTabs`, `TerminalRegistry`, `TerminalSession`).
 - **Tree-Sitter Highlighting Wrapper (`syntax/`):** `TreeSitter.kt`, `Grammar.kt`, `Captures.kt`.
 
 ## Local Contracts
@@ -27,7 +26,7 @@ Every feature has a strict home—do NOT place code in unrelated packages or dum
 - **Termux Version Lockstep & Internet CLI Bundle (`termux/`):** `TermuxSetup.DEFAULT_OOPBOT_VERSION` MUST always match root `Cargo.toml` `version`. `TermuxSetup.fdroidCommand` (and `android/host/src/helper/oopbot-setup.sh`) installs required `curl` plus best-effort internet CLI packages (`aria2`, `wget`, `jq`, `dnsutils`, `netcat-openbsd`, `openssh`, `git`), prefers multi-connection `aria2c` with `curl` fallback for GitHub Release downloads, and keeps `inBash` free of `'`, `\`, and `\n`.
 
 ## Work Guidance
-- Business state and repositories belong in `core/`, `agent/`, `schedule/`, `data/`, `host/`, `localmodel/`, `workspace/`, `files/`, or `git/`—never inside `@Composable` UI files under `ui/`.
+- Business state and repositories belong in `core/`, `agent/`, `schedule/`, `data/`, `host/`, `localmodel/`, or `workspace/`—never inside `@Composable` UI files under `ui/`.
 - Unit tests mirror the exact package path under `android/app/src/test/kotlin/io/jeph/oopbot/...`.
 
 ## Verification
@@ -35,10 +34,11 @@ Every feature has a strict home—do NOT place code in unrelated packages or dum
 - `cd android && gradle :app:ktlintCheck :app:detektDebug :app:detektDebugUnitTest :app:testDebugUnitTest --no-daemon --stacktrace --continue`
 
 ## Child graph Index
-- [core/AGENTS.md](core/AGENTS.md) — Layer 0 shared value models, narrow contracts (`FolderDisplay`), and platform helpers (`AppStrings`).
+- [core/AGENTS.md](core/AGENTS.md) — Layer 0 shared value models, narrow contracts (`FolderDisplay`, `ScheduleProposalHandler`), and platform primitives (`AppStrings`, `KeepAliveHandle`).
 - [agent/AGENTS.md](agent/AGENTS.md) — Chat agent processes, `AgentService`, RPC client, timeline models, inbox, and notifications.
 - [schedule/AGENTS.md](schedule/AGENTS.md) — Persistent scheduled agent jobs (`CronExpression`, `AlarmScheduler`, `ScheduleAlarmReceiver`, `ScheduleRunner`).
 - [data/AGENTS.md](data/AGENTS.md) — `OopbotDatabase` (SQLite WAL + FTS4), preferences/notice migration, session index, transcript cache, drafts, inbox, and schedule stores.
-- [host/AGENTS.md](host/AGENTS.md) — `HostServer`, `HostClient`, `OopbotBridge` JNI, Termux/SSH transport, and file/git RPC hosts.
+- [host/AGENTS.md](host/AGENTS.md) — `HostServer`, `HostClient`, `SessionHost`, `OopbotBridge` JNI, Termux/SSH transport, and file/git RPC hosts.
 - [localmodel/AGENTS.md](localmodel/AGENTS.md) — Local LLM catalog, `:inference` AIDL process, LiteRT-LM & llama.cpp engines, and lease scheduler.
+- [workspace/AGENTS.md](workspace/AGENTS.md) — Multi-pane layout, open tabs, file/commit tab registries, and interactive terminal sessions.
 - [ui/AGENTS.md](ui/AGENTS.md) — Jetpack Compose screens, navigation, shared components, theme tokens, and draw/recomposition rules.

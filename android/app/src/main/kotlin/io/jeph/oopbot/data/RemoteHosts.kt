@@ -2,6 +2,7 @@ package io.jeph.oopbot.data
 
 import android.util.Log
 import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.RemoteAuth

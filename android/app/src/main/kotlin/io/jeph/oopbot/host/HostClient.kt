@@ -2,8 +2,7 @@ package io.jeph.oopbot.host
 
 import android.content.Context
 import android.util.Log
-import io.jeph.oopbot.data.BundledExtension
-import io.jeph.oopbot.data.SessionHost
+import io.jeph.oopbot.core.model.BundledExtension
 import io.jeph.oopbot.termux.TermuxIdentity
 import io.jeph.oopbot.termux.TermuxSetup
 import java.io.IOException
@@ -404,7 +403,7 @@ internal class HostClient(
    * `oopbot_exit` line. A refusal (`oopbot_version`, `cwd_missing`) arrives instead as an
    * `oopbot_result` line; see [HostRejected.from], which is `oopbot_version` when an extension [ensure] installed
    * is out of date too. OOPBoT loads the bundled extensions not in [disabledExtensions], which are
-   * [io.jeph.oopbot.data.BundledExtension.id]s, and always the ones Settings has no switch for.
+   * [BundledExtension.id]s, and always the ones Settings has no switch for.
    */
   suspend fun openRpc(
     cwd: String,

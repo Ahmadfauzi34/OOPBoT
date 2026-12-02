@@ -1,11 +1,9 @@
-package io.jeph.oopbot.terminal
+package io.jeph.oopbot.workspace
 
 import android.content.Context
-import io.jeph.oopbot.data.folderKey
+import io.jeph.oopbot.core.model.Pane
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.host.HostClient
-import io.jeph.oopbot.workspace.OpenTabs
-import io.jeph.oopbot.workspace.Pane
-import io.jeph.oopbot.workspace.WorkspaceTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted

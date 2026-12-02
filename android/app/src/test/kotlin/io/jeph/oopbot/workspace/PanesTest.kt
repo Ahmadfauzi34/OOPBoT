@@ -2,7 +2,7 @@ package io.jeph.oopbot.workspace
 
 import io.jeph.oopbot.agent.AgentRegistry
 import io.jeph.oopbot.agent.ManagedProcess
-import io.jeph.oopbot.files.FileTab
+import io.jeph.oopbot.core.model.Pane
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel

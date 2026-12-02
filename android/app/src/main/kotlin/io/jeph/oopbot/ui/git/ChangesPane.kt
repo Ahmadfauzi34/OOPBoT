@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
-import io.jeph.oopbot.data.folderKey
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.host.GitCommit
 import io.jeph.oopbot.host.GitDiffMode
 import io.jeph.oopbot.ui.components.LucideIcon

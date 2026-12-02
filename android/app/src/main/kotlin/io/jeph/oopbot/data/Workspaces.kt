@@ -1,11 +1,7 @@
 package io.jeph.oopbot.data
 
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.host.SessionInfo
-
-/** [cwd] without a trailing slash, so `~/app` and `~/app/` are one workspace. */
-internal fun folderKey(cwd: String): String = cwd.trimEnd('/').ifEmpty { "/" }
-
-internal fun sameFolder(a: String, b: String): Boolean = folderKey(a) == folderKey(b)
 
 /** A sidebar workspace: a folder and its chats, newest first. */
 internal data class Workspace(val cwd: String, val chats: List<SessionInfo>)

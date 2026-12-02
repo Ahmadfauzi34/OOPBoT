@@ -1,5 +1,10 @@
 package io.jeph.oopbot.schedule
 
+import io.jeph.oopbot.core.model.NewScheduledJob
+import io.jeph.oopbot.core.model.ScheduleRun
+import io.jeph.oopbot.core.model.ScheduleRunStatus
+import io.jeph.oopbot.core.model.ScheduleSpec
+import io.jeph.oopbot.core.model.ScheduledJob
 import io.jeph.oopbot.data.ScheduleDbStore
 import java.time.ZoneId
 import java.util.UUID
@@ -333,18 +338,3 @@ internal class ScheduleRepository(
     const val MISSED_ERROR = "Missed schedule window"
   }
 }
-
-/** Input payload for creating a new [ScheduledJob] via [ScheduleRepository.createJob]. */
-internal data class NewScheduledJob(
-  val name: String,
-  val cwd: String,
-  val sessionPath: String? = null,
-  val prompt: String,
-  val engine: String? = null,
-  val spec: ScheduleSpec,
-  val timezone: String = "",
-  val enabled: Boolean = true,
-  val overlapPolicy: OverlapPolicy = OverlapPolicy.Skip,
-  val misfirePolicy: MisfirePolicy = MisfirePolicy.Skip,
-  val maxRunSeconds: Int = ScheduleSpec.DEFAULT_MAX_RUN_SECONDS,
-)

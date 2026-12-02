@@ -6,8 +6,8 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.model.Pane
 import io.jeph.oopbot.ui.components.HeaderButton
-import io.jeph.oopbot.workspace.Pane
 import io.jeph.oopbot.workspace.WorkspaceTab
 
 /**

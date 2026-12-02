@@ -1,6 +1,7 @@
-package io.jeph.oopbot.git
+package io.jeph.oopbot.workspace
 
-import io.jeph.oopbot.data.folderKey
+import io.jeph.oopbot.core.model.Pane
+import io.jeph.oopbot.core.model.folderKey
 import io.jeph.oopbot.host.GitCommit
 import io.jeph.oopbot.host.GitDiff
 import io.jeph.oopbot.host.GitErrorCode
@@ -8,9 +9,6 @@ import io.jeph.oopbot.host.GitHost
 import io.jeph.oopbot.host.GitReply
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.host.RemoteFailure
-import io.jeph.oopbot.workspace.OpenTabs
-import io.jeph.oopbot.workspace.Pane
-import io.jeph.oopbot.workspace.WorkspaceTab
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow

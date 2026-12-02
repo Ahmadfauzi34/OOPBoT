@@ -1,6 +1,16 @@
 package io.jeph.oopbot.schedule
 
-import io.jeph.oopbot.agent.ScheduleProposalUi
+import io.jeph.oopbot.core.model.MisfirePolicy
+import io.jeph.oopbot.core.model.NewScheduledJob
+import io.jeph.oopbot.core.model.OverlapPolicy
+import io.jeph.oopbot.core.model.PendingScheduleDraft
+import io.jeph.oopbot.core.model.ScheduleJobBuildOutcome
+import io.jeph.oopbot.core.model.ScheduleKind
+import io.jeph.oopbot.core.model.ScheduleProposalApprover
+import io.jeph.oopbot.core.model.ScheduleProposalHandler
+import io.jeph.oopbot.core.model.ScheduleProposalParseOutcome
+import io.jeph.oopbot.core.model.ScheduleProposalUi
+import io.jeph.oopbot.core.model.ScheduleSpec
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDateTime
@@ -11,13 +21,43 @@ import java.time.format.DateTimeParseException
 import org.json.JSONObject
 
 /**
- * Narrow approval persistence surface injected into [io.jeph.oopbot.agent.AgentProcess] so agent unit tests do not
- * depend directly on SQLite or Android `AlarmManager`.
+ * Default [ScheduleProposalHandler] wiring [ScheduleProposalParser] and [ScheduleProposalApprover] for
+ * [io.jeph.oopbot.agent.AgentProcess] without exposing `schedule/` types to `agent/`.
  */
-internal interface ScheduleProposalApprover {
-  suspend fun createJob(draft: NewScheduledJob): ScheduledJob
+internal class DefaultScheduleProposalHandler(
+  override val approver: ScheduleProposalApprover,
+  private val summaryFormatter: (ParsedScheduleProposal, Long, ZoneId) -> String = { proposal, _, _ ->
+    "${proposal.name} · ${proposal.specSummaryFallback()}"
+  },
+) : ScheduleProposalHandler {
+  override fun parse(
+    proposalJson: JSONObject,
+    processCwd: String,
+    knownWorkspaces: Collection<String>,
+    nowMillis: Long,
+    systemZoneId: ZoneId,
+  ): ScheduleProposalParseOutcome = when (
+    val result = ScheduleProposalParser.parse(proposalJson, processCwd, knownWorkspaces, nowMillis, systemZoneId)
+  ) {
+    is ScheduleProposalParseResult.Invalid -> ScheduleProposalParseOutcome.Invalid(result.error)
 
-  suspend fun deleteJob(jobId: String)
+    is ScheduleProposalParseResult.Valid -> {
+      val parsed = result.proposal
+      ScheduleProposalParseOutcome.Valid(
+        object : PendingScheduleDraft {
+          override val uiModel: ScheduleProposalUi = parsed.toUiModel()
+
+          override fun summary(nowMillis: Long, zoneId: ZoneId): String = summaryFormatter(parsed, nowMillis, zoneId)
+
+          override fun toNewScheduledJob(approvalNowMillis: Long, activeSessionFile: String?): ScheduleJobBuildOutcome =
+            when (val built = parsed.toNewScheduledJob(approvalNowMillis, activeSessionFile)) {
+              is ScheduleJobBuildResult.Ready -> ScheduleJobBuildOutcome.Ready(built.draft)
+              is ScheduleJobBuildResult.Invalid -> ScheduleJobBuildOutcome.Invalid(built.error)
+            }
+        },
+      )
+    }
+  }
 }
 
 /** Validated trigger spec awaiting user approval; [Interval] defers `anchorMillis` until Allow is tapped. */

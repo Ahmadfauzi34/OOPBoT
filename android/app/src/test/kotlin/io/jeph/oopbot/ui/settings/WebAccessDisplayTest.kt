@@ -1,7 +1,7 @@
 package io.jeph.oopbot.ui.settings
 
 import io.jeph.oopbot.R
-import io.jeph.oopbot.data.BundledExtension
+import io.jeph.oopbot.core.model.BundledExtension
 import io.jeph.oopbot.host.AuthStatus
 import io.jeph.oopbot.host.BuiltinProvider
 import io.jeph.oopbot.host.CustomProvider

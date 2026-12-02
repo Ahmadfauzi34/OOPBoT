@@ -2,6 +2,7 @@ package io.jeph.oopbot.agent
 
 import android.content.Context
 import android.util.Log
+import io.jeph.oopbot.core.platform.KeepAliveHandle
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 
@@ -24,7 +25,9 @@ internal enum class KeepAliveMode {
  * - [acquireStandby] ([KeepAliveMode.Standby]): foreground service WITHOUT a wake lock so OOPBoT stays ready
  *   in the background (waiting on background tasks, schedules, or external wakeups) with minimal battery impact.
  */
-internal class KeepAlive internal constructor(private val updater: (KeepAliveMode, String) -> Boolean) {
+internal class KeepAlive internal constructor(
+  private val updater: (KeepAliveMode, String) -> Boolean,
+) : KeepAliveHandle {
   constructor(context: Context) : this(
     updater = { mode, _ -> AgentService.update(context.applicationContext, mode) },
   )
@@ -50,7 +53,7 @@ internal class KeepAlive internal constructor(private val updater: (KeepAliveMod
     private set
 
   /** Holds [AgentService] in [KeepAliveMode.Active] (foreground + partial wake lock) until closed. */
-  fun acquire(reason: String): AutoCloseable = hold(active = true, reason = reason, dispatch = true)
+  override fun acquire(reason: String): AutoCloseable = hold(active = true, reason = reason, dispatch = true)
 
   /**
    * Holds [AgentService] in [KeepAliveMode.Standby] (foreground, no wake lock) until closed.

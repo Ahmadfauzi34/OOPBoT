@@ -4,10 +4,10 @@
 Manages persistent scheduled agent runs (`Once`, `Interval`, and 5-field POSIX `Cron`) backed by `OopbotDatabase` v2 (`scheduled_jobs`, `schedule_runs`), zero-polling single-alarm `AlarmManager` orchestration, and headless background `AgentProcess` execution under `KeepAliveMode.Active`.
 
 ## Ownership
-- **Models & Recurrence Engine:** `ScheduleModels.kt`, `CronExpression.kt`, `ScheduleCalculator.kt`.
+- **Recurrence Engine:** `CronExpression.kt`, `ScheduleCalculator.kt` (value models `ScheduledJob`, `ScheduleSpec`, `ScheduleRun`, `NewScheduledJob` live in `core/model/ScheduleModels.kt`).
 - **Alarm Orchestration & Receiver:** `AlarmScheduler.kt`, `ScheduleAlarmReceiver.kt`.
 - **Repository & Headless Runner:** `ScheduleRepository.kt`, `ScheduleRunner.kt`, `AgentProcessJobExecutor.kt`, `ScheduledPromptEnvelope.kt`.
-- **Agent Proposal Validation:** `ScheduleProposalParser.kt` (`ScheduleProposalParser`, `ScheduleProposalApprover`, `ParsedScheduleProposal`).
+- **Agent Proposal Validation:** `ScheduleProposalParser.kt` (`ScheduleProposalParser`, `DefaultScheduleProposalHandler`, `ParsedScheduleProposal`; narrow ports `ScheduleProposalHandler` & `ScheduleProposalApprover` live in `core/model/ScheduleProposalPort.kt`).
 
 ## Local Contracts
 - **Zero-Polling Single Alarm (`AlarmScheduler.kt`):** Only ONE `PendingIntent` (`ALARM_REQUEST_CODE = 40`) is registered with `AlarmManager`, always pointing at `MIN(next_run_at)` across enabled jobs. Defaults to `setAndAllowWhileIdle` and upgrades to `setExactAndAllowWhileIdle` only when `preferences.exactScheduleAlarms` is true AND `canScheduleExactAlarms()` is granted (`SCHEDULE_EXACT_ALARM` opt-in managed via `ExactTimingSection` on `SchedulesScreen` and `exactAlarmSettingsIntent`, catching `SecurityException` with inexact fallback).
