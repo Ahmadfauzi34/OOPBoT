@@ -3,10 +3,10 @@ package io.jeph.oopbot.host
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.agent.KeepAlive
 import io.jeph.oopbot.agent.KeepAliveMode
 import io.jeph.oopbot.agent.StubResourcesShadow
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.termux.TermuxSetup
 import java.io.BufferedReader
 import java.io.IOException

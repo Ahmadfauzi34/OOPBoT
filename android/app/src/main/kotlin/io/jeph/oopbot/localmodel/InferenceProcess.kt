@@ -10,14 +10,14 @@ import android.os.Build
 import android.os.IBinder
 import android.os.Process
 import android.util.Log
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.localmodel.engine.Backend
 import io.jeph.oopbot.localmodel.engine.EngineConfig
 import io.jeph.oopbot.localmodel.engine.IInferenceListener
 import io.jeph.oopbot.localmodel.engine.IInferenceProcess
 import io.jeph.oopbot.localmodel.engine.InferenceService
-import io.jeph.oopbot.ui.settings.label
+import io.jeph.oopbot.localmodel.engine.label
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket

@@ -1,15 +1,14 @@
 package io.jeph.oopbot.workspace
 
-import io.jeph.oopbot.AppGraph
 import io.jeph.oopbot.agent.AgentProcess
+import io.jeph.oopbot.agent.AgentRegistry
 import io.jeph.oopbot.agent.TooManyRunning
-import io.jeph.oopbot.host.GitCommit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -21,10 +20,23 @@ import kotlinx.coroutines.launch
  * its folder is still trusted. What each side of split screen showed comes back on that side, with the start side's
  * pane as the main one; each pane's Back history starts afresh. Main thread only.
  */
-internal class WorkspaceLayout(private val graph: AppGraph) {
-  private val tabs get() = graph.tabs
-  private val panes get() = graph.panes
-  private val registry get() = graph.registry
+internal class WorkspaceLayout(
+  private val tabs: OpenTabs,
+  private val panes: Panes<AgentProcess>,
+  private val registry: AgentRegistry<AgentProcess>,
+  private val scope: CoroutineScope,
+  private val store: Store,
+  private val restoreTab: (SavedTab) -> WorkspaceTab?,
+) {
+  /** Narrow persistence & session readiness surface supplied by the app composition root. */
+  interface Store {
+    suspend fun awaitSessionsLoaded()
+
+    fun load(): SavedLayout?
+
+    fun save(layout: SavedLayout)
+  }
+
   private val swappedFlow = MutableStateFlow(false)
   private var restoring: Job? = null
 
@@ -40,16 +52,16 @@ internal class WorkspaceLayout(private val graph: AppGraph) {
    * starting process never replaces the saved one.
    */
   suspend fun restore() {
-    val job = restoring ?: graph.scope.launch {
-      graph.sessionRepository.loaded.first { it }
-      graph.preferences.savedLayout()?.let(::show)
-      graph.scope.launch { changes().collect(graph.preferences::setSavedLayout) }
+    val job = restoring ?: scope.launch {
+      store.awaitSessionsLoaded()
+      store.load()?.let(::show)
+      scope.launch { changes().collect(store::save) }
     }.also { restoring = it }
     job.join()
   }
 
   private fun show(layout: SavedLayout) {
-    val restoredTabs = layout.tabs.map(::tabFor)
+    val restoredTabs = layout.tabs.map(restoreTab)
     tabs.restore(restoredTabs.filterNotNull())
     for (pane in Pane.entries) {
       if (panes.itemIn(pane) != null) continue
@@ -59,12 +71,6 @@ internal class WorkspaceLayout(private val graph: AppGraph) {
         null -> Unit
       }
     }
-  }
-
-  private fun tabFor(saved: SavedTab): WorkspaceTab? = when (saved) {
-    is SavedTab.Terminal -> graph.terminals.restoredTab(saved.cwd, saved.number, saved.name)
-    is SavedTab.File -> graph.files.tabFor(saved.cwd, saved.path)
-    is SavedTab.Commit -> graph.commits.restoredTab(saved.cwd, GitCommit(saved.sha, saved.subject, saved.authorTime))
   }
 
   private fun showChat(pane: Pane, saved: SavedPaneItem.Chat) {

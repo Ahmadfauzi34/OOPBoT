@@ -1,7 +1,7 @@
 package io.jeph.oopbot.data
 
+import io.jeph.oopbot.core.model.ExplorerTab
 import io.jeph.oopbot.host.GitDiffMode
-import io.jeph.oopbot.ui.git.ExplorerTab
 import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

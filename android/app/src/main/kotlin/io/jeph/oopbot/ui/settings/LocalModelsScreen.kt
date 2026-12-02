@@ -40,6 +40,7 @@ import io.jeph.oopbot.localmodel.catalog.LocalModelCatalog
 import io.jeph.oopbot.localmodel.catalog.LocalModelSettings
 import io.jeph.oopbot.localmodel.engine.Backend
 import io.jeph.oopbot.localmodel.engine.EngineKind
+import io.jeph.oopbot.localmodel.engine.label
 import io.jeph.oopbot.ui.chat.ConfirmDialog
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.theme.OopbotTokens

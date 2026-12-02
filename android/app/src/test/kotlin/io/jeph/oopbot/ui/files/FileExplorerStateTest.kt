@@ -1,6 +1,7 @@
 package io.jeph.oopbot.ui.files
 
 import androidx.compose.runtime.saveable.SaverScope
+import io.jeph.oopbot.core.model.ExplorerSort
 import io.jeph.oopbot.host.FileEntry
 import io.jeph.oopbot.host.FileError
 import io.jeph.oopbot.host.HostText

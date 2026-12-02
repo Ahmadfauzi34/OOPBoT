@@ -2,13 +2,11 @@ package io.jeph.oopbot.ui.settings
 
 import android.content.Context
 import android.text.format.Formatter
-import androidx.annotation.StringRes
 import io.jeph.oopbot.R
 import io.jeph.oopbot.localmodel.ModelArtifact
 import io.jeph.oopbot.localmodel.RuntimeState
 import io.jeph.oopbot.localmodel.catalog.DownloadFailure
-import io.jeph.oopbot.localmodel.engine.Backend
-import io.jeph.oopbot.localmodel.engine.EngineKind
+import io.jeph.oopbot.localmodel.engine.label
 
 /** "LiteRT-LM on the CPU, 614 MB". */
 internal fun buildLabel(context: Context, artifact: ModelArtifact): String = context.getString(
@@ -36,17 +34,4 @@ internal val RuntimeState.modelId: String?
     is RuntimeState.Loading -> modelId
     is RuntimeState.Ready -> modelId
     is RuntimeState.Failed -> modelId
-  }
-
-internal val EngineKind.label: Int
-  @StringRes get() = when (this) {
-    EngineKind.LLAMA -> R.string.local_models_engine_llama
-    EngineKind.LITERT -> R.string.local_models_engine_litert
-  }
-
-internal val Backend.label: Int
-  @StringRes get() = when (this) {
-    Backend.CPU -> R.string.local_models_backend_cpu
-    Backend.GPU -> R.string.local_models_backend_gpu
-    Backend.NPU -> R.string.local_models_backend_npu
   }

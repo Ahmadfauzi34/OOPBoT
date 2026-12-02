@@ -4,8 +4,8 @@ import android.util.Log
 import io.jeph.oopbot.agent.AppNotice
 import io.jeph.oopbot.agent.NoticeLevel
 import io.jeph.oopbot.agent.SavedNotice
+import io.jeph.oopbot.core.model.ExplorerTab
 import io.jeph.oopbot.host.GitDiffMode
-import io.jeph.oopbot.ui.git.ExplorerTab
 
 internal data class LegacyPrefsData(
   val workspaces: List<String>,

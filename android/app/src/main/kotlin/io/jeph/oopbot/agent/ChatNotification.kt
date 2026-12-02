@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import io.jeph.oopbot.MainActivity
 import io.jeph.oopbot.R
-import io.jeph.oopbot.ui.sidebar.FolderNames
+import io.jeph.oopbot.core.model.FolderDisplay
 
 /** A chat a notification opens: its project folder and session file. */
 internal data class ChatLocation(val cwd: String, val sessionPath: String)
@@ -52,7 +52,7 @@ internal object ChatNotification {
    * A notification on [channel] about [process], with its project, named as the sidebar names it with [names], and its
    * model under the title, that opens the chat when tapped and then goes away.
    */
-  fun builder(context: Context, channel: String, process: AgentProcess, names: FolderNames): Notification.Builder {
+  fun builder(context: Context, channel: String, process: AgentProcess, names: FolderDisplay): Notification.Builder {
     val project = names.name(process.cwd)
     val model = process.timeline.state.value.model?.optString("id")?.takeIf { it.isNotBlank() }
     val open = Intent(context, MainActivity::class.java)

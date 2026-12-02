@@ -2,8 +2,8 @@ package io.jeph.oopbot.agent
 
 import android.os.SystemClock
 import android.util.Log
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.data.RemoteHosts
 import io.jeph.oopbot.data.SessionRepository
 import io.jeph.oopbot.host.HostChannel

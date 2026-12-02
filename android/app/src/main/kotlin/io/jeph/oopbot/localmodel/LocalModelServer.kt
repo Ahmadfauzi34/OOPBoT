@@ -2,8 +2,8 @@ package io.jeph.oopbot.localmodel
 
 import android.os.SystemClock
 import android.util.Log
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.localmodel.http.HttpRequest
 import io.jeph.oopbot.localmodel.http.HttpResponse
 import io.jeph.oopbot.localmodel.http.LoopbackHttp

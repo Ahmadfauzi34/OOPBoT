@@ -1,9 +1,9 @@
 package io.jeph.oopbot.data
 
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
 import io.jeph.oopbot.agent.AgentRegistry
 import io.jeph.oopbot.agent.KeepAlive
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.host.AuthStatus
 import io.jeph.oopbot.host.ExternalEngineInfo
 import io.jeph.oopbot.host.HostClient

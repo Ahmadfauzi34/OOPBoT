@@ -2,9 +2,9 @@ package io.jeph.oopbot.ui.onboarding
 
 import android.content.Context
 import io.jeph.oopbot.AppGraph
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.host.HostFailure
 import io.jeph.oopbot.host.HostRejected
 import io.jeph.oopbot.termux.TermuxInstall

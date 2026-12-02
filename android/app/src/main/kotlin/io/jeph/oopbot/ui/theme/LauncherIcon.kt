@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import io.jeph.oopbot.MainActivity
+import io.jeph.oopbot.core.model.AppTheme
 import kotlinx.coroutines.flow.Flow
 
 /**

@@ -1,5 +1,6 @@
 package io.jeph.oopbot.ui.git
 
+import io.jeph.oopbot.core.model.ExplorerTab
 import io.jeph.oopbot.host.GitChange
 import io.jeph.oopbot.host.GitChanges
 import io.jeph.oopbot.host.GitDetection

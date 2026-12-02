@@ -5,8 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.data.RemoteHosts
 import io.jeph.oopbot.host.DEFAULT_SSH_PORT
 import io.jeph.oopbot.host.HostRejected

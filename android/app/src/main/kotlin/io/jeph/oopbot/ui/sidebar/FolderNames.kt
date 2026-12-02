@@ -7,9 +7,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.jeph.oopbot.AppGraph
-import io.jeph.oopbot.AppStrings
 import io.jeph.oopbot.R
 import io.jeph.oopbot.appGraph
+import io.jeph.oopbot.core.model.FolderDisplay
+import io.jeph.oopbot.core.platform.AppStrings
 import io.jeph.oopbot.data.folderKey
 import io.jeph.oopbot.host.RemoteHost
 import io.jeph.oopbot.host.RemoteHostsState
@@ -29,7 +30,7 @@ internal class FolderNames(
   private val remotes: RemoteHostsState,
   private val removedHost: String,
   private val separator: String,
-) {
+) : FolderDisplay {
   private val standIns = remotes.workspaces.associateBy { folderKey(it.cwd) }
 
   /** The remote folder [cwd] stands for, or null for a folder on the phone. */
@@ -41,7 +42,7 @@ internal class FolderNames(
   fun isRemote(cwd: String): Boolean = folderKey(cwd) in standIns
 
   /** The workspace's name: its folder's, or `~` for a home folder. */
-  fun name(cwd: String): String {
+  override fun name(cwd: String): String {
     val remote = remote(cwd) ?: return projectName(cwd, home)
     return remoteName(remote.path, remote.host?.home)
   }

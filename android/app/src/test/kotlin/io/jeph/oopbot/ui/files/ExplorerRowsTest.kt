@@ -1,5 +1,6 @@
 package io.jeph.oopbot.ui.files
 
+import io.jeph.oopbot.core.model.ExplorerSort
 import io.jeph.oopbot.host.FileEntry
 import org.junit.Assert.assertEquals
 import org.junit.Test

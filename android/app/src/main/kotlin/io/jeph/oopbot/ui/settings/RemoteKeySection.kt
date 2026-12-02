@@ -37,10 +37,10 @@ import io.jeph.oopbot.host.keyFingerprint
 import io.jeph.oopbot.ui.components.DialogConfirm
 import io.jeph.oopbot.ui.components.LucideIcon
 import io.jeph.oopbot.ui.components.OopbotDialog
-import io.jeph.oopbot.ui.sidebar.pathTextStyle
 import io.jeph.oopbot.ui.theme.OopbotFonts
 import io.jeph.oopbot.ui.theme.OopbotTokens
 import io.jeph.oopbot.ui.theme.oopbotColors
+import io.jeph.oopbot.ui.theme.pathTextStyle
 import java.io.IOException
 import kotlinx.coroutines.launch
 

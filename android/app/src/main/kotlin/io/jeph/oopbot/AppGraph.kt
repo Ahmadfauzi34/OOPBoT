@@ -31,6 +31,7 @@ import io.jeph.oopbot.data.SessionRepository
 import io.jeph.oopbot.files.FileTabRegistry
 import io.jeph.oopbot.git.CommitTabRegistry
 import io.jeph.oopbot.host.FileHost
+import io.jeph.oopbot.host.GitCommit
 import io.jeph.oopbot.host.GitHost
 import io.jeph.oopbot.host.HostClient
 import io.jeph.oopbot.localmodel.LocalModels
@@ -49,6 +50,8 @@ import io.jeph.oopbot.ui.schedules.ScheduleFormat
 import io.jeph.oopbot.ui.sidebar.folderNames
 import io.jeph.oopbot.workspace.OpenTabs
 import io.jeph.oopbot.workspace.Panes
+import io.jeph.oopbot.workspace.SavedLayout
+import io.jeph.oopbot.workspace.SavedTab
 import io.jeph.oopbot.workspace.WorkspaceLayout
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +62,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -151,7 +155,28 @@ internal class AppGraph(private val application: Application) {
   val explorerTrees = ExplorerTrees(fileHost, explorerCache, scope)
   val gitWorkspaces = GitWorkspaces(gitHost, explorerCache, scope)
   val commits = CommitTabRegistry(gitHost, tabs, preferences.trustedRepositories, scope)
-  val layout = WorkspaceLayout(this)
+  val layout = WorkspaceLayout(
+    tabs = tabs,
+    panes = panes,
+    registry = registry,
+    scope = scope,
+    store = object : WorkspaceLayout.Store {
+      override suspend fun awaitSessionsLoaded() {
+        sessionRepository.loaded.first { it }
+      }
+
+      override fun load(): SavedLayout? = preferences.savedLayout()
+
+      override fun save(layout: SavedLayout) = preferences.setSavedLayout(layout)
+    },
+    restoreTab = { saved ->
+      when (saved) {
+        is SavedTab.Terminal -> terminals.restoredTab(saved.cwd, saved.number, saved.name)
+        is SavedTab.File -> files.tabFor(saved.cwd, saved.path)
+        is SavedTab.Commit -> commits.restoredTab(saved.cwd, GitCommit(saved.sha, saved.subject, saved.authorTime))
+      }
+    },
+  )
   val localModels = LocalModels(application, scope, keepAlive, accountRepository, preferences)
   val scheduleRunner = ScheduleRunner(
     scheduleRepository,
