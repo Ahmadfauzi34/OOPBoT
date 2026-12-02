@@ -275,16 +275,17 @@ async fn reg011_live_todo_widget_emitted_on_tool_call_end_and_background_active_
     })
     .with_plugins(Arc::clone(&plugins));
 
-    // 1. Jalankan todo tool -> kirim ToolCallEnd -> setWidget harus terpancar langsung (sebelum TurnEnd)
-    let todo_tool = tools.get("todo").unwrap();
-    let todo_out = todo_tool
-        .execute(&json!({ "action": "create", "subject": "Widget Live" }))
+    // 1. Jalankan task_create -> kirim ToolCallEnd -> setWidget harus terpancar langsung (sebelum TurnEnd)
+    let task_create = tools.get("task_create").unwrap();
+    let task_update = tools.get("task_update").unwrap();
+    let todo_out = task_create
+        .execute(&json!({ "subject": "Widget Live" }))
         .await
         .unwrap();
     sink.on_event(&AgentEvent::ToolCallEnd {
         step_index: 0,
         call_id: "call_todo_1".into(),
-        tool_name: "todo".into(),
+        tool_name: "task_create".into(),
         status: ToolStatus::Done,
         output: todo_out,
         duration_ms: 2,
@@ -294,7 +295,7 @@ async fn reg011_live_todo_widget_emitted_on_tool_call_end_and_background_active_
     let widget_evt = events_after_todo
         .iter()
         .find(|v| v["type"] == "extension_ui_request" && v["method"] == "setWidget")
-        .expect("setWidget must be emitted immediately on todo ToolCallEnd");
+        .expect("setWidget must be emitted immediately on task_create ToolCallEnd");
     assert_eq!(widget_evt["widgetKey"], "todos");
     assert!(widget_evt["widgetLines"]
         .as_array()
@@ -302,16 +303,16 @@ async fn reg011_live_todo_widget_emitted_on_tool_call_end_and_background_active_
         .iter()
         .any(|l| l.as_str().unwrap_or("").contains("Widget Live")));
 
-    // Clear todo -> setWidget tanpa widgetLines harus terpancar untuk menghapus widget UI
-    let clear_out = todo_tool
-        .execute(&json!({ "action": "clear" }))
+    // Delete single task -> setWidget tanpa widgetLines harus terpancar untuk menghapus widget UI
+    let clear_out = task_update
+        .execute(&json!({ "id": 1, "status": "deleted" }))
         .await
         .unwrap();
     emitted.lock().unwrap().clear();
     sink.on_event(&AgentEvent::ToolCallEnd {
         step_index: 0,
         call_id: "call_todo_2".into(),
-        tool_name: "todo".into(),
+        tool_name: "task_update".into(),
         status: ToolStatus::Done,
         output: clear_out,
         duration_ms: 1,
@@ -323,10 +324,11 @@ async fn reg011_live_todo_widget_emitted_on_tool_call_end_and_background_active_
         .expect("setWidget clear must be emitted when todo becomes empty");
     assert!(clear_evt.get("widgetLines").is_none());
 
-    // 2. Jalankan background tool -> ToolCallEnd harus memancarkan oopbot_channel active: 1, lalu kill -> active: 0
-    let bg_tool = tools.get("background").unwrap();
-    let bg_start = bg_tool
-        .execute(&json!({ "action": "start", "command": "sleep 30" }))
+    // 2. Jalankan background_start -> ToolCallEnd harus memancarkan oopbot_channel active: 1, lalu background_kill -> active: 0
+    let bg_start_tool = tools.get("background_start").unwrap();
+    let bg_kill_tool = tools.get("background_kill").unwrap();
+    let bg_start = bg_start_tool
+        .execute(&json!({ "command": "sleep 30" }))
         .await
         .unwrap();
     let bg_id = bg_start["id"].as_u64().unwrap();
@@ -334,7 +336,7 @@ async fn reg011_live_todo_widget_emitted_on_tool_call_end_and_background_active_
     sink.on_event(&AgentEvent::ToolCallEnd {
         step_index: 0,
         call_id: "call_bg_1".into(),
-        tool_name: "background".into(),
+        tool_name: "background_start".into(),
         status: ToolStatus::Done,
         output: bg_start,
         duration_ms: 3,
@@ -346,15 +348,15 @@ async fn reg011_live_todo_widget_emitted_on_tool_call_end_and_background_active_
         .expect("background channel must be emitted on ToolCallEnd");
     assert_eq!(ch_active["data"]["active"], 1);
 
-    let bg_kill = bg_tool
-        .execute(&json!({ "action": "kill", "id": bg_id }))
+    let bg_kill = bg_kill_tool
+        .execute(&json!({ "id": bg_id }))
         .await
         .unwrap();
     emitted.lock().unwrap().clear();
     sink.on_event(&AgentEvent::ToolCallEnd {
         step_index: 0,
         call_id: "call_bg_2".into(),
-        tool_name: "background".into(),
+        tool_name: "background_kill".into(),
         status: ToolStatus::Done,
         output: bg_kill,
         duration_ms: 1,
@@ -387,11 +389,12 @@ async fn todo_plugin_persists_custom_entry_replays_on_resume_and_isolates_sessio
 
     let mut tools = ToolRegistry::new();
     server.runtime.plugins.register_active_tools(&mut tools);
-    let todo_tool = tools.get("todo").expect("todo tool must be registered");
+    let task_create = tools
+        .get("task_create")
+        .expect("task_create tool must be registered");
 
-    let created = todo_tool
+    let created = task_create
         .execute(&json!({
-            "action": "create",
             "subject": "Simpan state ke branch",
             "metadata": { "scope": "rpc" }
         }))
@@ -411,7 +414,7 @@ async fn todo_plugin_persists_custom_entry_replays_on_resume_and_isolates_sessio
     sink.on_event(&AgentEvent::ToolCallEnd {
         step_index: 0,
         call_id: "call_todo_persist_1".into(),
-        tool_name: "todo".into(),
+        tool_name: "task_create".into(),
         status: ToolStatus::Done,
         output: created,
         duration_ms: 2,
@@ -494,14 +497,14 @@ async fn todo_slash_command_lists_and_clears_session_todos() {
 
     let mut tools = ToolRegistry::new();
     server.runtime.plugins.register_active_tools(&mut tools);
-    let todo_tool = tools.get("todo").unwrap();
-    todo_tool
-        .execute(&json!({ "action": "create", "subject": "Langkah satu" }))
+    let task_create = tools.get("task_create").unwrap();
+    let task_update = tools.get("task_update").unwrap();
+    task_create
+        .execute(&json!({ "subject": "Langkah satu" }))
         .await
         .unwrap();
-    todo_tool
+    task_update
         .execute(&json!({
-            "action": "update",
             "id": 1,
             "status": "in_progress",
             "activeForm": "mengerjakan"

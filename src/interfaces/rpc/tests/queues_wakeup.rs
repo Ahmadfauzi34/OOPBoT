@@ -814,14 +814,16 @@ async fn rpc_background_channel_stop_terminates_active_tasks_and_notifier_emits_
     // 1. Jalankan proses singkat yang selesai alami -> notifier harus memancarkan active: 0
     let mut reg = crate::tools::ToolRegistry::new();
     bg_plugin.register_tools(&mut reg);
-    let tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
+    let bg_output = reg.get("background_output").unwrap();
 
-    let fast = tool
-        .execute(&json!({ "action": "start", "command": "echo ok" }))
+    let fast = bg_start
+        .execute(&json!({ "command": "echo ok" }))
         .await
         .unwrap();
     let fast_id = fast["id"].as_u64().unwrap();
-    tool.execute(&json!({ "action": "wait", "id": fast_id, "wait_timeout_secs": 5 }))
+    bg_output
+        .execute(&json!({ "id": fast_id, "wait_timeout_secs": 5 }))
         .await
         .unwrap();
 
@@ -845,7 +847,8 @@ async fn rpc_background_channel_stop_terminates_active_tasks_and_notifier_emits_
     );
 
     // 2. Jalankan proses sleep panjang lalu kirim channel command stop dari UI
-    tool.execute(&json!({ "action": "start", "command": "sleep 30" }))
+    bg_start
+        .execute(&json!({ "command": "sleep 30" }))
         .await
         .unwrap();
     assert_eq!(bg.active_count(), 1);
@@ -881,9 +884,8 @@ async fn background_completion_auto_wakeup_when_idle() {
                             "parts": [{
                                 "functionCall": {
                                     "id": "call_bg_start",
-                                    "name": "background",
+                                    "name": "background_start",
                                     "args": {
-                                        "action": "start",
                                         "label": "quick-job",
                                         "command": "sleep 0.25 && echo DONE_WAKEUP"
                                     }
@@ -1044,7 +1046,7 @@ async fn background_completion_queues_followup_when_streaming() {
     )
     .unwrap();
 
-    // Ambil background tool langsung agar kita bisa start task saat LLM sedang Streaming
+    // Ambil background_start langsung agar kita bisa start task saat LLM sedang Streaming
     let mut reg = crate::tools::ToolRegistry::new();
     server
         .runtime
@@ -1052,7 +1054,7 @@ async fn background_completion_queues_followup_when_streaming() {
         .get_plugin("oopbot-background")
         .unwrap()
         .register_tools(&mut reg);
-    let bg_tool = reg.get("background").unwrap();
+    let bg_start = reg.get("background_start").unwrap();
 
     let (cmd_tx, reader) = TestLineReader::new();
     let loop_task = tokio::spawn(async move {
@@ -1076,9 +1078,8 @@ async fn background_completion_queues_followup_when_streaming() {
         .unwrap();
 
     // 2. Jalankan task background cepat sementara agen masih Streaming
-    bg_tool
+    bg_start
         .execute(&json!({
-            "action": "start",
             "label": "stream-job",
             "command": "echo QUEUED_WAKEUP_OK"
         }))
@@ -1207,7 +1208,9 @@ async fn gate_instant_failed_background_observed_or_cleared_suppresses_ghost_wak
         .get_plugin("oopbot-background")
         .unwrap()
         .register_tools(&mut tool_reg);
-    let bg_tool = tool_reg.get("background").unwrap();
+    let bg_start = tool_reg.get("background_start").unwrap();
+    let bg_output = tool_reg.get("background_output").unwrap();
+    let bg_list = tool_reg.get("background_list").unwrap();
 
     let (cmd_tx, reader) = TestLineReader::new();
     let loop_task = tokio::spawn(async move {
@@ -1233,9 +1236,8 @@ async fn gate_instant_failed_background_observed_or_cleared_suppresses_ghost_wak
         .unwrap();
 
     // 2. Reproduksi screenshot: dua task gagal instan (`exit 1` / `exit 2`) saat Streaming
-    let t1 = bg_tool
+    let t1 = bg_start
         .execute(&json!({
-            "action": "start",
             "label": "Bun Web Server (Sed Upgrade)",
             "command": "echo EADDRINUSE >&2; exit 1"
         }))
@@ -1247,9 +1249,8 @@ async fn gate_instant_failed_background_observed_or_cleared_suppresses_ghost_wak
     })
     .await;
 
-    let t2 = bg_tool
+    let t2 = bg_start
         .execute(&json!({
-            "action": "start",
             "label": "Bun Retry",
             "command": "exit 2"
         }))
@@ -1261,13 +1262,16 @@ async fn gate_instant_failed_background_observed_or_cleared_suppresses_ghost_wak
     })
     .await;
 
-    // 3. Agen sudah mengobservasi t1 lewat `output` dan membersihkan t2 lewat `clear`
-    let out1 = bg_tool
-        .execute(&json!({ "action": "output", "id": t1_id }))
+    // 3. Agen sudah mengobservasi t1 lewat `background_output` dan membersihkan t2 lewat `background_list(clear_finished: true)`
+    let out1 = bg_output
+        .execute(&json!({ "id": t1_id }))
         .await
         .unwrap();
     assert_eq!(out1["status"], "failed");
-    let cleared = bg_tool.execute(&json!({ "action": "clear" })).await.unwrap();
+    let cleared = bg_list
+        .execute(&json!({ "clear_finished": true }))
+        .await
+        .unwrap();
     assert_eq!(cleared["removed"], 2);
 
     // 4. Lepas gate HTTP -> turn selesai, MUST NOT memicu ghost wakeup atau LLM turn kedua!

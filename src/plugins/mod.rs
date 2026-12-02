@@ -14,7 +14,11 @@ pub mod schedules;
 pub mod todo;
 pub mod web_access;
 
-pub use background::{BackgroundPlugin, BackgroundTool, BgCompletionEvent, BgTaskInfo};
+pub use background::{
+    BackgroundKillTool, BackgroundListTool, BackgroundOutputTool, BackgroundPlugin,
+    BackgroundStartTool, BgCompletionEvent, BgTaskInfo,
+};
+pub(crate) use background::is_background_tool_name;
 pub use interact::{
     AskCallback, InteractPlugin, NotifyCallback, UiDialogAnswer, UiDialogKind, UiDialogRequest,
 };
@@ -23,9 +27,10 @@ pub use schedules::{
     ScheduleProposalResult, DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS,
 };
 pub use todo::{
-    NO_TODOS_MESSAGE, TODO_STATE_ENTRY, TODO_WIDGET_KEY, TaskItem, TaskStatus, TodoDetails,
-    TodoPlugin, TodoState, TodoTool,
+    NO_TODOS_MESSAGE, TODO_STATE_ENTRY, TODO_WIDGET_KEY, TaskCreateTool, TaskGetTool, TaskItem,
+    TaskListTool, TaskStatus, TaskUpdateTool, TodoDetails, TodoPlugin, TodoState,
 };
+pub(crate) use todo::is_task_tool_name;
 pub use web_access::{FetchPageTool, WebAccessPlugin, WebSearchTool};
 
 use crate::common::BoxError;
@@ -342,10 +347,16 @@ mod tests {
         let mut tools = ToolRegistry::new();
         registry.register_active_tools(&mut tools);
 
-        assert!(tools.get("todo").is_some());
+        assert!(tools.get("task_create").is_some());
+        assert!(tools.get("task_update").is_some());
+        assert!(tools.get("task_list").is_some());
+        assert!(tools.get("task_get").is_some());
         assert!(tools.get("web_search").is_some());
         assert!(tools.get("fetch_page").is_some());
-        assert!(tools.get("background").is_none()); // Tidak diaktifkan
+        assert!(tools.get("background_start").is_none()); // Tidak diaktifkan
+        assert!(tools.get("background_output").is_none());
+        assert!(tools.get("background_list").is_none());
+        assert!(tools.get("background_kill").is_none());
     }
 
     #[test]

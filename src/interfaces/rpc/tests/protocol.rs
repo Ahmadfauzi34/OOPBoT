@@ -80,10 +80,13 @@ fn rpc_server_activates_plugins_from_extensions_arg() {
     // Tool & system instruction kini milik agen (langkah 4) — intent tes
     // sama: new() mengaktifkan plugin dan merakit instruksi RPC-nya.
     let tool_names = server.agent.tool_names();
-    assert!(tool_names.contains(&"todo"));
+    assert!(tool_names.contains(&"task_create"));
+    assert!(tool_names.contains(&"task_update"));
+    assert!(tool_names.contains(&"task_list"));
+    assert!(tool_names.contains(&"task_get"));
     assert!(tool_names.contains(&"web_search"));
     assert!(tool_names.contains(&"fetch_page"));
-    assert!(!tool_names.contains(&"background"));
+    assert!(!tool_names.contains(&"background_start"));
     let sys = server.agent.system_instruction();
     assert!(sys.contains("Current time (UTC): "));
     assert!(sys.contains("prefer `edit_file`"));

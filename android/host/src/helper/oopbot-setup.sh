@@ -76,7 +76,7 @@ command -v curl >/dev/null 2>&1 || fail "curl is missing after installation."
 command -v node >/dev/null 2>&1 || fail "Node.js is missing after installation."
 
 extra_net_pkgs=()
-for spec in aria2:aria2c wget:wget jq:jq dnsutils:dig netcat-openbsd:nc openssh:ssh git:git; do
+for spec in aria2:aria2c wget:wget jq:jq dnsutils:dig netcat-openbsd:nc openssh:ssh git:git ripgrep:rg; do
   pkg_name=${spec%:*}
   bin_name=${spec#*:}
   command -v "$bin_name" >/dev/null 2>&1 || extra_net_pkgs+=("$pkg_name")

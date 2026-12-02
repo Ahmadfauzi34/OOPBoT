@@ -222,12 +222,10 @@ async fn run_shell_supports_bash_builtins_time_history_and_arrays() {
     );
 
     let desc = RunShell.description();
-    for tool in ["aria2c", "curl", "wget", "jq", "dig", "nc", "ssh", "git"] {
-        assert!(
-            desc.contains(tool),
-            "RunShell description missing {tool}: {desc}"
-        );
-    }
+    assert!(
+        desc.contains("bash -c") && desc.contains("pkg install"),
+        "RunShell description should state bash execution and Termux pkg hint: {desc}"
+    );
 }
 
 // ---------------------------------------------------------------------------

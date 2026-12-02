@@ -298,7 +298,7 @@ fn try_parse_todo_state(val: &Value) -> Option<TodoState> {
 ///
 /// Sesuai perilaku `oopbot-todo`:
 /// - Entri custom `customType: "oopbot-todo-state"` menjadi sumber utama terbaru.
-/// - Jika belum ada, fallback ke `details` pada `toolResult` terakhir milik tool `"todo"`.
+/// - Jika belum ada, fallback ke `details` pada `toolResult` terakhir milik tool task (`"todo"`, `"task_create"`, `"task_update"`).
 pub fn replay_branch_entries(entries: &[Value]) -> TodoState {
     let mut from_entries: Option<TodoState> = None;
     let mut from_results: Option<TodoState> = None;
@@ -315,7 +315,9 @@ pub fn replay_branch_entries(entries: &[Value]) -> TodoState {
             "message" => {
                 let msg = &entry["message"];
                 if msg["role"].as_str() == Some("toolResult")
-                    && msg["toolName"].as_str() == Some("todo")
+                    && msg["toolName"]
+                        .as_str()
+                        .is_some_and(super::is_task_tool_name)
                 {
                     if let Some(parsed) = try_parse_todo_state(&msg["details"]) {
                         from_results = Some(parsed);

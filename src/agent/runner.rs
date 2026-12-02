@@ -800,7 +800,10 @@ pub(super) fn default_system_instruction(tools: &ToolRegistry) -> String {
 }
 
 pub(super) fn strip_internal_tool_fields_for_llm(tool_name: &str, mut result: Value) -> Value {
-    if matches!(tool_name, "todo" | "edit_file") {
+    if matches!(
+        tool_name,
+        "todo" | "task_create" | "task_update" | "task_list" | "task_get" | "edit_file"
+    ) {
         if let Some(obj) = result.as_object_mut() {
             obj.remove("details");
         }

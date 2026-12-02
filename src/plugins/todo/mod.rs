@@ -29,14 +29,19 @@ pub use state::{
 
 use super::Plugin;
 use crate::tools::{Tool, ToolRegistry};
-use actions::{
-    execute_batch, execute_clear, execute_create, execute_delete, execute_get, execute_list,
-    execute_update, parse_task_id,
-};
+use actions::{execute_create, execute_get, execute_list, execute_update, parse_task_id};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::any::Any;
 use std::sync::{Arc, Mutex};
+
+/// Mengembalikan `true` jika nama tool merupakan tool task/todo (termasuk nama legacy `"todo"`).
+pub(crate) fn is_task_tool_name(name: &str) -> bool {
+    matches!(
+        name,
+        "todo" | "task_create" | "task_update" | "task_list" | "task_get"
+    )
+}
 
 pub struct TodoPlugin {
     pub state: Arc<Mutex<TodoState>>,
@@ -118,7 +123,16 @@ impl Plugin for TodoPlugin {
     }
 
     fn register_tools(&self, registry: &mut ToolRegistry) {
-        registry.register(Box::new(TodoTool {
+        registry.register(Box::new(TaskCreateTool {
+            state: Arc::clone(&self.state),
+        }));
+        registry.register(Box::new(TaskUpdateTool {
+            state: Arc::clone(&self.state),
+        }));
+        registry.register(Box::new(TaskListTool {
+            state: Arc::clone(&self.state),
+        }));
+        registry.register(Box::new(TaskGetTool {
             state: Arc::clone(&self.state),
         }));
     }
@@ -126,14 +140,8 @@ impl Plugin for TodoPlugin {
     fn system_prompt_append(&self) -> Option<String> {
         Some(
             "## Todo & Task Management Guidelines\n\
-            - Use `todo` for multi-step work (3+ steps), when the user gives a list of tasks, or to track an action plan. Skip it for simple conversational questions.\n\
-            - Actions: `create` (single via `subject` or batch via `tasks`), `update`, `batch` (atomic `create`/`update`/`delete` `operations`), `list`, `get`, `delete`, `clear`.\n\
-            - 4-state lifecycle: `pending` -> `in_progress` -> `completed`, plus `deleted` (tombstone). A `completed` task can only transition to `deleted`.\n\
-            - Tasks with unfinished `blockedBy` dependencies (`pending`/`in_progress`) cannot move to `in_progress` or `completed` until blockers complete or are deleted.\n\
-            - Mark a task `in_progress` with `activeForm` (e.g., \"writing unit tests\") when starting it, and mark it `completed` only after verifying no errors or failing tests remain. Prefer one `in_progress` task at a time.\n\
-            - Use `blockedBy` (or `dependsOnBatchIndex` in batch `create.tasks`) for initial dependencies, and `addBlockedBy` / `removeBlockedBy` on `update` (cycles are rejected).\n\
-            - Supports `owner` and `metadata` (pass `null` for a `metadata` key on `update` to remove it; pass `null` or `\"\"` for `description`/`activeForm`/`owner` to clear it).\n\
-            - Changes persist automatically in the session branch and update the user's Android UI widget."
+            - Use `task_create`, `task_update`, `task_list`, and `task_get` to track multi-step work (3+ steps) or explicit task lists; skip them for simple questions.\n\
+            - Keep at most one task `in_progress` at a time, and mark a task `completed` only after verifying no errors or failing tests remain."
                 .to_string(),
         )
     }
@@ -155,7 +163,7 @@ impl Plugin for TodoPlugin {
         tool_name: &str,
         tool_output: &Value,
     ) -> Option<(&'static str, Value)> {
-        if tool_name == "todo" && tool_output["changed"].as_bool() == Some(true) {
+        if is_task_tool_name(tool_name) && tool_output["changed"].as_bool() == Some(true) {
             let details = tool_output.get("details")?;
             if !details.is_null() {
                 return Some((TODO_STATE_ENTRY, details.clone()));
@@ -169,44 +177,32 @@ impl Plugin for TodoPlugin {
     }
 }
 
-pub struct TodoTool {
+pub struct TaskCreateTool {
     pub state: Arc<Mutex<TodoState>>,
 }
 
 #[async_trait]
-impl Tool for TodoTool {
+impl Tool for TaskCreateTool {
     fn name(&self) -> &'static str {
-        "todo"
+        "task_create"
     }
 
     fn description(&self) -> &'static str {
-        "Manage a structured task list to track multi-step progress. \
-        Actions: `create` (one task via `subject` or many via `tasks`), `update` (status/fields/dependencies/owner/metadata), \
-        `batch` (atomic list of create/update/delete operations), `list` (optional status/owner/includeDeleted filters), \
-        `get` (full details for one task including `blocks`), `delete` (tombstone and unlink `blockedBy`), `clear` (remove all tasks without resetting `nextId`). \
-        States: `pending` -> `in_progress` -> `completed`, plus `deleted`."
+        "Create one task (via `subject`) or multiple tasks atomically (via `tasks`). \
+         Supports descriptions, `activeForm`, initial `blockedBy` dependencies, `owner`, and `metadata`."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["create", "update", "batch", "list", "get", "delete", "clear"],
-                    "description": "Todo operation to perform."
-                },
-                "id": {
-                    "type": "number",
-                    "description": "Positive task ID >= 1 (required for `update`, `get`, and `delete`)."
-                },
                 "subject": {
                     "type": "string",
-                    "description": "Concise task title/summary (required for single `create`)."
+                    "description": "Concise task title/summary (for creating a single task)."
                 },
                 "tasks": {
                     "type": "array",
-                    "description": "Task list for atomic batch `create` (replaces single `subject`); each item supports `subject`, `description`, `activeForm`, `blockedBy`, `dependsOnBatchIndex`, `owner`, and `metadata`.",
+                    "description": "Atomic batch list of tasks to create instead of a single `subject`. Each item supports `subject`, `description`, `activeForm`, `blockedBy`, `dependsOnBatchIndex`, `owner`, and `metadata`.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -221,94 +217,208 @@ impl Tool for TodoTool {
                         "required": ["subject"]
                     }
                 },
-                "operations": {
-                    "type": "array",
-                    "description": "Atomic list of operations for `batch` (each item must have `action`: `create`|`update`|`delete` and its arguments).",
-                    "items": { "type": "object" }
-                },
                 "description": {
                     "type": "string",
-                    "description": "Detailed task instructions (pass `null` or empty string on `update` to clear)."
+                    "description": "Detailed task instructions."
                 },
                 "activeForm": {
                     "type": "string",
                     "description": "Present-continuous status label shown while active (e.g., \"writing unit tests\")."
                 },
-                "status": {
-                    "type": "string",
-                    "enum": ["pending", "in_progress", "completed", "deleted"],
-                    "description": "New task status (for `update`) or status filter (for `list`)."
-                },
                 "blockedBy": {
                     "type": "array",
                     "items": { "type": "number" },
-                    "description": "Initial blocking task IDs (for `create`)."
-                },
-                "addBlockedBy": {
-                    "type": "array",
-                    "items": { "type": "number" },
-                    "description": "Task IDs to add to `blockedBy` (for `update`, additive merge)."
-                },
-                "removeBlockedBy": {
-                    "type": "array",
-                    "items": { "type": "number" },
-                    "description": "Task IDs to remove from `blockedBy` (for `update`)."
+                    "description": "Initial blocking task IDs."
                 },
                 "owner": {
                     "type": "string",
-                    "description": "Assigned owner/agent (for `create`/`update`, or filter for `list`)."
+                    "description": "Assigned owner/agent."
                 },
                 "metadata": {
                     "type": "object",
-                    "description": "Arbitrary JSON metadata object (pass `null` for a key on `update` to delete that key)."
-                },
-                "includeDeleted": {
-                    "type": "boolean",
-                    "description": "When true on `list`, include tombstoned (`deleted`) tasks."
+                    "description": "Arbitrary JSON metadata object."
                 }
-            },
-            "required": ["action"]
+            }
         })
     }
 
     fn preview(&self, args: &Value) -> String {
-        let action = args["action"].as_str().unwrap_or("unknown");
-        let id = parse_task_id(&args["id"], "id").ok();
-        let subject = args["subject"].as_str().unwrap_or("");
-        match (action, id, subject) {
-            ("create", _, _) if args.get("tasks").and_then(Value::as_array).is_some() => {
-                let n = args["tasks"].as_array().map(|a| a.len()).unwrap_or(0);
-                format!("todo create batch ({} tasks)", n)
-            }
-            ("create", _, s) => format!("todo create: {}", sanitize_text(s)),
-            ("batch", _, _) => {
-                let n = args["operations"].as_array().map(|a| a.len()).unwrap_or(0);
-                format!("todo batch ({} ops)", n)
-            }
-            ("update", Some(i), _) => format!("todo update #{}", i),
-            ("get", Some(i), _) => format!("todo get #{}", i),
-            ("delete", Some(i), _) => format!("todo delete #{}", i),
-            ("list", _, _) => "todo list".to_string(),
-            _ => format!("todo {}", action),
+        if let Some(arr) = args.get("tasks").and_then(Value::as_array) {
+            format!("task_create ({} tasks)", arr.len())
+        } else {
+            let s = args["subject"].as_str().unwrap_or("");
+            format!("task_create: {}", sanitize_text(s))
         }
     }
 
     async fn execute(&self, args: &Value) -> Result<Value, String> {
-        let action = args["action"]
-            .as_str()
-            .ok_or_else(|| "argumen 'action' wajib diisi".to_string())?;
-
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        execute_create(&mut state, args)
+    }
+}
 
-        match action {
-            "create" => execute_create(&mut state, args),
-            "update" => execute_update(&mut state, args),
-            "batch" => execute_batch(&mut state, args),
-            "list" => execute_list(&state, args),
-            "get" => execute_get(&state, args),
-            "delete" => execute_delete(&mut state, args),
-            "clear" => execute_clear(&mut state, args),
-            other => Err(format!("Aksi '{}' tidak dikenal untuk tool todo", other)),
+pub struct TaskUpdateTool {
+    pub state: Arc<Mutex<TodoState>>,
+}
+
+#[async_trait]
+impl Tool for TaskUpdateTool {
+    fn name(&self) -> &'static str {
+        "task_update"
+    }
+
+    fn description(&self) -> &'static str {
+        "Update an existing task's `status` (`pending`, `in_progress`, `completed`, `deleted`), fields, \
+         dependencies (`addBlockedBy`/`removeBlockedBy`), `owner`, or `metadata`. \
+         Setting `status` to `deleted` tombstones the task and removes it from other tasks' `blockedBy`."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "number",
+                    "description": "Positive task ID >= 1."
+                },
+                "status": {
+                    "type": "string",
+                    "enum": ["pending", "in_progress", "completed", "deleted"],
+                    "description": "New task status."
+                },
+                "subject": {
+                    "type": "string",
+                    "description": "Updated concise task title."
+                },
+                "description": {
+                    "type": "string",
+                    "description": "Updated task instructions (pass `null` or empty string to clear)."
+                },
+                "activeForm": {
+                    "type": "string",
+                    "description": "Present-continuous status label shown while active (pass `null` or empty string to clear)."
+                },
+                "addBlockedBy": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "description": "Task IDs to add to `blockedBy` (additive merge; cycles rejected)."
+                },
+                "removeBlockedBy": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "description": "Task IDs to remove from `blockedBy`."
+                },
+                "owner": {
+                    "type": "string",
+                    "description": "Assigned owner/agent (pass `null` or empty string to clear)."
+                },
+                "metadata": {
+                    "type": "object",
+                    "description": "Metadata keys to merge (pass `null` for a key to delete it)."
+                }
+            },
+            "required": ["id"]
+        })
+    }
+
+    fn preview(&self, args: &Value) -> String {
+        match (
+            parse_task_id(&args["id"], "id").ok(),
+            args["status"].as_str(),
+        ) {
+            (Some(id), Some(st)) => format!("task_update #{} -> {}", id, st),
+            (Some(id), None) => format!("task_update #{}", id),
+            _ => "task_update".to_string(),
         }
+    }
+
+    async fn execute(&self, args: &Value) -> Result<Value, String> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        execute_update(&mut state, args)
+    }
+}
+
+pub struct TaskListTool {
+    pub state: Arc<Mutex<TodoState>>,
+}
+
+#[async_trait]
+impl Tool for TaskListTool {
+    fn name(&self) -> &'static str {
+        "task_list"
+    }
+
+    fn description(&self) -> &'static str {
+        "List tasks in the current session, optionally filtered by `status`, `owner`, or `includeDeleted`."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "string",
+                    "enum": ["pending", "in_progress", "completed", "deleted"],
+                    "description": "Optional status filter."
+                },
+                "owner": {
+                    "type": "string",
+                    "description": "Optional owner filter."
+                },
+                "includeDeleted": {
+                    "type": "boolean",
+                    "description": "When true, include tombstoned (`deleted`) tasks."
+                }
+            }
+        })
+    }
+
+    fn preview(&self, _args: &Value) -> String {
+        "task_list".to_string()
+    }
+
+    async fn execute(&self, args: &Value) -> Result<Value, String> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        execute_list(&state, args)
+    }
+}
+
+pub struct TaskGetTool {
+    pub state: Arc<Mutex<TodoState>>,
+}
+
+#[async_trait]
+impl Tool for TaskGetTool {
+    fn name(&self) -> &'static str {
+        "task_get"
+    }
+
+    fn description(&self) -> &'static str {
+        "Get full details for a single task by ID, including `blockedBy`, `blocks`, `owner`, and `metadata`."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "number",
+                    "description": "Positive task ID >= 1."
+                }
+            },
+            "required": ["id"]
+        })
+    }
+
+    fn preview(&self, args: &Value) -> String {
+        match parse_task_id(&args["id"], "id").ok() {
+            Some(id) => format!("task_get #{}", id),
+            None => "task_get".to_string(),
+        }
+    }
+
+    async fn execute(&self, args: &Value) -> Result<Value, String> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        execute_get(&state, args)
     }
 }
