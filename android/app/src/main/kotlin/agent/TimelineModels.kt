@@ -1,0 +1,212 @@
+package app.oopbot.agent
+
+import androidx.compose.runtime.Immutable
+import app.oopbot.core.model.AppNotice
+import app.oopbot.core.model.NoticeLevel
+import app.oopbot.core.model.ScheduleProposalUi
+import org.json.JSONObject
+
+/** Everything the chat screen renders for one Pi process. [model] is Pi's model JSON (`provider`, `id`, `input`). */
+@Immutable
+data class TimelineState(
+  val items: List<TimelineItem> = emptyList(),
+  val busy: Boolean = false,
+  val queue: List<String> = emptyList(),
+  /** The first of the dialogs Pi waits on; the next shows once this one is answered or expires. */
+  val pendingUi: ExtensionUiRequest? = null,
+  /** The ids of every dialog Pi waits on, oldest first, [pendingUi]'s among them. */
+  val pendingUiIds: List<String> = emptyList(),
+  /**
+   * [pendingUi]'s place among the dialogs asked since none were waiting, counting from 1, and how many of those
+   * were shown or still wait, so "2 of 3" grows as more come in while the user answers.
+   */
+  val pendingUiNumber: Int = 0,
+  val pendingUiCount: Int = 0,
+  val model: JSONObject? = null,
+  val thinkingLevel: String? = null,
+  /**
+   * Pi may already have taken [queue]'s messages for its next turn: from `turn_end` until that turn's reply starts
+   * or the run ends. `clear_queue` still returns them meanwhile, yet Pi delivers them anyway.
+   */
+  val queueInFlight: Boolean = false,
+) {
+  /**
+   * [items] as the stream shows them, with each run of two or more steps folded into [TimelineItem.Steps]. Built once,
+   * on first read; read it off the main thread first, as the screen's timeline does, since it walks every item.
+   */
+  val stream: StepStream by lazy { StepStream.of(items) }
+
+  /** This state with its [stream] built, for a screen to read without walking the items itself. */
+  fun withStream(): TimelineState = apply { stream }
+}
+
+/**
+ * The shortest time between two screen updates of streamed content. Every update re-parses and lays out the
+ * whole streamed block, so the screen takes about ten a second rather than one per delta.
+ */
+internal const val STREAM_UPDATE_MILLIS = 100L
+
+/**
+ * One row of the chat stream. [key] stays the same while a streamed block is rebuilt from `message_end`. User
+ * messages and text blocks carry their message's `timestamp`: when Pi created it, or when this process first saw it
+ * if Pi gave none.
+ */
+@Immutable
+sealed interface TimelineItem {
+  val key: String
+
+  @Immutable
+  data class User(override val key: String, val text: String, val images: List<ImagePart>, val timestamp: Long) :
+    TimelineItem
+
+  @Immutable
+  data class AssistantText(
+    override val key: String,
+    val markdown: String,
+    val streaming: Boolean,
+    val timestamp: Long,
+  ) : TimelineItem
+
+  @Immutable
+  data class Thinking(override val key: String, val text: String, val streaming: Boolean) : TimelineItem
+
+  /**
+   * While [argsStreaming], [args] is only parsed until the argument the chat row shows (`path`, or `command` for
+   * `bash`) is final; [ChatTimeline.streamingArguments] has the raw text that has arrived so far. A call [byUser] is
+   * a `!command` the user ran, not a step of the agent's. [figure] is what its row notes about the result. [details]
+   * are the result's `details`, kept only for a `subagent` call ([SUBAGENT_TOOL]), whose row leads to the run's
+   * transcript through them once the run is gone; see [SubagentResult].
+   */
+  @Immutable
+  data class ToolCall(
+    override val key: String,
+    val id: String,
+    val toolName: String,
+    val args: JSONObject?,
+    val output: String?,
+    val isError: Boolean,
+    val status: ToolStatus,
+    val argsStreaming: Boolean = false,
+    val byUser: Boolean = false,
+    val figure: StepFigure? = null,
+    val details: JSONObject? = null,
+  ) : TimelineItem
+
+  @Immutable
+  data class Error(override val key: String, val cause: ErrorCause) : TimelineItem
+
+  /**
+   * A message an extension added with `sendMessage` and `display` set: OOPBoT sends its [markdown] and [images] to
+   * the model as user content, and shows them apart from the conversation under the extension's [customType].
+   */
+  @Immutable
+  data class ExtensionMessage(
+    override val key: String,
+    val customType: String,
+    val markdown: String,
+    val images: List<ImagePart>,
+  ) : TimelineItem
+
+  /**
+   * A message an extension showed with `ctx.ui.notify`, or a notice of OOPBoT's own ([appNotice]) shown the same way.
+   * Pi keeps no record of either, so OOPBoT saves it as a [SavedNotice] and puts it back whenever the chat reloads its
+   * history.
+   */
+  @Immutable
+  data class ExtensionNotice(
+    override val key: String,
+    val level: NoticeLevel,
+    val message: String,
+    val appNotice: AppNotice? = null,
+  ) : TimelineItem
+
+  @Immutable
+  data class Notice(override val key: String, val kind: NoticeKind) : TimelineItem
+
+  /**
+   * Closes a run that started at [startedAt]; [durationMillis] is null while Pi is still working. A run the user
+   * [stopped] ended with Stop.
+   */
+  @Immutable
+  data class TurnFooter(
+    override val key: String,
+    val startedAt: Long,
+    val durationMillis: Long?,
+    val stopped: Boolean = false,
+  ) : TimelineItem
+
+  @Immutable
+  data class ExitBanner(override val key: String, val code: Int?, val stderr: String) : TimelineItem
+
+  /**
+   * Two or more [steps] in a row, which the stream folds into one line: thinking blocks and the agent's tool calls.
+   * Keyed by its first step, so the key holds as steps arrive. [current] is the step the folded line shows while the
+   * run [outcome] says is still going.
+   */
+  @Immutable
+  data class Steps(
+    override val key: String,
+    val steps: List<TimelineItem>,
+    val outcome: StepsOutcome,
+    val current: TimelineItem,
+  ) : TimelineItem
+}
+
+/** What a [TimelineItem.Notice] says about Pi's own work on the chat. */
+enum class NoticeKind {
+  Retrying,
+  Compacting,
+  Compacted,
+}
+
+/** What failed in a [TimelineItem.Error]. The messages are Pi's own words, which OOPBoT shows as they are. */
+@Immutable
+sealed interface ErrorCause {
+  /** A request to the model failed; [message] is null when Pi gave no reason. */
+  @Immutable
+  data class Request(val message: String?) : ErrorCause
+
+  /** Compacting the context failed; [message] is null when Pi gave no reason. */
+  @Immutable
+  data class Compaction(val message: String?) : ErrorCause
+
+  /** An extension's command threw [error]; [path] is how Pi names the extension. */
+  @Immutable
+  data class Extension(val path: String, val error: String) : ErrorCause
+}
+
+/** A base64-encoded image attached to a user message. */
+@Immutable
+data class ImagePart(val data: String, val mimeType: String)
+
+enum class ToolStatus { Pending, Running, Done }
+
+/**
+ * A blocking `extension_ui_request` dialog (`select`, `confirm`, `input`, `editor`, or `schedule_proposal`) awaiting
+ * an answer. [expiresAt] is when Pi stops waiting and answers with its default ([System.currentTimeMillis]); null when
+ * it waits for good.
+ */
+@Immutable
+data class ExtensionUiRequest(
+  val id: String,
+  val method: String,
+  val title: String?,
+  val message: String?,
+  val options: List<String>,
+  val placeholder: String?,
+  val prefill: String?,
+  val expiresAt: Long? = null,
+  val scheduleProposal: ScheduleProposalUi? = null,
+)
+
+/**
+ * How long Pi waits on dialog `extension_ui_request` [event] before answering it with its default, or null when it waits
+ * for the answer. Pi treats a `timeout` of 0 as none and answers a negative one at once.
+ */
+internal fun dialogTimeoutMillis(event: JSONObject): Long? =
+  (event.opt("timeout") as? Number)?.toLong()?.takeIf { it != 0L }?.coerceAtLeast(0)
+
+/** One-shot UI actions requested by Pi extensions. */
+sealed interface TimelineEffect {
+  data class SetEditorText(val text: String) : TimelineEffect
+}

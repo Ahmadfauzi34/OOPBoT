@@ -2,7 +2,7 @@
 //!
 //! Menyediakan:
 //! 1. **C-ABI (`oopbot_*`)**: untuk pemanggilan dari C/C++, JNA, Python, atau Node.
-//! 2. **Android JNI (`Java_io_jeph_oopbot_host_OopbotBridge_*`)**: untuk pemanggilan
+//! 2. **Android JNI (`Java_app_oopbot_host_OopbotBridge_*`)**: untuk pemanggilan
 //!    langsung dari aplikasi Android Kotlin (`OopbotBridge.kt`) lewat `System.loadLibrary("oopbot")`
 //!    tanpa memerlukan dependensi crate tambahan.
 
@@ -19,11 +19,11 @@ pub use c_abi::{
 };
 pub(crate) use dispatch::dispatch_request;
 pub use jni::{
-    Java_io_jeph_oopbot_host_OopbotBridge_engineFree,
-    Java_io_jeph_oopbot_host_OopbotBridge_engineNew,
-    Java_io_jeph_oopbot_host_OopbotBridge_engineRequest,
-    Java_io_jeph_oopbot_host_OopbotBridge_referenceCatalog,
-    Java_io_jeph_oopbot_host_OopbotBridge_version, JBoolean, JLong, JObject, JString, JniEnv,
+    Java_app_oopbot_host_OopbotBridge_engineFree,
+    Java_app_oopbot_host_OopbotBridge_engineNew,
+    Java_app_oopbot_host_OopbotBridge_engineRequest,
+    Java_app_oopbot_host_OopbotBridge_referenceCatalog,
+    Java_app_oopbot_host_OopbotBridge_version, JBoolean, JLong, JObject, JString, JniEnv,
     JniNativeInterface,
 };
 

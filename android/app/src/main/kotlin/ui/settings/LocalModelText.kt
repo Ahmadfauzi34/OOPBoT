@@ -1,0 +1,37 @@
+package app.oopbot.ui.settings
+
+import android.content.Context
+import android.text.format.Formatter
+import app.oopbot.R
+import app.oopbot.localmodel.ModelArtifact
+import app.oopbot.localmodel.RuntimeState
+import app.oopbot.localmodel.catalog.DownloadFailure
+import app.oopbot.localmodel.engine.label
+
+/** "LiteRT-LM on the CPU, 614 MB". */
+internal fun buildLabel(context: Context, artifact: ModelArtifact): String = context.getString(
+  R.string.local_models_build,
+  context.getString(artifact.engine.label),
+  context.getString(artifact.backend.label),
+  Formatter.formatShortFileSize(context, artifact.sizeBytes),
+)
+
+internal fun failureText(context: Context, failure: DownloadFailure): String = when (failure) {
+  is DownloadFailure.NotEnoughSpace ->
+    context.getString(R.string.local_models_error_space, Formatter.formatShortFileSize(context, failure.neededBytes))
+
+  DownloadFailure.Network -> context.getString(R.string.local_models_error_network)
+
+  is DownloadFailure.Http -> context.getString(R.string.local_models_error_http, failure.status)
+
+  DownloadFailure.Corrupt -> context.getString(R.string.local_models_error_corrupt)
+}
+
+/** The model the runtime holds or is loading, if any. */
+internal val RuntimeState.modelId: String?
+  get() = when (this) {
+    RuntimeState.Stopped -> null
+    is RuntimeState.Loading -> modelId
+    is RuntimeState.Ready -> modelId
+    is RuntimeState.Failed -> modelId
+  }

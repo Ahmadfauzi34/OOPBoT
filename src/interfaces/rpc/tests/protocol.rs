@@ -68,7 +68,7 @@ fn formats_web_search_with_engine_note_and_source() {
 fn rpc_server_activates_plugins_from_extensions_arg() {
     let tmp = TempConfigGuard::new("oopbot_plugins_test");
     let extensions = vec![
-        "/data/user/0/io.jeph.oopbot/files/extensions/oopbot-todo/index.js".to_string(),
+        "/data/user/0/app.oopbot/files/extensions/oopbot-todo/index.js".to_string(),
         "oopbot-web-access".to_string(),
     ];
 
