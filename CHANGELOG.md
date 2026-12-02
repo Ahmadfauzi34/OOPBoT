@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.26] - 2026-12-02
+
+### Changed
+- **Conventional Agent Prompts, Focused Tool Surface & Prompt Diet (#78, #79):**
+  - Unified CLI (`default_system_instruction`) and RPC/Android (`default_rpc_system_instruction`) on a shared concise English system prompt with session-start UTC clock grounding (`current_utc_timestamp_context`) and user-language response guidance.
+  - Standardized all built-in and plugin tool descriptions/schemas to concise English, added optional 1-indexed inclusive `start_line`/`end_line` slicing (plus tolerant `offset`/`limit` aliases) to `read_file`, and added tolerant parameter aliases (`old_text`/`old_string` in `edit_file`, `snake_case` aliases in `propose_schedule`) with conflict rejection.
+  - Split multiplexed `todo` into strictly-typed `task_create`, `task_update` (with `status="deleted"` unlinking `blockedBy`), `task_list`, and `task_get` tools while preserving full backwards compatibility with Android `todos` widget and legacy `"todo"` branch replay.
+  - Split multiplexed `background` into `background_start`, `background_output` (merging event-driven `wait_timeout_secs`/`pattern` with `since_byte` cursor scoping and output filters), `background_list` (`clear_finished`), and `background_kill`.
+  - Applied Unix-first shell slimming to `run_shell` and added `ripgrep` (`rg`) to both F-Droid (`TermuxSetup.kt`) and Google Play (`oopbot-setup.sh`) Termux bootstrap setups.
+- **Android Strict 0-Cycle DAG Architecture & Flattened `app.oopbot` Package (#73, #74, #75, #76):**
+  - Enforced a strict 9-layer, 0-cycle Android Kotlin package DAG via `android/scripts/check-layering.py` in CI (`Layer 0 core/` through `Layer 8 app entry`, separating `AppGraph` and `UiGraph`).
+  - Renamed Android `applicationId` and Kotlin/AIDL/JNI package from `io.jeph.oopbot` to `app.oopbot` and flattened Kotlin source roots (`android/app/src/{main,test,debug,release}/kotlin/*`).
+
+### Fixed
+- **Schedules Runtime Hardening (#77):**
+  - Hardened scheduled run notification/inbox title sanitization, synchronous `ScheduleAlarmReceiver` enable/disable ordering inside `AlarmScheduler.sync`, dead-session cleanup (`SessionRepository.lastSyncedAt`, `AgentRegistry.hasSession`, `ScheduleDbStore.clearSessionPaths`), `OopbotSchema` v3 `schedule_runs.cwd` navigation, non-clobbering `recordInstantRun` for `Skip`/`Missed` outcomes, live minute clock in Settings, and `OopbotSqlException` handling.
+
 ## [0.5.25] - 2026-12-02
 
 ### Added

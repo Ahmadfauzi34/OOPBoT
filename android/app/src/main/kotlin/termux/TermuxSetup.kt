@@ -14,7 +14,7 @@ import app.oopbot.core.platform.TermuxBuild
  * network, a package mirror outage, a closed Termux) finishes the setup instead of breaking it.
  */
 internal object TermuxSetup {
-  const val DEFAULT_OOPBOT_VERSION = "0.5.25"
+  const val DEFAULT_OOPBOT_VERSION = "0.5.26"
   private const val RELEASE_BASE = "https://github.com/Ahmadfauzi34/OOPBoT/releases"
   private const val RELEASE_ASSET = "oopbot-aarch64-linux-android"
   internal val INTERNET_PACKAGES = listOf(
