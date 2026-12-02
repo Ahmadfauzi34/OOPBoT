@@ -11,13 +11,9 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,8 +42,6 @@ internal class ScheduleRepository(
   @Volatile
   private var initialized = false
 
-  /** Null until [ensureInitialized] loads persisted jobs so component-enable watchers never see a spurious false. */
-  private val loadedJobs = MutableStateFlow<List<ScheduledJob>?>(null)
   private val hydratedState = MutableStateFlow(false)
   private val jobsState = MutableStateFlow<List<ScheduledJob>>(emptyList())
 
@@ -56,12 +50,6 @@ internal class ScheduleRepository(
 
   /** Current list of configured jobs for UI observers. */
   val jobs: StateFlow<List<ScheduledJob>> = jobsState.asStateFlow()
-
-  /** Emits whether at least one enabled job exists once initial load completes (drives `ScheduleAlarmReceiver`). */
-  val hasEnabledJobs: Flow<Boolean> = loadedJobs
-    .filterNotNull()
-    .map { list -> list.any { it.enabled } }
-    .distinctUntilChanged()
 
   init {
     scope.launch(ioDispatcher) {
@@ -228,7 +216,7 @@ internal class ScheduleRepository(
             jobId = job.id,
             atMillis = nowMillis,
             status = ScheduleRunStatus.Missed,
-            sessionPath = job.sessionPath,
+            sessionPath = null,
             error = MISSED_ERROR,
             cwd = job.cwd,
           )
@@ -361,7 +349,6 @@ internal class ScheduleRepository(
 
   private fun refreshSnapshotLocked(): List<ScheduledJob> {
     val all = store.listJobs()
-    loadedJobs.value = all
     jobsState.value = all
     hydratedState.value = true
     return all

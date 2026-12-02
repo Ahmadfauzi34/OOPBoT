@@ -29,11 +29,15 @@ class SessionRepositoryTest {
 
   private class FakeSessionHost : SessionHost {
     var sessionList: List<SessionInfo> = emptyList()
+    var failSessions: IOException? = null
     var messageFetcher: (String) -> JSONArray = { JSONArray() }
     val messageCalls = ArrayList<String>()
     val deleted = ArrayList<String>()
 
-    override suspend fun sessions(): List<SessionInfo> = sessionList
+    override suspend fun sessions(): List<SessionInfo> {
+      failSessions?.let { throw it }
+      return sessionList
+    }
 
     override suspend fun deleteSessions(paths: List<String>) {
       deleted += paths
@@ -58,11 +62,21 @@ class SessionRepositoryTest {
         val db = OopbotDatabase(sqlDb, syncExecutor)
         db.sessions.sync(listOf(session("/s/a.jsonl", modified = 100L), session("/s/b.jsonl", modified = 200L)))
 
-        val repo = SessionRepository(host, NoticeStore(db = db, writer = syncExecutor), scope, db)
+        var now = 5_000L
+        val repo = SessionRepository(host, NoticeStore(db = db, writer = syncExecutor), scope, db, clock = { now })
         assertEquals(listOf("/s/b.jsonl", "/s/a.jsonl"), repo.sessions.value.map { it.path })
         assertFalse(repo.loaded.value)
+        assertEquals(null, repo.lastSyncedAt.value)
         assertEquals(emptyList<List<SessionInfo>>(), repo.listings.replayCache)
 
+        // Failed initial refresh marks loaded=true for UI waiters, but MUST keep lastSyncedAt=null.
+        host.failSessions = IOException("Termux not ready")
+        repo.refresh()
+        assertTrue(repo.loaded.value)
+        assertEquals(null, repo.lastSyncedAt.value)
+
+        host.failSessions = null
+        now = 9_000L
         host.sessionList = listOf(session("/s/b.jsonl", modified = 300L), session("/s/c.jsonl", modified = 400L))
         runBlocking {
           val emission = async(start = CoroutineStart.UNDISPATCHED) { repo.listings.first() }
@@ -71,6 +85,7 @@ class SessionRepositoryTest {
           assertEquals(listOf("/s/c.jsonl", "/s/b.jsonl"), emitted.map { it.path })
         }
         assertTrue(repo.loaded.value)
+        assertEquals(9_000L, repo.lastSyncedAt.value)
         assertEquals(listOf("/s/c.jsonl", "/s/b.jsonl"), db.sessions.list().map { it.path })
       }
     } finally {

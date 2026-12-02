@@ -165,6 +165,14 @@ internal class AgentRegistry<P : ManagedProcess>(
 
   fun keyOf(process: P): ChatKey? = processState.value.entries.firstOrNull { it.value === process }?.key
 
+  /** True when [path] is tracked by either an open or parked process in this registry. */
+  fun hasSession(path: String): Boolean {
+    val key = ChatKey.session(path)
+    return key in processState.value ||
+      key in parked ||
+      processState.value.values.any { it.sessionFile.value == path }
+  }
+
   /**
    * The open process for [sessionPath], the parked one restarted, or a new one (a new session when [sessionPath] is
    * null). Throws [TooManyRunning] when [maxRunning] processes are open and all of them hold their Pi or are shown.

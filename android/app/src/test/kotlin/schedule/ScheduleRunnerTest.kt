@@ -17,7 +17,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -39,27 +38,27 @@ class ScheduleRunnerTest {
   }
 
   @Test
-  fun hasEnabledJobsWaitsForEnsureInitializedThenTracksChanges() = runTest {
+  fun missedRunsOmitBoundSessionPathAndPreserveJobCwd() = runTest {
     val harness = createHarness(this)
-    val emissions = CopyOnWriteArrayList<Boolean>()
-    val collector = launch { harness.repository.hasEnabledJobs.collect { emissions += it } }
-    runCurrent()
+    harness.now = 5_000L
+    val job = harness.repository.createJob(
+      NewScheduledJob(
+        name = "Bound Missed",
+        cwd = "/w/missed",
+        sessionPath = "/s/archived.jsonl",
+        prompt = "check",
+        spec = ScheduleSpec.Interval(everyMinutes = 60, anchorMillis = 10_000L),
+        timezone = "UTC",
+      ),
+    )
 
-    // No emission before initial load completes (prevents spurious PackageManager disable on cold boot).
-    assertTrue(emissions.isEmpty())
-
-    harness.repository.ensureInitialized()
-    runCurrent()
-    assertEquals(listOf(false), emissions)
-
-    val job = harness.repository.createJob(intervalDraft("j1", everyMinutes = 15, anchorMillis = 10_000L))
-    runCurrent()
-    assertEquals(listOf(false, true), emissions)
-
-    harness.repository.setEnabled(job.id, false)
-    runCurrent()
-    assertEquals(listOf(false, true, false), emissions)
-    collector.cancel()
+    // Claim 2 hours late (beyond Doze grace) -> MisfirePolicy.Skip records Missed with sessionPath = null.
+    val toRun = harness.repository.claimDueJobs(nowMillis = 10_000L + 2 * 60 * 60_000L)
+    assertTrue(toRun.isEmpty())
+    val missed = harness.repository.listRuns(job.id).single()
+    assertEquals(ScheduleRunStatus.Missed, missed.status)
+    assertEquals(null, missed.sessionPath)
+    assertEquals("/w/missed", missed.cwd)
   }
 
   @Test
@@ -422,7 +421,7 @@ class ScheduleRunnerTest {
     var failNext = false
     val harness = createHarness(
       testScope = this,
-      isSessionUsable = { path -> path !in archived },
+      isSessionUsable = { path, _ -> path !in archived },
     ) { job, onSessionPath ->
       seenSessionPaths += job.sessionPath ?: "<fresh>"
       if (failNext) {
@@ -485,7 +484,7 @@ class ScheduleRunnerTest {
   private fun createHarness(
     testScope: TestScope,
     maxConcurrentRuns: Int = ScheduleRunner.MAX_CONCURRENT_RUNS,
-    isSessionUsable: (String) -> Boolean = { true },
+    isSessionUsable: (String, Long) -> Boolean = { _, _ -> true },
     executor: ScheduledJobExecutor = ScheduledJobExecutor { _, _ -> JobExecutionResult(ScheduleRunStatus.Succeeded) },
   ): Harness {
     val dispatcher = StandardTestDispatcher(testScope.testScheduler)
