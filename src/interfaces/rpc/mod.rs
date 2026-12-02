@@ -151,12 +151,5 @@ pub async fn run_rpc_mode(
 }
 
 pub(super) fn default_rpc_system_instruction(cwd: &Path, tools: &ToolRegistry) -> String {
-    format!(
-        "Kamu adalah OOPBoT, mesin agen Rust native yang terhubung ke antarmuka Android OOPBoT melalui Termux.\n\
-         Direktori kerja (cwd): {}.\n\
-         Tool yang tersedia: {}.\n\
-         Gunakan tool untuk memeriksa isi file atau menjalankan perintah di Termux bila diperlukan.",
-        cwd.display(),
-        tools.names().join(", ")
-    )
+    crate::agent::build_default_system_instruction(cwd, true, tools)
 }

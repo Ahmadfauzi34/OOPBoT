@@ -126,14 +126,14 @@ impl Plugin for TodoPlugin {
     fn system_prompt_append(&self) -> Option<String> {
         Some(
             "## Todo & Task Management Guidelines\n\
-            - Gunakan tool `todo` untuk pekerjaan multi-langkah (3+ langkah), saat user memberi daftar tugas, atau untuk melacak rencana tindakan. Lewati untuk pertanyaan percakapan sederhana.\n\
-            - Aksi tersedia: `create` (tunggal via `subject` atau batch via `tasks`), `update`, `batch` (`operations` atomik `create`/`update`/`delete`), `list`, `get`, `delete`, `clear`.\n\
-            - Mesin status 4-kondisi: `pending` → `in_progress` → `completed`, plus `deleted` (tombstone). Tugas `completed` hanya boleh diubah ke `deleted`.\n\
-            - Tugas yang masih memiliki `blockedBy` berstatus `pending`/`in_progress` akan ditolak bila langsung diubah ke `in_progress` atau `completed` sebelum penghambatnya selesai atau dihapus.\n\
-            - Saat memulai tugas, ubah status ke `in_progress` dengan `activeForm` (misal 'menulis unit test'). Segera tandai `completed` saat selesai dan jangan menandai `completed` jika masih ada error/test gagal. Utamakan hanya satu tugas `in_progress` pada satu waktu.\n\
-            - Gunakan `blockedBy` (atau `dependsOnBatchIndex` di mode batch `create.tasks`) untuk dependensi awal, dan `addBlockedBy` / `removeBlockedBy` saat `update` (siklus dependensi ditolak).\n\
-            - Mendukung `owner` dan `metadata` (kirim nilai `null` pada sebuah key di `metadata` saat `update` untuk menghapus key tersebut; kirim `null` atau `\"\"` pada `description`/`activeForm`/`owner` untuk mengosongkannya).\n\
-            - Perubahan pada `todo` tersimpan otomatis di branch sesi dan memperbarui widget di UI Android pengguna."
+            - Use `todo` for multi-step work (3+ steps), when the user gives a list of tasks, or to track an action plan. Skip it for simple conversational questions.\n\
+            - Actions: `create` (single via `subject` or batch via `tasks`), `update`, `batch` (atomic `create`/`update`/`delete` `operations`), `list`, `get`, `delete`, `clear`.\n\
+            - 4-state lifecycle: `pending` -> `in_progress` -> `completed`, plus `deleted` (tombstone). A `completed` task can only transition to `deleted`.\n\
+            - Tasks with unfinished `blockedBy` dependencies (`pending`/`in_progress`) cannot move to `in_progress` or `completed` until blockers complete or are deleted.\n\
+            - Mark a task `in_progress` with `activeForm` (e.g., \"writing unit tests\") when starting it, and mark it `completed` only after verifying no errors or failing tests remain. Prefer one `in_progress` task at a time.\n\
+            - Use `blockedBy` (or `dependsOnBatchIndex` in batch `create.tasks`) for initial dependencies, and `addBlockedBy` / `removeBlockedBy` on `update` (cycles are rejected).\n\
+            - Supports `owner` and `metadata` (pass `null` for a `metadata` key on `update` to remove it; pass `null` or `\"\"` for `description`/`activeForm`/`owner` to clear it).\n\
+            - Changes persist automatically in the session branch and update the user's Android UI widget."
                 .to_string(),
         )
     }
@@ -180,11 +180,11 @@ impl Tool for TodoTool {
     }
 
     fn description(&self) -> &'static str {
-        "Kelola daftar tugas (task/todo) untuk melacak kemajuan multi-langkah. \
-        Aksi: create (buat 1 tugas via subject atau banyak via tasks), update (ubah status/isi/dependensi/owner/metadata), \
-        batch (eksekusi atomik beberapa create/update/delete), list (lihat tugas, opsional filter status/owner/includeDeleted), \
-        get (lihat detail lengkap 1 tugas beserta blocks), delete (tombstone & bersihkan blockedBy), clear (kosongkan semua tugas tanpa reset nextId). \
-        Status: pending → in_progress → completed, plus deleted."
+        "Manage a structured task list to track multi-step progress. \
+        Actions: `create` (one task via `subject` or many via `tasks`), `update` (status/fields/dependencies/owner/metadata), \
+        `batch` (atomic list of create/update/delete operations), `list` (optional status/owner/includeDeleted filters), \
+        `get` (full details for one task including `blocks`), `delete` (tombstone and unlink `blockedBy`), `clear` (remove all tasks without resetting `nextId`). \
+        States: `pending` -> `in_progress` -> `completed`, plus `deleted`."
     }
 
     fn parameters(&self) -> Value {
@@ -194,19 +194,19 @@ impl Tool for TodoTool {
                 "action": {
                     "type": "string",
                     "enum": ["create", "update", "batch", "list", "get", "delete", "clear"],
-                    "description": "Aksi operasi todo yang ingin dijalankan"
+                    "description": "Todo operation to perform."
                 },
                 "id": {
                     "type": "number",
-                    "description": "ID tugas positif >= 1 (wajib untuk aksi update, get, delete)"
+                    "description": "Positive task ID >= 1 (required for `update`, `get`, and `delete`)."
                 },
                 "subject": {
                     "type": "string",
-                    "description": "Judul/ringkasan tugas singkat (wajib untuk create tunggal)"
+                    "description": "Concise task title/summary (required for single `create`)."
                 },
                 "tasks": {
                     "type": "array",
-                    "description": "Daftar tugas untuk create batch atomik (pengganti subject tunggal); tiap item mendukung subject, description, activeForm, blockedBy, dependsOnBatchIndex, owner, metadata",
+                    "description": "Task list for atomic batch `create` (replaces single `subject`); each item supports `subject`, `description`, `activeForm`, `blockedBy`, `dependsOnBatchIndex`, `owner`, and `metadata`.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -223,48 +223,48 @@ impl Tool for TodoTool {
                 },
                 "operations": {
                     "type": "array",
-                    "description": "Daftar operasi atomik untuk aksi batch (tiap item wajib memiliki field action: create|update|delete beserta argumennya)",
+                    "description": "Atomic list of operations for `batch` (each item must have `action`: `create`|`update`|`delete` and its arguments).",
                     "items": { "type": "object" }
                 },
                 "description": {
                     "type": "string",
-                    "description": "Keterangan detail instruksi tugas (kirim null atau string kosong saat update untuk menghapus)"
+                    "description": "Detailed task instructions (pass `null` or empty string on `update` to clear)."
                 },
                 "activeForm": {
                     "type": "string",
-                    "description": "Label aktif bentuk sedang berlangsung (misal: 'menulis unit test')"
+                    "description": "Present-continuous status label shown while active (e.g., \"writing unit tests\")."
                 },
                 "status": {
                     "type": "string",
                     "enum": ["pending", "in_progress", "completed", "deleted"],
-                    "description": "Status tugas baru (pada aksi update) atau filter status (pada aksi list)"
+                    "description": "New task status (for `update`) or status filter (for `list`)."
                 },
                 "blockedBy": {
                     "type": "array",
                     "items": { "type": "number" },
-                    "description": "Daftar ID tugas awal yang memblokir tugas ini (khusus create)"
+                    "description": "Initial blocking task IDs (for `create`)."
                 },
                 "addBlockedBy": {
                     "type": "array",
                     "items": { "type": "number" },
-                    "description": "Daftar ID tugas untuk ditambahkan ke blockedBy (khusus update, merge aditif)"
+                    "description": "Task IDs to add to `blockedBy` (for `update`, additive merge)."
                 },
                 "removeBlockedBy": {
                     "type": "array",
                     "items": { "type": "number" },
-                    "description": "Daftar ID tugas untuk dihapus dari blockedBy (khusus update)"
+                    "description": "Task IDs to remove from `blockedBy` (for `update`)."
                 },
                 "owner": {
                     "type": "string",
-                    "description": "Agen/pemilik yang ditugaskan pada tugas ini (pada update/create, atau filter pada list)"
+                    "description": "Assigned owner/agent (for `create`/`update`, or filter for `list`)."
                 },
                 "metadata": {
                     "type": "object",
-                    "description": "Metadata arbitrer (objek JSON); kirim nilai null pada suatu key saat update untuk menghapus key tersebut"
+                    "description": "Arbitrary JSON metadata object (pass `null` for a key on `update` to delete that key)."
                 },
                 "includeDeleted": {
                     "type": "boolean",
-                    "description": "Jika true pada aksi list, tugas yang dihapus (tombstone) juga ditampilkan"
+                    "description": "When true on `list`, include tombstoned (`deleted`) tasks."
                 }
             },
             "required": ["action"]

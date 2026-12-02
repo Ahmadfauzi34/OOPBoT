@@ -754,3 +754,111 @@ async fn edit_file_rejects_non_regular_files_and_preserves_0600_secrets() {
     let mode = std::fs::metadata(&secret).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
 }
+
+#[tokio::test]
+async fn read_file_supports_line_range_and_offset_limit_aliases() {
+    let tmp = TempEditDir::new("read_range");
+    let file = tmp.path("lines.txt");
+    std::fs::write(&file, "line1\nline2\nline3\nline4\nline5\n").unwrap();
+    let path_s = file.to_string_lossy().to_string();
+
+    // 1. Full read stays backwards-compatible and exposes total_lines & truncated
+    let full = ReadFile.execute(&json!({ "path": path_s })).await.unwrap();
+    assert_eq!(full["content"], "line1\nline2\nline3\nline4\nline5\n");
+    assert_eq!(full["total_lines"], 5);
+    assert_eq!(full["truncated"], false);
+    assert!(full.get("start_line").is_none());
+
+    // 2. 1-indexed inclusive start_line / end_line
+    let slice = ReadFile
+        .execute(&json!({ "path": path_s, "start_line": 2, "end_line": 4 }))
+        .await
+        .unwrap();
+    assert_eq!(slice["content"], "line2\nline3\nline4\n");
+    assert_eq!(slice["start_line"], 2);
+    assert_eq!(slice["end_line"], 4);
+    assert_eq!(slice["total_lines"], 5);
+    assert_eq!(slice["truncated"], false);
+    assert_eq!(
+        ReadFile.preview(&json!({ "path": "lines.txt", "start_line": 2, "end_line": 4 })),
+        "lines.txt:2-4"
+    );
+
+    // 3. Tolerant offset / limit aliases
+    let aliased = ReadFile
+        .execute(&json!({ "path": path_s, "offset": 3, "limit": 2 }))
+        .await
+        .unwrap();
+    assert_eq!(aliased["content"], "line3\nline4\n");
+    assert_eq!(aliased["start_line"], 3);
+    assert_eq!(aliased["end_line"], 4);
+
+    // 4. Past EOF returns empty slice cleanly
+    let past_eof = ReadFile
+        .execute(&json!({ "path": path_s, "start_line": 10, "end_line": 20 }))
+        .await
+        .unwrap();
+    assert_eq!(past_eof["content"], "");
+    assert_eq!(past_eof["start_line"], 10);
+    assert_eq!(past_eof["end_line"], 0);
+    assert_eq!(past_eof["total_lines"], 5);
+
+    // 5. Invalid bounds & conflicting aliases rejected
+    for bad in [
+        json!({ "path": path_s, "start_line": 0 }),
+        json!({ "path": path_s, "start_line": 4, "end_line": 2 }),
+        json!({ "path": path_s, "start_line": 2, "offset": 3 }),
+        json!({ "path": path_s, "start_line": 2, "end_line": 4, "limit": 5 }),
+    ] {
+        assert!(ReadFile.execute(&bad).await.is_err(), "expected err for {bad}");
+    }
+}
+
+#[tokio::test]
+async fn edit_file_accepts_snake_case_and_string_aliases_and_rejects_conflicts() {
+    let tmp = TempEditDir::new("edit_aliases");
+    let file = tmp.path("alias.txt");
+    std::fs::write(&file, "alpha\nbeta\ngamma\n").unwrap();
+    let path_s = file.to_string_lossy().to_string();
+
+    // 1. snake_case aliases inside edits[]
+    EditFile
+        .execute(&json!({
+            "path": path_s,
+            "edits": [{ "old_text": "alpha", "new_text": "ALPHA" }]
+        }))
+        .await
+        .unwrap();
+    assert!(std::fs::read_to_string(&file).unwrap().starts_with("ALPHA\n"));
+
+    // 2. old_string / new_string inside edits[]
+    EditFile
+        .execute(&json!({
+            "path": path_s,
+            "edits": [{ "old_string": "beta", "new_string": "BETA" }]
+        }))
+        .await
+        .unwrap();
+    assert!(std::fs::read_to_string(&file).unwrap().contains("BETA\n"));
+
+    // 3. Top-level old_string / new_string single-edit fallback
+    EditFile
+        .execute(&json!({
+            "path": path_s,
+            "old_string": "gamma",
+            "new_string": "GAMMA"
+        }))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "ALPHA\nBETA\nGAMMA\n");
+
+    // 4. Conflicting aliases within the same edit rejected
+    let conflict = EditFile
+        .execute(&json!({
+            "path": path_s,
+            "edits": [{ "oldText": "ALPHA", "old_text": "BETA", "newText": "x" }]
+        }))
+        .await
+        .unwrap_err();
+    assert!(conflict.contains("ambigu"), "err: {conflict}");
+}

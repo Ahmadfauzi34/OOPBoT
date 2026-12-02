@@ -115,17 +115,17 @@ impl Tool for RunShell {
         "run_shell"
     }
     fn description(&self) -> &'static str {
-        "Jalankan perintah shell (bash -c di Termux/Linux, fallback sh -c) di perangkat user pada direktori kerja saat ini. \
-         Mendukung fitur bash (`time`, `[[ ... ]]`, `pipefail`, `history`, array) dan utilitas CLI internet \
-         (`curl`, `aria2c -x 8 -s 8` untuk unduhan multi-koneksi cepat, `wget`, `jq`, `dig`/`nslookup`, `nc`, `ssh`/`scp`, `git`). \
-         Mengembalikan exit_code, stdout, dan stderr. Paket Termux bisa dipasang dengan `pkg install -y <nama>`."
+        "Execute a shell command (`bash -c` on Termux/Linux, falling back to `sh -c`) in the current working directory. \
+         Supports bash features (`time`, `[[ ... ]]`, `pipefail`, `history`, arrays) and common CLI utilities \
+         (`curl`, `aria2c -x 8 -s 8` for fast multi-connection downloads, `wget`, `jq`, `dig`/`nslookup`, `nc`, `ssh`/`scp`, `git`). \
+         Returns `exit_code`, `stdout`, and `stderr`. On Termux, packages can be installed via `pkg install -y <name>`."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "command": { "type": "string", "description": "Perintah shell (bash) yang akan dijalankan." },
-                "timeout_secs": { "type": "integer", "description": "Batas waktu detik (default 60, maks 600)." }
+                "command": { "type": "string", "description": "Shell command (bash) to execute." },
+                "timeout_secs": { "type": "integer", "description": "Execution timeout in seconds (default 60, max 600)." }
             },
             "required": ["command"]
         })

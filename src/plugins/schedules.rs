@@ -173,11 +173,11 @@ impl Plugin for SchedulePlugin {
     fn system_prompt_append(&self) -> Option<String> {
         Some(
             "## Scheduled Tasks Guidelines\n\
-            - Ketika user meminta pengingat, pengecekan berkala, atau tugas terjadwal (sekali jalan, interval, atau cron), gunakan tool `propose_schedule` dengan parameter terstruktur daripada membuat cron atau loop shell latar belakang sendiri.\n\
-            - Selalu pilih `targetChat` secara sadar sesuai kebutuhan:\n\
-              - `\"current\"`: jalankan jadwal di chat ini sendiri (melanjutkan konteks agen dan percakapan saat ini; cocok untuk follow-up, pengingat terkait obrolan ini, atau tugas yang membutuhkan riwayat chat ini; hanya diizinkan bila `cwd` sama dengan workspace chat aktif).\n\
-              - `\"new\"`: selalu buka sesi chat baru yang bersih tiap kali jadwal berjalan (cocok untuk laporan berkala mandiri, pengecekan terisolasi, atau jadwal di workspace lain).\n\
-            - Setiap proposal melalui persetujuan eksplisit user di kartu UI OOPBoT Android. Hormati keputusan user apabila proposal ditolak (`status: \"rejected\"`) tanpa mengulang panggilan yang sama kecuali user meminta revisi."
+            - When the user asks for reminders, periodic checks, or scheduled tasks (one-shot, interval, or cron), use `propose_schedule` with structured parameters instead of creating a manual cron job or background shell loop.\n\
+            - Always choose `targetChat` deliberately:\n\
+              - `\"current\"`: run the schedule inside this chat (continuing the active agent/conversation context; ideal for follow-ups, chat-specific reminders, or tasks needing this chat history; only allowed when `cwd` matches the active chat workspace).\n\
+              - `\"new\"`: open a clean new chat session for every run (ideal for standalone periodic reports, isolated checks, or schedules targeting another workspace).\n\
+            - Every proposal requires explicit user approval on an approval card in the OOPBoT Android UI. If the user rejects a proposal (`status: \"rejected\"`), respect their decision and do not retry the same call unless asked to revise."
                 .to_string(),
         )
     }
@@ -216,6 +216,34 @@ fn optional_non_empty_str(args: &Value, key: &str) -> Result<Option<String>, Str
     }
 }
 
+fn optional_non_empty_str_alias(
+    args: &Value,
+    canonical: &str,
+    alias: &str,
+    case_insensitive_compare: bool,
+) -> Result<Option<String>, String> {
+    let a = optional_non_empty_str(args, canonical)?;
+    let b = optional_non_empty_str(args, alias)?;
+    match (a, b) {
+        (Some(v1), Some(v2)) => {
+            let same = if case_insensitive_compare {
+                v1.eq_ignore_ascii_case(&v2)
+            } else {
+                v1 == v2
+            };
+            if !same {
+                return Err(format!(
+                    "argumen '{}' dan '{}' saling bertentangan",
+                    canonical, alias
+                ));
+            }
+            Ok(Some(v1))
+        }
+        (Some(v), None) | (None, Some(v)) => Ok(Some(v)),
+        (None, None) => Ok(None),
+    }
+}
+
 fn parse_u64_in_range(args: &Value, key: &str, min: u64, max: u64) -> Result<Option<u64>, String> {
     let val = &args[key];
     if val.is_null() {
@@ -234,6 +262,56 @@ fn parse_u64_in_range(args: &Value, key: &str, min: u64, max: u64) -> Result<Opt
         ));
     }
     Ok(Some(n))
+}
+
+fn parse_u64_in_range_alias(
+    args: &Value,
+    canonical: &str,
+    alias: &str,
+    min: u64,
+    max: u64,
+) -> Result<Option<u64>, String> {
+    let a = parse_u64_in_range(args, canonical, min, max)?;
+    let b = parse_u64_in_range(args, alias, min, max)?;
+    match (a, b) {
+        (Some(v1), Some(v2)) if v1 != v2 => Err(format!(
+            "argumen '{}' dan '{}' saling bertentangan",
+            canonical, alias
+        )),
+        (Some(v), _) | (None, Some(v)) => Ok(Some(v)),
+        (None, None) => Ok(None),
+    }
+}
+
+fn parse_target_chat_key(args: &Value, key: &str) -> Result<Option<bool>, String> {
+    let val = &args[key];
+    if val.is_null() {
+        return Ok(None);
+    }
+    let raw = val.as_str().ok_or_else(|| {
+        format!(
+            "argumen '{}' harus berupa string ('current' atau 'new')",
+            key
+        )
+    })?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "current" => Ok(Some(true)),
+        "new" => Ok(Some(false)),
+        _ => Err(format!(
+            "argumen '{}' tidak valid: '{}' (harus 'current' atau 'new')",
+            key, raw
+        )),
+    }
+}
+
+fn parse_optional_bool_key(args: &Value, key: &str) -> Result<Option<bool>, String> {
+    let val = &args[key];
+    if val.is_null() {
+        return Ok(None);
+    }
+    val.as_bool()
+        .map(Some)
+        .ok_or_else(|| format!("argumen '{}' harus berupa boolean", key))
 }
 
 fn parse_proposal_args(
@@ -276,10 +354,15 @@ fn parse_proposal_args(
         ));
     }
 
-    let every_minutes =
-        parse_u64_in_range(args, "everyMinutes", MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES)?;
+    let every_minutes = parse_u64_in_range_alias(
+        args,
+        "everyMinutes",
+        "every_minutes",
+        MIN_INTERVAL_MINUTES,
+        MAX_INTERVAL_MINUTES,
+    )?;
     let expression = optional_non_empty_str(args, "expression")?;
-    let trigger_at = optional_non_empty_str(args, "triggerAt")?;
+    let trigger_at = optional_non_empty_str_alias(args, "triggerAt", "trigger_at", false)?;
 
     match kind.as_str() {
         "interval" => {
@@ -313,35 +396,26 @@ fn parse_proposal_args(
         None => None,
     };
 
-    let target_chat = {
-        let val = &args["targetChat"];
-        if val.is_null() {
-            None
-        } else {
-            let raw = val.as_str().ok_or_else(|| {
-                "argumen 'targetChat' harus berupa string ('current' atau 'new')".to_string()
-            })?;
-            match raw.trim().to_ascii_lowercase().as_str() {
-                "current" => Some(true),
-                "new" => Some(false),
-                _ => {
-                    return Err(format!(
-                        "argumen 'targetChat' tidak valid: '{}' (harus 'current' atau 'new')",
-                        raw
-                    ))
-                }
-            }
+    let target_chat_camel = parse_target_chat_key(args, "targetChat")?;
+    let target_chat_snake = parse_target_chat_key(args, "target_chat")?;
+    let target_chat = match (target_chat_camel, target_chat_snake) {
+        (Some(a), Some(b)) if a != b => {
+            return Err("argumen 'targetChat' dan 'target_chat' saling bertentangan".to_string());
         }
+        (Some(v), _) | (None, Some(v)) => Some(v),
+        (None, None) => None,
     };
 
-    let reuse_session_arg = if args["reuseSession"].is_null() {
-        None
-    } else {
-        Some(
-            args["reuseSession"]
-                .as_bool()
-                .ok_or_else(|| "argumen 'reuseSession' harus berupa boolean".to_string())?,
-        )
+    let reuse_session_camel = parse_optional_bool_key(args, "reuseSession")?;
+    let reuse_session_snake = parse_optional_bool_key(args, "reuse_session")?;
+    let reuse_session_arg = match (reuse_session_camel, reuse_session_snake) {
+        (Some(a), Some(b)) if a != b => {
+            return Err(
+                "argumen 'reuseSession' dan 'reuse_session' saling bertentangan".to_string(),
+            );
+        }
+        (Some(v), _) | (None, Some(v)) => Some(v),
+        (None, None) => None,
     };
 
     if let (Some(tc), Some(rs)) = (target_chat, reuse_session_arg) {
@@ -365,37 +439,44 @@ fn parse_proposal_args(
         }
     }
 
-    let overlap_policy = match optional_non_empty_str(args, "overlapPolicy")? {
-        None => "skip".to_string(),
-        Some(v) => {
-            let lower = v.to_ascii_lowercase();
-            if !matches!(lower.as_str(), "skip" | "queue") {
-                return Err(format!(
-                    "argumen 'overlapPolicy' tidak valid: '{}' (harus 'skip' atau 'queue')",
-                    v
-                ));
+    let overlap_policy =
+        match optional_non_empty_str_alias(args, "overlapPolicy", "overlap_policy", true)? {
+            None => "skip".to_string(),
+            Some(v) => {
+                let lower = v.to_ascii_lowercase();
+                if !matches!(lower.as_str(), "skip" | "queue") {
+                    return Err(format!(
+                        "argumen 'overlapPolicy' tidak valid: '{}' (harus 'skip' atau 'queue')",
+                        v
+                    ));
+                }
+                lower
             }
-            lower
-        }
-    };
+        };
 
-    let misfire_policy = match optional_non_empty_str(args, "misfirePolicy")? {
-        None => "skip".to_string(),
-        Some(v) => {
-            let lower = v.to_ascii_lowercase();
-            if !matches!(lower.as_str(), "skip" | "run_once") {
-                return Err(format!(
-                    "argumen 'misfirePolicy' tidak valid: '{}' (harus 'skip' atau 'run_once')",
-                    v
-                ));
+    let misfire_policy =
+        match optional_non_empty_str_alias(args, "misfirePolicy", "misfire_policy", true)? {
+            None => "skip".to_string(),
+            Some(v) => {
+                let lower = v.to_ascii_lowercase();
+                if !matches!(lower.as_str(), "skip" | "run_once") {
+                    return Err(format!(
+                        "argumen 'misfirePolicy' tidak valid: '{}' (harus 'skip' atau 'run_once')",
+                        v
+                    ));
+                }
+                lower
             }
-            lower
-        }
-    };
+        };
 
-    let max_run_minutes =
-        parse_u64_in_range(args, "maxRunMinutes", MIN_MAX_RUN_MINUTES, MAX_MAX_RUN_MINUTES)?
-            .unwrap_or(DEFAULT_MAX_RUN_MINUTES);
+    let max_run_minutes = parse_u64_in_range_alias(
+        args,
+        "maxRunMinutes",
+        "max_run_minutes",
+        MIN_MAX_RUN_MINUTES,
+        MAX_MAX_RUN_MINUTES,
+    )?
+    .unwrap_or(DEFAULT_MAX_RUN_MINUTES);
 
     Ok(ScheduleProposal {
         name,
@@ -424,7 +505,7 @@ impl Tool for ProposeScheduleTool {
     }
 
     fn description(&self) -> &'static str {
-        "Usulkan pembuatan jadwal agen baru (interval, cron, atau sekali jalan) yang dapat diarahkan ke chat saat ini (`targetChat='current'`) atau ke chat baru (`targetChat='new'`), lalu ditampilkan di kartu persetujuan user OOPBoT Android sebelum disimpan."
+        "Propose a new scheduled agent task (interval, cron, or one-shot) targeting either the active chat (`targetChat='current'`) or a fresh chat (`targetChat='new'`), presented on an approval card in the OOPBoT Android UI before saving."
     }
 
     fn parameters(&self) -> Value {
@@ -433,55 +514,55 @@ impl Tool for ProposeScheduleTool {
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "Nama singkat jadwal (maksimal 120 karakter)."
+                    "description": "Short schedule name (max 120 characters)."
                 },
                 "prompt": {
                     "type": "string",
-                    "description": "Instruksi prompt yang akan dijalankan agen ketika jadwal terpicu."
+                    "description": "Prompt instructions the agent executes when the schedule triggers."
                 },
                 "kind": {
                     "type": "string",
                     "enum": ["interval", "cron", "once"],
-                    "description": "Jenis jadwal: 'interval' (berulang tiap N menit), 'cron' (5-field POSIX atau makro @hourly/@daily/@weekly), atau 'once' (sekali jalan)."
+                    "description": "Schedule type: `interval` (repeats every N minutes), `cron` (5-field POSIX or @hourly/@daily/@weekly macro), or `once` (one-shot)."
                 },
                 "targetChat": {
                     "type": "string",
                     "enum": ["current", "new"],
-                    "description": "Tempat eksekusi jadwal: 'current' untuk mengirim prompt kembali ke chat ini sendiri (melanjutkan konteks agen/percakapan saat ini; hanya diizinkan bila cwd sama dengan workspace chat aktif), atau 'new' untuk membuka sesi chat baru yang bersih setiap kali jadwal berjalan."
+                    "description": "Execution target: `current` to send the prompt back into this chat (continuing active agent/chat context; only allowed when `cwd` matches the active chat workspace), or `new` to open a clean new chat session for every run."
                 },
                 "everyMinutes": {
                     "type": "integer",
-                    "description": "Wajib untuk kind='interval'. Interval pengulangan dalam menit (5 hingga 525600)."
+                    "description": "Required for `kind='interval'`. Repeat interval in minutes (5 to 525600)."
                 },
                 "expression": {
                     "type": "string",
-                    "description": "Wajib untuk kind='cron'. Ekspresi 5-field POSIX (mis. '0 8 * * *') atau makro (@hourly, @daily, @midnight, @weekly, @monthly, @yearly, @annually)."
+                    "description": "Required for `kind='cron'`. 5-field POSIX cron expression (e.g., \"0 8 * * *\") or macro (@hourly, @daily, @midnight, @weekly, @monthly, @yearly, @annually)."
                 },
                 "triggerAt": {
                     "type": "string",
-                    "description": "Wajib untuk kind='once'. Waktu pemicu ISO-8601 di masa depan (mis. '2026-12-02T08:00:00+07:00' atau '2026-12-02T08:00:00')."
+                    "description": "Required for `kind='once'`. Future ISO-8601 trigger timestamp (e.g., \"2026-12-02T08:00:00+07:00\" or \"2026-12-02T08:00:00Z\")."
                 },
                 "timezone": {
                     "type": "string",
-                    "description": "Opsional. ID zona waktu IANA (mis. 'Asia/Jakarta'). Default mengikuti zona waktu perangkat Android."
+                    "description": "Optional IANA timezone ID (e.g., \"Asia/Jakarta\"). Defaults to the Android device timezone."
                 },
                 "cwd": {
                     "type": "string",
-                    "description": "Opsional. Path absolut workspace terdaftar; kosongkan untuk memakai workspace chat saat ini."
+                    "description": "Optional absolute path of a registered workspace; omit to use the current chat workspace."
                 },
                 "overlapPolicy": {
                     "type": "string",
                     "enum": ["skip", "queue"],
-                    "description": "Opsional (default 'skip'). Perilaku bila eksekusi sebelumnya masih berjalan: 'skip' atau 'queue'."
+                    "description": "Optional (default \"skip\"). Behavior when a previous run is still active: `skip` or `queue`."
                 },
                 "misfirePolicy": {
                     "type": "string",
                     "enum": ["skip", "run_once"],
-                    "description": "Opsional (default 'skip'). Perilaku bila jadwal terlewat melewati masa tenggang: 'skip' atau 'run_once'."
+                    "description": "Optional (default \"skip\"). Behavior when a run is missed past the grace window: `skip` or `run_once`."
                 },
                 "maxRunMinutes": {
                     "type": "integer",
-                    "description": "Opsional (default 15). Batas durasi maksimum tiap eksekusi dalam menit (1 hingga 60)."
+                    "description": "Optional (default 15). Maximum duration per run in minutes (1 to 60)."
                 }
             },
             "required": ["name", "prompt", "kind", "targetChat"]
@@ -826,5 +907,99 @@ mod tests {
             .await
             .unwrap_err();
         assert!(cross_err.contains("targetChat='current'"));
+    }
+
+    #[tokio::test]
+    async fn propose_schedule_accepts_snake_case_aliases_and_rejects_conflicts() {
+        let plugin = SchedulePlugin::new();
+        let captured = Arc::new(Mutex::new(Vec::<ScheduleProposal>::new()));
+        let captured_clone = Arc::clone(&captured);
+
+        plugin.set_propose_handler(Arc::new(move |proposal| {
+            let captured_inner = Arc::clone(&captured_clone);
+            Box::pin(async move {
+                captured_inner.lock().unwrap().push(proposal);
+                Ok(ScheduleProposalResult::Approved {
+                    job_id: "sched_snake".to_string(),
+                    next_run_at: Some(123_000),
+                })
+            })
+        }));
+
+        let mut reg = ToolRegistry::new();
+        plugin.register_tools(&mut reg);
+        let tool = reg.get("propose_schedule").unwrap();
+
+        let res_interval = tool
+            .execute(&json!({
+                "name": "Snake interval",
+                "prompt": "Check logs",
+                "kind": "interval",
+                "every_minutes": 15,
+                "target_chat": "current",
+                "overlap_policy": "queue",
+                "misfire_policy": "run_once",
+                "max_run_minutes": 20
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res_interval["targetChat"], "current");
+
+        let res_once = tool
+            .execute(&json!({
+                "name": "Snake once",
+                "prompt": "Ping reminder",
+                "kind": "once",
+                "trigger_at": "2026-12-02T08:00:00Z",
+                "target_chat": "new"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res_once["targetChat"], "new");
+
+        let proposals = captured.lock().unwrap().clone();
+        assert_eq!(proposals.len(), 2);
+        assert_eq!(proposals[0].every_minutes, Some(15));
+        assert!(proposals[0].reuse_session);
+        assert_eq!(proposals[0].overlap_policy, "queue");
+        assert_eq!(proposals[0].misfire_policy, "run_once");
+        assert_eq!(proposals[0].max_run_minutes, 20);
+        assert_eq!(
+            proposals[1].trigger_at.as_deref(),
+            Some("2026-12-02T08:00:00Z")
+        );
+        assert!(!proposals[1].reuse_session);
+
+        // Conflicting camelCase + snake_case values must be rejected
+        for bad in [
+            json!({
+                "name": "Conflict target",
+                "prompt": "p",
+                "kind": "cron",
+                "expression": "@daily",
+                "targetChat": "current",
+                "target_chat": "new"
+            }),
+            json!({
+                "name": "Conflict interval",
+                "prompt": "p",
+                "kind": "interval",
+                "everyMinutes": 10,
+                "every_minutes": 20,
+                "targetChat": "new"
+            }),
+            json!({
+                "name": "Conflict overlap",
+                "prompt": "p",
+                "kind": "cron",
+                "expression": "@daily",
+                "targetChat": "new",
+                "overlapPolicy": "skip",
+                "overlap_policy": "queue"
+            }),
+        ] {
+            let err = tool.execute(&bad).await.unwrap_err();
+            assert!(err.contains("bertentangan"), "err: {err}");
+        }
     }
 }

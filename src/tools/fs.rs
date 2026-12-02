@@ -22,6 +22,66 @@ static EDIT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 // read_file
 // ---------------------------------------------------------------------------
 
+fn parse_optional_positive_line(args: &Value, key: &str) -> Result<Option<usize>, String> {
+    let Some(val) = args.get(key) else {
+        return Ok(None);
+    };
+    if val.is_null() {
+        return Ok(None);
+    }
+    let Some(n) = val.as_u64() else {
+        return Err(format!("argumen '{}' harus berupa bilangan bulat >= 1", key));
+    };
+    if n == 0 {
+        return Err(format!("argumen '{}' harus >= 1 (1-indexed)", key));
+    }
+    usize::try_from(n)
+        .map(Some)
+        .map_err(|_| format!("argumen '{}' terlalu besar", key))
+}
+
+fn resolve_read_line_range(args: &Value) -> Result<Option<(usize, Option<usize>)>, String> {
+    let start_line = parse_optional_positive_line(args, "start_line")?;
+    let offset = parse_optional_positive_line(args, "offset")?;
+    let end_line = parse_optional_positive_line(args, "end_line")?;
+    let limit = parse_optional_positive_line(args, "limit")?;
+
+    let resolved_start = match (start_line, offset) {
+        (Some(s), Some(o)) if s != o => {
+            return Err("argumen ambigu: 'start_line' dan 'offset' memiliki nilai berbeda".to_string());
+        }
+        (Some(s), _) => Some(s),
+        (None, Some(o)) => Some(o),
+        (None, None) => None,
+    };
+
+    if resolved_start.is_none() && end_line.is_none() && limit.is_none() {
+        return Ok(None);
+    }
+
+    let start = resolved_start.unwrap_or(1);
+    let end_from_limit = limit.map(|l| start.saturating_add(l).saturating_sub(1));
+    let resolved_end = match (end_line, end_from_limit) {
+        (Some(e), Some(el)) if e != el => {
+            return Err("argumen ambigu: 'end_line' dan 'limit' menghasilkan batas baris berbeda".to_string());
+        }
+        (Some(e), _) => Some(e),
+        (None, Some(el)) => Some(el),
+        (None, None) => None,
+    };
+
+    if let Some(end) = resolved_end {
+        if start > end {
+            return Err(format!(
+                "argumen 'start_line' ({}) tidak boleh lebih besar dari 'end_line' ({})",
+                start, end
+            ));
+        }
+    }
+
+    Ok(Some((start, resolved_end)))
+}
+
 pub struct ReadFile;
 
 #[async_trait]
@@ -30,26 +90,79 @@ impl Tool for ReadFile {
         "read_file"
     }
     fn description(&self) -> &'static str {
-        "Baca isi file teks. Path relatif terhadap direktori kerja; `~` = HOME."
+        "Read the contents of a text file (relative to the working directory; `~` expands to HOME). \
+         Optionally specify 1-indexed inclusive `start_line` and `end_line` to read a specific line range."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
-            "properties": { "path": { "type": "string", "description": "Path file." } },
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to the file to read."
+                },
+                "start_line": {
+                    "type": "integer",
+                    "description": "Optional 1-indexed starting line number (inclusive)."
+                },
+                "end_line": {
+                    "type": "integer",
+                    "description": "Optional 1-indexed ending line number (inclusive)."
+                }
+            },
             "required": ["path"]
         })
     }
     fn preview(&self, args: &Value) -> String {
-        args["path"].as_str().unwrap_or("?").to_string()
+        let path = args["path"].as_str().unwrap_or("?");
+        match resolve_read_line_range(args) {
+            Ok(Some((start, Some(end)))) => format!("{}:{}-{}", path, start, end),
+            Ok(Some((start, None))) => format!("{}:{}-", path, start),
+            _ => path.to_string(),
+        }
     }
 
     async fn execute(&self, args: &Value) -> Result<Value, String> {
         let path = expand_path(str_arg(args, "path")?);
+        let line_range = resolve_read_line_range(args)?;
         let bytes = tokio::fs::read(&path)
             .await
             .map_err(|e| format!("gagal membaca {}: {}", path.display(), e))?;
         let text = String::from_utf8_lossy(&bytes);
-        Ok(json!({ "path": path.display().to_string(), "content": truncate(&text, MAX_READ_BYTES) }))
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let total_lines = lines.len();
+
+        if let Some((start, end_opt)) = line_range {
+            if total_lines == 0 || start > total_lines {
+                return Ok(json!({
+                    "path": path.display().to_string(),
+                    "content": "",
+                    "start_line": start,
+                    "end_line": 0,
+                    "total_lines": total_lines,
+                    "truncated": false
+                }));
+            }
+            let actual_end = end_opt.unwrap_or(total_lines).min(total_lines);
+            let sliced: String = lines[(start - 1)..actual_end].concat();
+            let truncated = sliced.len() > MAX_READ_BYTES;
+            return Ok(json!({
+                "path": path.display().to_string(),
+                "content": truncate(&sliced, MAX_READ_BYTES),
+                "start_line": start,
+                "end_line": actual_end,
+                "total_lines": total_lines,
+                "truncated": truncated
+            }));
+        }
+
+        let truncated = text.len() > MAX_READ_BYTES;
+        Ok(json!({
+            "path": path.display().to_string(),
+            "content": truncate(&text, MAX_READ_BYTES),
+            "total_lines": total_lines,
+            "truncated": truncated
+        }))
     }
 }
 
@@ -65,14 +178,15 @@ impl Tool for WriteFile {
         "write_file"
     }
     fn description(&self) -> &'static str {
-        "Tulis (buat/timpa) file teks dengan isi lengkap. Direktori induk dibuat otomatis."
+        "Create or overwrite a text file with full content. Parent directories are created automatically. \
+         For partial edits to existing files, prefer `edit_file`."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Path file tujuan." },
-                "content": { "type": "string", "description": "Isi lengkap file." }
+                "path": { "type": "string", "description": "Destination file path." },
+                "content": { "type": "string", "description": "Full file content to write." }
             },
             "required": ["path", "content"]
         })
@@ -330,21 +444,50 @@ fn count_logical_lines(s: &str) -> usize {
     }
 }
 
+const OLD_TEXT_KEYS: [&str; 3] = ["oldText", "old_text", "old_string"];
+const NEW_TEXT_KEYS: [&str; 3] = ["newText", "new_text", "new_string"];
+
+fn extract_edit_text_with_aliases<'a>(
+    obj: &'a serde_json::Map<String, Value>,
+    keys: &[&str],
+    canonical: &str,
+    index: usize,
+) -> Result<&'a str, String> {
+    let mut found: Option<(&str, &'a str)> = None;
+    for &key in keys {
+        if let Some(val) = obj.get(key) {
+            if val.is_null() {
+                continue;
+            }
+            let s = val.as_str().ok_or_else(|| {
+                format!("blok edit #{}: field '{}' (string) wajib diisi", index, key)
+            })?;
+            if let Some((prev_key, prev_val)) = found {
+                if prev_val != s {
+                    return Err(format!(
+                        "blok edit #{}: argumen ambigu antara '{}' dan '{}'",
+                        index, prev_key, key
+                    ));
+                }
+            } else {
+                found = Some((key, s));
+            }
+        }
+    }
+    found
+        .map(|(_, s)| s)
+        .ok_or_else(|| format!("blok edit #{}: field '{}' (string) wajib diisi", index, canonical))
+}
+
 fn parse_single_edit_obj(item: &Value, index: usize) -> Result<EditOp, String> {
     let obj = item
         .as_object()
         .ok_or_else(|| format!("blok edit #{} harus berupa objek {{ oldText, newText }}", index))?;
-    let old_text = obj
-        .get("oldText")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("blok edit #{}: field 'oldText' (string) wajib diisi", index))?;
+    let old_text = extract_edit_text_with_aliases(obj, &OLD_TEXT_KEYS, "oldText", index)?;
     if old_text.is_empty() {
         return Err(format!("blok edit #{}: 'oldText' tidak boleh kosong", index));
     }
-    let new_text = obj
-        .get("newText")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("blok edit #{}: field 'newText' (string) wajib diisi", index))?;
+    let new_text = extract_edit_text_with_aliases(obj, &NEW_TEXT_KEYS, "newText", index)?;
     if normalize_lf(old_text) == normalize_lf(new_text) {
         return Err(format!(
             "blok edit #{} tidak melakukan perubahan (oldText sama dengan newText)",
@@ -359,8 +502,10 @@ fn parse_single_edit_obj(item: &Value, index: usize) -> Result<EditOp, String> {
 
 fn parse_edits(args: &Value) -> Result<Vec<EditOp>, String> {
     let raw_edits = args.get("edits").filter(|v| !v.is_null());
-    let has_legacy = args.get("oldText").is_some_and(|v| !v.is_null())
-        || args.get("newText").is_some_and(|v| !v.is_null());
+    let has_legacy = OLD_TEXT_KEYS
+        .iter()
+        .chain(NEW_TEXT_KEYS.iter())
+        .any(|key| args.get(*key).is_some_and(|v| !v.is_null()));
 
     if raw_edits.is_some() && has_legacy {
         return Err(
@@ -394,10 +539,7 @@ fn parse_edits(args: &Value) -> Result<Vec<EditOp>, String> {
             }
         }
     } else if has_legacy {
-        vec![json!({
-            "oldText": args.get("oldText").cloned().unwrap_or(Value::Null),
-            "newText": args.get("newText").cloned().unwrap_or(Value::Null),
-        })]
+        vec![args.clone()]
     } else {
         return Err(
             "argumen 'edits' wajib diisi (minimal 1 blok { oldText, newText })".to_string(),
@@ -1094,7 +1236,7 @@ impl Tool for EditFile {
     }
 
     fn description(&self) -> &'static str {
-        "Edit sebagian isi file teks yang sudah ada dengan mengganti blok teks tertentu secara presisi (atomik). Gunakan `edits` berisi daftar `{ oldText, newText }`. Setiap `oldText` harus cocok persis dan unik di dalam file; sertakan 1–3 baris konteks jika perlu. Untuk membuat file baru atau menulis ulang penuh, gunakan `write_file`."
+        "Apply precise, atomic text replacements to an existing text file. Pass `edits` as a list of `{ oldText, newText }` blocks. Each `oldText` must match exactly once in the file; include 1-3 surrounding lines of context if needed. Use `write_file` to create a new file or rewrite an entire file."
     }
 
     fn parameters(&self) -> Value {
@@ -1103,22 +1245,22 @@ impl Tool for EditFile {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path file teks yang sudah ada. Relatif terhadap direktori kerja; `~` = HOME."
+                    "description": "Path to the existing text file (relative to the working directory; `~` expands to HOME)."
                 },
                 "edits": {
                     "type": "array",
-                    "description": "Daftar perubahan yang diterapkan secara atomik. Tiap `oldText` harus cocok persis dan unik di file.",
+                    "description": "List of replacements applied atomically. Each `oldText` must match uniquely in the file.",
                     "minItems": 1,
                     "items": {
                         "type": "object",
                         "properties": {
                             "oldText": {
                                 "type": "string",
-                                "description": "Teks lama yang akan diganti (harus persis dan unik dalam file, tidak boleh kosong)."
+                                "description": "Exact existing text to replace (must be non-empty and unique in the file)."
                             },
                             "newText": {
                                 "type": "string",
-                                "description": "Teks pengganti (boleh kosong untuk menghapus `oldText`)."
+                                "description": "Replacement text (may be empty to delete `oldText`)."
                             }
                         },
                         "required": ["oldText", "newText"]
@@ -1294,12 +1436,17 @@ impl Tool for ListDir {
         "list_dir"
     }
     fn description(&self) -> &'static str {
-        "Daftar isi direktori (nama, tipe, ukuran). Default direktori kerja saat ini."
+        "List directory entries (name, type, and size). Defaults to the current working directory."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
-            "properties": { "path": { "type": "string", "description": "Path direktori (default \".\")." } }
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Directory path to list (default \".\")."
+                }
+            }
         })
     }
     fn preview(&self, args: &Value) -> String {

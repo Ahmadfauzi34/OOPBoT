@@ -149,8 +149,8 @@ impl Plugin for InteractPlugin {
     fn system_prompt_append(&self) -> Option<String> {
         Some(
             "## Interactive Progress & User Clarification Guidelines\n\
-            - Gunakan `notify_user` untuk memberi kabar progres bertahap ke UI chat saat mengerjakan tugas panjang multi-langkah (`level: \"info\"`, atau `\"warning\"` / `\"error\"` untuk peringatan penting).\n\
-            - Gunakan `ask_user` ketika kamu butuh keputusan, konfirmasi, pilihan opsi (`select`), atau masukan teks (`input` / `editor`) dari user di tengah alur kerja tanpa membatalkan konteks tugas."
+            - Use `notify_user` to send incremental progress updates to the chat UI during long multi-step tasks (`level: \"info\"`, or `\"warning\"`/`\"error\"` for important alerts).\n\
+            - Use `ask_user` when you need a decision, confirmation (`confirm`), option selection (`select`), or text input (`input`/`editor`) from the user mid-workflow without abandoning task context."
                 .to_string(),
         )
     }
@@ -181,7 +181,7 @@ impl Tool for NotifyUserTool {
     }
 
     fn description(&self) -> &'static str {
-        "Kirim notifikasi/kabar progres singkat secara bertahap ke UI chat user selama tugas masih berjalan."
+        "Send a brief incremental progress update or notice to the user's chat UI while a task is running."
     }
 
     fn parameters(&self) -> Value {
@@ -190,12 +190,12 @@ impl Tool for NotifyUserTool {
             "properties": {
                 "message": {
                     "type": "string",
-                    "description": "Isi pesan kabar progres atau pemberitahuan untuk ditampilkan ke user."
+                    "description": "Progress update or notification text to display to the user."
                 },
                 "level": {
                     "type": "string",
                     "enum": ["info", "warning", "error"],
-                    "description": "Tingkat notifikasi (default 'info'). Notice 'info' berturut-turut memperbarui status progres dengan rapi."
+                    "description": "Notification severity (default \"info\"). Consecutive \"info\" notices update the progress status in place."
                 }
             },
             "required": ["message"]
@@ -253,7 +253,7 @@ impl Tool for AskUserTool {
     }
 
     fn description(&self) -> &'static str {
-        "Ajukan pertanyaan atau pilihan interaktif ke UI user (`confirm`, `select`, `input`, atau `editor`) dan tunggu jawabannya."
+        "Prompt the user with an interactive UI dialog (`confirm`, `select`, `input`, or `editor`) and wait for their response."
     }
 
     fn parameters(&self) -> Value {
@@ -262,33 +262,33 @@ impl Tool for AskUserTool {
             "properties": {
                 "title": {
                     "type": "string",
-                    "description": "Judul pertanyaan singkat yang ditampilkan di dialog UI user."
+                    "description": "Short question or dialog title displayed to the user."
                 },
                 "kind": {
                     "type": "string",
                     "enum": ["confirm", "select", "input", "editor"],
-                    "description": "Jenis dialog (default otomatis 'select' jika `options` diberikan, selainnya 'input')."
+                    "description": "Dialog type (defaults to \"select\" when `options` is provided, otherwise \"input\")."
                 },
                 "message": {
                     "type": "string",
-                    "description": "Penjelasan detail tambahan untuk dialog `confirm`."
+                    "description": "Additional body text for `confirm` dialogs."
                 },
                 "options": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Daftar pilihan untuk dialog `select` (maksimal 20 opsi)."
+                    "description": "Choices for a `select` dialog (max 20 options)."
                 },
                 "placeholder": {
                     "type": "string",
-                    "description": "Teks placeholder untuk dialog `input`."
+                    "description": "Placeholder text for an `input` dialog."
                 },
                 "prefill": {
                     "type": "string",
-                    "description": "Teks awal untuk dialog `editor`."
+                    "description": "Initial text for an `editor` dialog."
                 },
                 "timeout_secs": {
                     "type": "integer",
-                    "description": "Batas waktu tunggu jawaban user (detik, default 120, maks 600)."
+                    "description": "How long to wait for the user's response in seconds (default 120, max 600)."
                 }
             },
             "required": ["title"]
