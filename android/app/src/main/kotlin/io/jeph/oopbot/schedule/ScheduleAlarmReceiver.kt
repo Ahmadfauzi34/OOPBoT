@@ -22,7 +22,7 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
     if (action !in HANDLED_ACTIONS) return
-    val host = context.applicationContext as ScheduleRuntimeHost
+    val host = ScheduleRuntimeHost.of(context)
     when (action) {
       ACTION_RUN_DUE -> {
         if (!host.setupComplete) return

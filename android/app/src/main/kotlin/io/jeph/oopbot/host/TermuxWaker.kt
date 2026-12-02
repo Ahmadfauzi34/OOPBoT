@@ -99,8 +99,8 @@ internal object TermuxWaker {
     wakingState.value = true
     try {
       // Kept behind Termux, Android would freeze OOPBoT within seconds, long before a cold helper is up.
-      val host = context.applicationContext as TermuxWakeHost
-      val listening = host.wakeKeepAlive.acquire("waking Termux").use { waitForHelper(context, stayInTermux) }
+      val host = TermuxWakeHost.of(context)
+      val listening = host.wakeKeepAlive().acquire("waking Termux").use { waitForHelper(context, stayInTermux) }
       failed = !listening
       return listening
     } finally {

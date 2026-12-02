@@ -5,9 +5,9 @@ Root Kotlin package for the Android OOPBoT application: dependency graph (`AppGr
 
 ## Ownership & Package Map
 Every feature has a strict home in a **0-cycle topological DAG** (verified by `android/scripts/check-layering.py`):
-- **Layer 8 — App Entry (`(root)`):** `OopbotApplication.kt` (implements `AppGraphOwner`, `UiGraphOwner`, `AgentRuntimeHost`, `TermuxWakeHost`, `ScheduleRuntimeHost`), `LauncherActivity.kt`, `MainActivity.kt`.
+- **Layer 8 — App Entry (`(root)`):** `OopbotApplication.kt` (creates and attaches `AppGraph`, `UiGraph`, `AgentRuntimeHost`, `TermuxWakeHost`, `ScheduleRuntimeHost`), `LauncherActivity.kt`, `MainActivity.kt`.
 - **Layer 7 — Compose UI, Theme & Components (`ui/`):** See [ui/AGENTS.md](ui/AGENTS.md) (includes `UiGraph.kt` for long-lived Compose state holders).
-- **Layer 6 — Headless DI Container (`app/`):** See [app/AGENTS.md](app/AGENTS.md) (`AppGraph.kt`, `AppGraphOwner`, `Context.appGraph`).
+- **Layer 6 — Headless DI Container (`app/`):** See [app/AGENTS.md](app/AGENTS.md) (`AppGraph.kt`, `Context.appGraph`).
 - **Layer 5 — Feature Orchestration (`localmodel/`, `schedule/`, `workspace/`):** See [localmodel/AGENTS.md](localmodel/AGENTS.md), [schedule/AGENTS.md](schedule/AGENTS.md), and [workspace/AGENTS.md](workspace/AGENTS.md).
 - **Layer 4 — Agent Runtime & Timeline (`agent/`):** See [agent/AGENTS.md](agent/AGENTS.md).
 - **Layer 3 — Persistent State & Repositories (`data/`):** See [data/AGENTS.md](data/AGENTS.md).
@@ -33,7 +33,7 @@ Every feature has a strict home in a **0-cycle topological DAG** (verified by `a
 
 ## Child graph Index
 - [core/AGENTS.md](core/AGENTS.md) — Layer 0 shared value models, narrow contracts (`FolderDisplay`, `ScheduleProposalHandler`, `AgentPoolControl`), and platform primitives (`AppStrings`, `AppEntry`, `KeepAliveHandle`, `TermuxBuild`).
-- [app/AGENTS.md](app/AGENTS.md) — Layer 6 headless DI container (`AppGraph`, `AppGraphOwner`, `Context.appGraph`).
+- [app/AGENTS.md](app/AGENTS.md) — Layer 6 headless DI container (`AppGraph`, `Context.appGraph`).
 - [agent/AGENTS.md](agent/AGENTS.md) — Chat agent processes, `AgentService`, `AgentRuntimeHost`, RPC client, timeline models, inbox, and notifications.
 - [schedule/AGENTS.md](schedule/AGENTS.md) — Persistent scheduled agent jobs (`CronExpression`, `AlarmScheduler`, `ScheduleAlarmReceiver`, `ScheduleRuntimeHost`, `ScheduleRunner`).
 - [data/AGENTS.md](data/AGENTS.md) — `OopbotDatabase` (SQLite WAL + FTS4), preferences/notice migration, session index, transcript cache, drafts, inbox, and schedule stores.

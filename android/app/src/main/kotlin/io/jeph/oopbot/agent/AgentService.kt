@@ -183,7 +183,7 @@ class AgentService : Service() {
     /** Test-only override for `startForeground` so unit tests can simulate `ForegroundServiceStartNotAllowedException`. */
     internal var startForegroundForTest: ((Service, Int, Notification) -> Unit)? = null
 
-    private fun runtimeHost(context: Context): AgentRuntimeHost = context.applicationContext as AgentRuntimeHost
+    private fun runtimeHost(context: Context): AgentRuntimeHost = AgentRuntimeHost.of(context)
 
     private fun intent(context: Context, action: String) = Intent(context, AgentService::class.java).setAction(action)
 

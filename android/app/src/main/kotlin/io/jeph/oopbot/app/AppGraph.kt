@@ -53,6 +53,8 @@ import io.jeph.oopbot.workspace.TerminalRegistry
 import io.jeph.oopbot.workspace.WorkspaceLayout
 import java.io.File
 import java.time.ZoneId
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -380,10 +382,18 @@ internal class AppGraph(
         .collect { session -> session?.let(localModels.runtime::endLease) }
     }
   }
+
+  companion object {
+    private val graphs = Collections.synchronizedMap(WeakHashMap<Application, AppGraph>())
+
+    fun attach(application: Application, graph: AppGraph) {
+      graphs[application] = graph
+    }
+
+    fun of(context: Context): AppGraph = checkNotNull(graphs[context.applicationContext as Application]) {
+      "AppGraph not attached to ${context.applicationContext}"
+    }
+  }
 }
 
-internal interface AppGraphOwner {
-  val graph: AppGraph
-}
-
-internal val Context.appGraph: AppGraph get() = (applicationContext as AppGraphOwner).graph
+internal val Context.appGraph: AppGraph get() = AppGraph.of(this)

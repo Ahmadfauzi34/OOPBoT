@@ -17,7 +17,7 @@ class StandbyBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
     if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-    val host = context.applicationContext as AgentRuntimeHost
+    val host = AgentRuntimeHost.of(context)
     if (!host.standbyAllowed) return
     host.syncStandby(action)
   }
