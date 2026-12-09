@@ -399,7 +399,8 @@ internal class AgentProcess(
 
   /**
    * Stops Pi's run, which stops every subagent with it, and cancels the questions only they could have asked, as
-   * [stopAllSubagents] does. A question the parent may have asked stays for the user.
+   * [stopAllSubagents] does. A question the parent may have asked goes too: Pi stops waiting on it when the run
+   * ends and sends a cancel, so keeping its card would let the user answer a question nobody listens to any more.
    */
   override suspend fun abort() {
     stoppingSubagents(runId = null) { call("abort") }
@@ -1084,7 +1085,8 @@ internal class AgentProcess(
         return
       }
     }
-    // Pi answers a timed-out dialog itself and says nothing, so the dialog goes when Pi stops waiting on it.
+    // Pi sends a cancel when it stops waiting on a dialog (timeout or abort), so the dialog goes at once; the
+    // timer below is only the backstop when that cancel never arrives.
     val timeout = dialogTimeoutMillis(event)?.takeIf { it > 0 } ?: return
     val id = event.optString("id")
     processScope.launch {

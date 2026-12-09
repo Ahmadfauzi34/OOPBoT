@@ -527,6 +527,24 @@ class ChatTimelineTest {
   }
 
   @Test
+  fun aCancelledDialogLeavesTheQueueAndTheNextOneShows() {
+    apply("""{"type":"extension_ui_request","id":"a","method":"confirm","title":"First?"}""")
+    apply("""{"type":"extension_ui_request","id":"b","method":"confirm","title":"Second?"}""")
+    assertEquals("a", timeline.state.value.pendingUi?.id)
+    // M1: Pi stopped waiting on the front dialog (timeout/abort) and sent a cancel.
+    apply("""{"type":"extension_ui_request","id":"a","method":"cancel"}""")
+    assertEquals("b", timeline.state.value.pendingUi?.id)
+    assertEquals(listOf("b"), timeline.state.value.pendingUiIds)
+    // A cancel for a dialog that never existed changes nothing.
+    apply("""{"type":"extension_ui_request","id":"zzz","method":"cancel"}""")
+    assertEquals("b", timeline.state.value.pendingUi?.id)
+    assertEquals(listOf("b"), timeline.state.value.pendingUiIds)
+    apply("""{"type":"extension_ui_request","id":"b","method":"cancel"}""")
+    assertNull(timeline.state.value.pendingUi)
+    assertEquals(emptyList<String>(), timeline.state.value.pendingUiIds)
+  }
+
+  @Test
   fun dialogCounterCountsTheDialogsAskedSinceNoneWaited() {
     fun counter() = timeline.state.value.let { "${it.pendingUi?.id} ${it.pendingUiNumber} of ${it.pendingUiCount}" }
     fun ask(id: String) = apply("""{"type":"extension_ui_request","id":"$id","method":"confirm","title":"?"}""")

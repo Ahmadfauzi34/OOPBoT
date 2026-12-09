@@ -181,8 +181,22 @@ struct PendingUiRequestGuard {
 impl Drop for PendingUiRequestGuard {
     fn drop(&mut self) {
         if self.active {
-            if let Ok(mut map) = self.pending.lock() {
-                map.remove(&self.req_id);
+            let removed = {
+                let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                map.remove(&self.req_id).is_some()
+            };
+            if removed {
+                // M1: Pi berhenti menunggu (timeout/abort) — kartu dialog di
+                // Android harus ikut pergi, bukan jadi zombie sampai timer
+                // Android-nya sendiri habis. Pola yang sama dengan
+                // PendingScheduleRequestGuard di bawah: kirim pembatalan
+                // sesudah melepas mutex, supaya jawaban yang datang sesudah
+                // kartu pergi tidak lagi disangka diterima.
+                RpcRuntime::send_line(&json!({
+                    "type": "extension_ui_request",
+                    "id": self.req_id,
+                    "method": "cancel",
+                }));
             }
         }
     }

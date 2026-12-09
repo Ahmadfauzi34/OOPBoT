@@ -654,6 +654,11 @@ class ChatTimeline(
 
       "notify" -> notify(event.optString("message"), NoticeLevel.of(event.optStringOrNull("notifyType")))
 
+      // M1: Pi berhenti menunggu dialog ini (timeout/abort) dan mengirim
+      // pembatalan — kartunya pergi sekarang, bukan saat timer-nya habis.
+      // Dialog lain dalam antrean tetap menunggu.
+      "cancel" -> dismissDialog(event.optString("id"))
+
       "set_editor_text" -> effectChannel.trySend(TimelineEffect.SetEditorText(event.optString("text")))
     }
   }
