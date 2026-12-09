@@ -1432,5 +1432,34 @@ mod tests {
             }
             other => panic!("kind salah: {:?}", other),
         }
+
+        // (R-T7) Varian timeout juga menggemakan pemotongan — handler yang
+        // mengembalikan TimedOut, supaya keempat varian hasil terkunci.
+        let (timeout_plugin, timeout_reg) = setup_interact();
+        let timeout_tool = timeout_reg.get("ask_user").unwrap();
+        timeout_plugin.set_ask_handler(Arc::new(move |_| {
+            Box::pin(async move { Ok(UiDialogAnswer::TimedOut) })
+        }));
+
+        let res = timeout_tool
+            .execute(&json!({
+                "title": "Timeout terpotong?",
+                "kind": "editor",
+                "prefill": "w".repeat(20_000)
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+        assert_eq!(res["truncated"], true);
+        let res = timeout_tool
+            .execute(&json!({
+                "title": "Timeout batas?",
+                "kind": "editor",
+                "prefill": "w".repeat(8000)
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+        assert_eq!(res["truncated"], false);
     }
 }
