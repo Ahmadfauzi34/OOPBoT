@@ -225,7 +225,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     if (paneOf(process) == null) park(process)
   }
 
-  /** Closes [process] and opens a fresh the engine on the same cwd and session file under the same key, in the same pane. */
+  /** Closes [process] and opens a fresh engine on the same cwd and session file under the same key, in the same pane. */
   fun reload(process: P): P {
     val sessionPath = process.sessionFile.value
     val key = keyOf(process) ?: return open(process.cwd, sessionPath)
@@ -321,7 +321,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     if (detach(process)) process.close()
   }
 
-  /** Ends [process]'s the engine and keeps the chat for [open]; a chat without its own session file has nothing to keep. */
+  /** Ends [process]'s engine and keeps the chat for [open]; a chat without its own session file has nothing to keep. */
   private fun park(process: P) {
     val key = keyOf(process)
     if (!detach(process)) return

@@ -78,7 +78,7 @@ internal class ChatController(
    * Whether sending now would steer the run with photos and no text. The engine (1.1.0, still in 1.5.0) takes a delivered
    * steer off the queue it reports only when the steer has text (`if (messageText)` in `AgentSession`'s
    * `message_start` handling), so a photo-only steer would stay in the steering box after the engine delivered it.
-   * Revisit once the engine fixes that: remove this check when the pinned the engine clears steers with empty text.
+   * Revisit once the engine fixes that: remove this check when the pinned engine clears steers with empty text.
    */
   val photosOnlySteer: Boolean
     get() = process.busy.value && draft.text.isBlank() && attachments.isNotEmpty() &&

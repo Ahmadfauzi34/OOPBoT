@@ -88,7 +88,7 @@ private const val LAUNCHER_MASK_SCALE = 1.5f
  * Keeps the end in view while the user is at the bottom; dragging away stops following. Opens where [view] says the
  * chat was left, with the replies it has parsed, and records where it is when it leaves. While the engine starts under a
  * history already shown, a pinned [LoadingPill] replaces the banner. [onRestart] retries a failed start and restarts
- * an exited the engine. The last run's footer shows its [lastTurn] status, and the open run's the subagents it waits on. [subagents] is what the `subagent` tool rows show and open.
+ * an exited engine. The last run's footer shows its [lastTurn] status, and the open run's the subagents it waits on. [subagents] is what the `subagent` tool rows show and open.
  */
 @Suppress("LongParameterList") // One parameter per thing the stream shows or hands back to the chat.
 @Composable

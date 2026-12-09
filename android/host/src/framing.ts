@@ -1,5 +1,5 @@
 /**
- * JSONL framing shared with the app and Pi: LF is the only delimiter and a trailing CR is
+ * JSONL framing shared with the app and the engine: LF is the only delimiter and a trailing CR is
  * stripped. Node's readline is never used because it also splits on U+2028 and U+2029,
  * which are legal inside JSON strings.
  */

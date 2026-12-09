@@ -810,7 +810,7 @@ internal class AgentProcess(
   private suspend fun seedTimeline(messages: JSONArray, ifNoEventsSince: Long? = null): Boolean =
     withContext(Dispatchers.Default) { timeline.seed(messages, ifNoEventsSince) }
 
-  /** Installs the pinned the engine once after a `engine_version` refusal; false (with [state] Failed) when that failed. */
+  /** Installs the pinned engine once after a `engine_version` refusal; false (with [state] Failed) when that failed. */
   private suspend fun install(): Boolean {
     stateFlow.value = AgentProcessState.Installing(null)
     try {
@@ -873,7 +873,7 @@ internal class AgentProcess(
 
       HostProtocol.isExit(type) -> current.exit = line
 
-      // A line from a connection already replaced can't tell what the current the engine runs.
+      // A line from a connection already replaced can't tell what the current engine runs.
       HostProtocol.isChannel(type) -> if (connection === current) onChannel(current, line)
 
       HostProtocol.isResult(type) -> HostRejected.from(line)?.let { rejection ->

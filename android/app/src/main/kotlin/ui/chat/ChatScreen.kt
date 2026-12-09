@@ -326,7 +326,7 @@ private fun SlashMenuHost(controller: ChatController, ready: Boolean, modifier: 
   val query = controller.slash.query
   val keyboard = LocalSoftwareKeyboardController.current
   val focus = LocalFocusManager.current
-  // The engine's commands are read each time the menu opens, and again once a starting the engine is ready.
+  // The engine's commands are read each time the menu opens, and again once a starting engine is ready.
   LaunchedEffect(query != null, ready) { if (query != null && ready) controller.slash.refresh() }
   if (query == null) return
   SlashCommandMenu(

@@ -165,7 +165,7 @@ class ChatTimeline(
       // restart does, gives each row the key it had and the list keeps its scroll position and row state.
       messageSeq = 0
       streamingArgs.clear()
-      // A seed follows a new connection, a session switch or a re-sync with an idle the engine, so neither a run nor a
+      // A seed follows a new connection, a session switch or a re-sync with an idle engine, so neither a run nor a
       // compaction is still going.
       busy = false
       footer = null
@@ -301,7 +301,7 @@ class ChatTimeline(
     }
   }
 
-  /** Applies one non-response the engine stdout record. Unknown events are ignored. */
+  /** Applies one non-response engine stdout record. Unknown events are ignored. */
   fun apply(event: JSONObject) {
     synchronized(lock) {
       appliedCount += 1
