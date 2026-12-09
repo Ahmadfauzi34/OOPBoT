@@ -35,9 +35,15 @@ class AgentRegistryTest {
     val backgroundTasks = MutableStateFlow(0)
 
     // Unconfined, so it follows busy and backgroundTasks as soon as a test sets them, like AgentProcess's.
-    override val holdsEngine: StateFlow<Boolean> = combine(busy, backgroundTasks) { working, tasks -> working || tasks > 0 }
-      .releasedAfter(holdGraceMillis)
-      .stateIn(CoroutineScope(Dispatchers.Unconfined), SharingStarted.Eagerly, false)
+    override val holdsEngine: StateFlow<Boolean> =
+      combine(
+        busy,
+        backgroundTasks,
+      ) { working, tasks ->
+        working || tasks > 0
+      }
+        .releasedAfter(holdGraceMillis)
+        .stateIn(CoroutineScope(Dispatchers.Unconfined), SharingStarted.Eagerly, false)
 
     override val waitingOnBackground: StateFlow<Boolean> = backgroundTasks.map { it > 0 }
       .releasedAfter(holdGraceMillis)

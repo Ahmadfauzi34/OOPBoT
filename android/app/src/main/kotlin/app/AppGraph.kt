@@ -25,12 +25,12 @@ import app.oopbot.core.model.ScheduleProposalApprover
 import app.oopbot.core.model.ScheduledJob
 import app.oopbot.data.AccountRepository
 import app.oopbot.data.ConfigBackups
+import app.oopbot.data.EngineExtensionUpdate
 import app.oopbot.data.ExplorerCache
 import app.oopbot.data.ModelDefaults
 import app.oopbot.data.NoticeStore
 import app.oopbot.data.OopbotDatabase
 import app.oopbot.data.OopbotSqlException
-import app.oopbot.data.EngineExtensionUpdate
 import app.oopbot.data.Preferences
 import app.oopbot.data.RemoteHosts
 import app.oopbot.data.RemotePasswords
