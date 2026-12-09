@@ -39,7 +39,8 @@ class FileExplorerStateTest {
     }
 
     override suspend fun createFolder(root: String, parent: String, name: String): String {
-      throw createFailure ?: error("unused")
+      val failure = createFailure ?: error("unused")
+      throw failure
     }
   }
 
