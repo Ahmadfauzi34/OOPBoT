@@ -28,7 +28,9 @@ const MAX_CONSECUTIVE_UNANSWERED_ASKS: u32 = 3;
 /// Jeda pendinginan (detik) setelah rem aktif sebelum dialog baru diizinkan (L5).
 const UNANSWERED_ASK_COOLDOWN_SECS: u64 = 300;
 /// Batas kunci rem L5 yang disimpan (R2): judul bebas dari model, jadi peta
-/// per-(judul, kind) tidak boleh tumbuh tanpa batas; entri terlama dibuang.
+/// per-(judul, kind) tidak boleh tumbuh tanpa batas. Saat penuh, eviksi
+/// membuang entri berhitungan terkecil (R-L1) — kunci yang sedang ter-rem
+/// tidak pernah dieviksi; bila semua ter-rem, kunci baru tidak dicatat.
 const MAX_THROTTLE_KEYS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,12 +166,23 @@ impl InteractState {
             return;
         }
         if !map.contains_key(key) && map.len() >= MAX_THROTTLE_KEYS {
-            if let Some(oldest) = map
+            // Eviksi (R-L1): buang entri dengan hitungan terkecil (ties: yang
+            // terlama) — JANGAN PERNAH membuang kunci yang sedang ter-rem
+            // (count >= MAX): itu melepas rem aktif sebelum cooldown habis.
+            // Bila semua kunci sedang ter-rem, jangan sisipkan kunci baru
+            // sama sekali: catatannya hilang, tapi tidak ada rem yang lepas.
+            // Sesudah cooldown lewat, prune membebaskan ruang dan kunci baru
+            // bisa dicatat lagi.
+            let victim = map
                 .iter()
-                .min_by_key(|(_, (_, last))| *last)
-                .map(|(k, _)| k.clone())
-            {
-                map.remove(&oldest);
+                .min_by_key(|(_, (count, last))| (*count, *last))
+                .map(|(k, (count, _))| (k.clone(), *count));
+            match victim {
+                Some((oldest, count)) if count < MAX_CONSECUTIVE_UNANSWERED_ASKS => {
+                    map.remove(&oldest);
+                }
+                Some(_) => return,
+                None => {}
             }
         }
         let entry = map.entry(key.clone()).or_insert((0, None));
@@ -1025,6 +1038,124 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("ditolak sementara"), "{}", err);
+    }
+
+    #[tokio::test]
+    async fn ask_user_throttle_reset_and_eviction_are_per_key() {
+        let (plugin, reg) = setup_interact();
+        let tool = reg.get("ask_user").unwrap();
+
+        // 0 = timeout, 1 = dijawab.
+        let mode = Arc::new(StdMutex::new(0u8));
+        let mode_clone = Arc::clone(&mode);
+        plugin.set_ask_handler(Arc::new(move |_| {
+            let m = *mode_clone.lock().unwrap();
+            Box::pin(async move {
+                match m {
+                    1 => Ok(UiDialogAnswer::Value("ok".into())),
+                    _ => Ok(UiDialogAnswer::TimedOut),
+                }
+            })
+        }));
+
+        // (1) Jawaban pada kunci lain tidak me-reset kunci ini (R-T1).
+        for _ in 0..2 {
+            let res = tool
+                .execute(&json!({ "title": "T1", "options": ["a"] }))
+                .await
+                .unwrap();
+            assert_eq!(res["status"], "timeout");
+        }
+        *mode.lock().unwrap() = 1;
+        let res = tool
+            .execute(&json!({ "title": "T2", "options": ["a"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "answered");
+        *mode.lock().unwrap() = 0;
+        let res = tool
+            .execute(&json!({ "title": "T1", "options": ["a"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+        // Hitungan T1 tetap 3 (2 + 1), bukan 1 — dialog keempat ditolak.
+        let err = tool
+            .execute(&json!({ "title": "T1", "options": ["a"] }))
+            .await
+            .unwrap_err();
+        assert!(err.contains("ditolak sementara"), "{}", err);
+
+        // (2) Eviksi tidak membuang kunci yang sedang ter-rem (R-L1/R-T1).
+        // Isi peta langsung: 63 kunci count=1 + 1 kunci ter-rem (count=3).
+        {
+            let mut map = plugin
+                .state
+                .consecutive_unanswered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            map.clear();
+            let now = Instant::now();
+            for i in 0..63 {
+                map.insert((format!("K{:02}", i), "select"), (1, Some(now)));
+            }
+            map.insert(("BRAKED".to_string(), "select"), (3, Some(now)));
+        }
+        // Catat timeout untuk kunci baru saat peta penuh (64 kunci).
+        plugin
+            .state
+            .record_ask_outcome(&("NEW".to_string(), "select"), false);
+        {
+            let map = plugin
+                .state
+                .consecutive_unanswered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            assert_eq!(map.len(), MAX_THROTTLE_KEYS);
+            // Kunci ter-rem dipertahankan (R-L1) ...
+            assert_eq!(
+                map.get(&("BRAKED".to_string(), "select")).map(|(c, _)| *c),
+                Some(3)
+            );
+            // ... dan kunci baru tercatat (satu kunci count=1 dieviksi).
+            assert_eq!(
+                map.get(&("NEW".to_string(), "select")).map(|(c, _)| *c),
+                Some(1)
+            );
+            assert_eq!(map.values().filter(|(c, _)| *c == 1).count(), 63);
+        }
+        // Kunci ter-rem tetap memblokir.
+        assert!(plugin
+            .state
+            .ask_throttle_remaining_secs(&("BRAKED".to_string(), "select"))
+            .is_some());
+
+        // (3) Bila semua kunci sedang ter-rem, kunci baru tidak disisipkan —
+        // tidak ada rem yang dilepas.
+        {
+            let mut map = plugin
+                .state
+                .consecutive_unanswered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for (_, (count, _)) in map.iter_mut() {
+                *count = MAX_CONSECUTIVE_UNANSWERED_ASKS;
+            }
+        }
+        plugin
+            .state
+            .record_ask_outcome(&("NEW2".to_string(), "select"), false);
+        {
+            let map = plugin
+                .state
+                .consecutive_unanswered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            assert_eq!(map.len(), MAX_THROTTLE_KEYS);
+            assert!(map.get(&("NEW2".to_string(), "select")).is_none());
+            assert!(map
+                .values()
+                .all(|(c, _)| *c == MAX_CONSECUTIVE_UNANSWERED_ASKS));
+        }
     }
 
     #[tokio::test]

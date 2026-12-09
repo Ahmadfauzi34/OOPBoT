@@ -692,6 +692,15 @@ async fn interact_notify_and_ask_user_roundtrip_and_abort_over_rpc() {
     assert!(pending_ui.lock().unwrap().is_empty());
     assert!(reqs.lock().unwrap().len() >= 3);
 
+    // Hasil notify_user (status "sent" lewat callback runtime asli) ikut
+    // terkirim sebagai function response di request LLM berikutnya (R-T2).
+    let body_after_notify = reqs.lock().unwrap()[1].body.to_string();
+    assert!(
+        body_after_notify.contains("\"status\":\"sent\""),
+        "hasil notify_user harus berstatus sent di request LLM ke-2: {}",
+        body_after_notify
+    );
+
     // 3. Abort saat ask_user confirm sedang menunggu -> guard harus membersihkan pending_ui_requests
     send_cmd(
         &cmd_tx,
@@ -717,6 +726,72 @@ async fn interact_notify_and_ask_user_roundtrip_and_abort_over_rpc() {
     drop(cmd_tx);
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), loop_task).await;
     mock_handle.abort();
+}
+
+#[tokio::test]
+async fn notify_user_reports_write_failed_with_failing_sink() {
+    use crate::plugins::{InteractPlugin, Plugin};
+    use crate::tools::Tool;
+
+    let _sink_guard = output_sink_test_mutex().lock().await;
+    let tmp = TempConfigGuard::new("rpc_notify_failing_sink");
+
+    struct FailingWriter;
+    impl io::Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "sink mati (tes)"))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "sink mati (tes)"))
+        }
+    }
+
+    // Sink yang selalu gagal -> jalur runtime asli harus "write_failed" (R-T2).
+    let failing = Arc::new(Mutex::new(
+        Box::new(FailingWriter) as Box<dyn io::Write + Send + Sync>
+    ));
+    let _reset = OutputSinkResetGuard;
+    set_output_sink(Some(failing));
+
+    let server = RpcServer::new_in_dir_with_cwd(
+        tmp.path().to_path_buf(),
+        tmp.path().to_path_buf(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+    assert!(server.plugins.is_active("oopbot-interact"));
+
+    // Plugin yang callback-nya sudah dipasang runtime; eksekusi tool langsung.
+    let plugin = server.plugins.get_plugin("oopbot-interact").unwrap();
+    let interact = plugin
+        .as_any()
+        .and_then(|a| a.downcast_ref::<InteractPlugin>())
+        .unwrap();
+    let mut reg = ToolRegistry::new();
+    interact.register_tools(&mut reg);
+    let tool = reg.get("notify_user").unwrap();
+
+    let res = tool
+        .execute(&json!({ "message": "halo", "level": "info" }))
+        .await
+        .unwrap();
+    assert_eq!(res["status"], "write_failed");
+    assert_eq!(res["handler_registered"], true);
+
+    // Kontrol positif: sink sehat -> "sent" dan event benar-benar tiba.
+    let (_reset2, mut out_rx) = install_channel_output_sink();
+    let res = tool
+        .execute(&json!({ "message": "halo", "level": "info" }))
+        .await
+        .unwrap();
+    assert_eq!(res["status"], "sent");
+    let ev = recv_matching(&mut out_rx, std::time::Duration::from_secs(2), |v| {
+        v["type"] == "extension_ui_request" && v["method"] == "notify"
+    })
+    .await;
+    assert_eq!(ev["message"], "halo");
 }
 
 struct OutputSinkGuard;
