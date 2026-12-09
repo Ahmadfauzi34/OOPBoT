@@ -21,7 +21,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 pub type PendingUiRequests =
     Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<UiDialogAnswer>>>>;
@@ -32,6 +33,46 @@ pub(super) type ResumeTx = tokio::sync::mpsc::UnboundedSender<(
     tokio::sync::watch::Receiver<bool>,
     u64,
 )>;
+
+/// R-L2: kegagalan tulis `send_line` dilog satu baris ke stderr agar sink mati
+/// terlihat — tapi paling sering 1×/60 dtk (dengan hitungan kumulatif) supaya
+/// sink mati tidak membanjiri log. Jam monotonik (bukan wall clock) agar
+/// lompatan jam mundur tidak menunda log.
+static SEND_LINE_FAIL_ANCHOR: OnceLock<Instant> = OnceLock::new();
+static SEND_LINE_FAIL_LAST_LOG_MS: AtomicU64 = AtomicU64::new(SEND_LINE_FAIL_NEVER_LOGGED);
+static SEND_LINE_FAIL_TOTAL: AtomicU64 = AtomicU64::new(0);
+/// Jeda minimum antar baris log kegagalan `send_line` (R-L2).
+const SEND_LINE_FAIL_LOG_MIN_INTERVAL_MS: u64 = 60_000;
+/// Penanda "belum pernah dilog" untuk `SEND_LINE_FAIL_LAST_LOG_MS` (R-L2):
+/// kegagalan pertama selalu dilog, berapa pun uptime prosesnya.
+const SEND_LINE_FAIL_NEVER_LOGGED: u64 = u64::MAX;
+
+/// Apakah kegagalan tulis `send_line` saat ini layak dilog (murni, untuk tes).
+fn send_line_failure_should_log(now_ms: u64, last_log_ms: u64) -> bool {
+    last_log_ms == SEND_LINE_FAIL_NEVER_LOGGED
+        || now_ms.saturating_sub(last_log_ms) >= SEND_LINE_FAIL_LOG_MIN_INTERVAL_MS
+}
+
+/// Catat satu kegagalan tulis `send_line` (R-L2) dan kembalikan `false`.
+fn report_send_line_failure(reason: &'static str) -> bool {
+    let total = SEND_LINE_FAIL_TOTAL.fetch_add(1, Ordering::Relaxed) + 1;
+    let now_ms = SEND_LINE_FAIL_ANCHOR
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_millis() as u64;
+    let last = SEND_LINE_FAIL_LAST_LOG_MS.load(Ordering::Relaxed);
+    if send_line_failure_should_log(now_ms, last)
+        && SEND_LINE_FAIL_LAST_LOG_MS
+            .compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        eprintln!(
+            "[oopbot-rpc] send_line gagal menulis ({}): kegagalan kumulatif {}",
+            reason, total
+        );
+    }
+    false
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueMode {
@@ -839,19 +880,30 @@ impl RpcRuntime {
     /// Tulis satu baris JSON ke channel host. Mengembalikan `true` bila bytes
     /// tertulis + ter-flush (R5) — sebelumnya kegagalan tulis ditelan
     /// (`let _ =`), sehingga `notify_user` mengklaim terkirim padahal tidak.
+    /// Kegagalan tulis dilog satu baris rate-limited (R-L2). Sink yang
+    /// terkonfigurasi tapi lock-nya poisoned mengembalikan `false` (R-I1),
+    /// bukan jatuh ke stdout — host membaca sink, bukan stdout.
     pub fn send_line(value: &Value) -> bool {
         if let Ok(line) = serde_json::to_string(value) {
             if let Ok(lock) = OUTPUT_SINK.read() {
                 if let Some(sink) = lock.as_ref() {
                     if let Ok(mut writer) = sink.lock() {
-                        return writeln!(writer, "{}", line).is_ok() && writer.flush().is_ok();
+                        if writeln!(writer, "{}", line).is_ok() && writer.flush().is_ok() {
+                            return true;
+                        }
+                        return report_send_line_failure("sink");
                     }
+                    // R-I1: sink terkonfigurasi tapi lock-nya poisoned.
+                    return report_send_line_failure("sink-poisoned");
                 }
             }
             let mut out = io::stdout().lock();
-            return writeln!(out, "{}", line).is_ok() && out.flush().is_ok();
+            if writeln!(out, "{}", line).is_ok() && out.flush().is_ok() {
+                return true;
+            }
+            return report_send_line_failure("stdout");
         }
-        false
+        report_send_line_failure("serialize")
     }
 
     pub(super) fn send_response(id: &str, command: &str, data: Value) {
@@ -936,5 +988,21 @@ impl RpcRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .append_session_entry_returning_id(entry_type, payload)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn send_line_failure_log_is_rate_limited() {
+        // Kegagalan pertama selalu dilog, berapa pun uptime prosesnya (R-L2).
+        assert!(send_line_failure_should_log(0, SEND_LINE_FAIL_NEVER_LOGGED));
+        assert!(send_line_failure_should_log(1_000_000, SEND_LINE_FAIL_NEVER_LOGGED));
+        // Yang kedua dalam 60 dtk ditekan — anti banjir log.
+        assert!(!send_line_failure_should_log(1_000_000 + 59_999, 1_000_000));
+        // Sesudah 60 dtk boleh lagi.
+        assert!(send_line_failure_should_log(1_000_000 + 60_000, 1_000_000));
     }
 }

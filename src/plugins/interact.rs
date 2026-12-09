@@ -27,10 +27,13 @@ const MAX_ASK_OPTIONS: usize = 20;
 const MAX_CONSECUTIVE_UNANSWERED_ASKS: u32 = 3;
 /// Jeda pendinginan (detik) setelah rem aktif sebelum dialog baru diizinkan (L5).
 const UNANSWERED_ASK_COOLDOWN_SECS: u64 = 300;
-/// Batas kunci rem L5 yang disimpan (R2): judul bebas dari model, jadi peta
-/// per-(judul, kind) tidak boleh tumbuh tanpa batas. Saat penuh, eviksi
+/// Batas lunak kunci rem L5 yang disimpan (R2): judul bebas dari model, jadi
+/// peta per-(judul, kind) tidak boleh tumbuh tanpa batas. Saat penuh, eviksi
 /// membuang entri berhitungan terkecil (R-L1) — kunci yang sedang ter-rem
-/// tidak pernah dieviksi; bila semua ter-rem, kunci baru tidak dicatat.
+/// tidak pernah dieviksi. Bila semua kunci sedang ter-rem, kunci baru tetap
+/// disisipkan (R-N1): kelebihan di atas cap bersifat sementara dan membatasi
+/// diri — entri ter-rem kedaluwarsa sesudah 300 dtk dan `prune_expired`
+/// berjalan di tiap akses, jadi peta tidak bisa tumbuh tanpa batas.
 const MAX_THROTTLE_KEYS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,7 +158,8 @@ impl InteractState {
     /// Catat hasil satu dialog untuk kunci ini: jawaban menghapus kunci,
     /// `timeout` / `cancelled` menaikkan. Kunci baru yang masuk saat peta
     /// penuh membuang entri berhitungan terkecil (R-L1); bila semua kunci
-    /// sedang ter-rem, kunci baru tidak dicatat.
+    /// sedang ter-rem, kunci baru tetap disisipkan (R-N1) — cap 64 adalah
+    /// batas lunak untuk kunci yang belum ter-rem.
     fn record_ask_outcome(&self, key: &(String, &'static str), answered: bool) {
         let mut map = self
             .consecutive_unanswered
@@ -170,20 +174,19 @@ impl InteractState {
             // Eviksi (R-L1): buang entri dengan hitungan terkecil (ties: yang
             // terlama) — JANGAN PERNAH membuang kunci yang sedang ter-rem
             // (count >= MAX): itu melepas rem aktif sebelum cooldown habis.
-            // Bila semua kunci sedang ter-rem, jangan sisipkan kunci baru
-            // sama sekali: catatannya hilang, tapi tidak ada rem yang lepas.
-            // Sesudah cooldown lewat, prune membebaskan ruang dan kunci baru
-            // bisa dicatat lagi.
-            let victim = map
+            // Bila semua kunci sedang ter-rem, kunci baru TETAP disisipkan
+            // (R-N1): cap 64 adalah batas lunak. Kelebihan di atas cap
+            // bersifat sementara — tiap entri ter-rem kedaluwarsa sesudah
+            // 300 dtk dan prune berjalan di tiap akses — dan jauh lebih murah
+            // daripada membiarkan kunci baru mengulang tanpa rem.
+            if let Some((oldest, count)) = map
                 .iter()
                 .min_by_key(|(_, (count, last))| (*count, *last))
-                .map(|(k, (count, _))| (k.clone(), *count));
-            match victim {
-                Some((oldest, count)) if count < MAX_CONSECUTIVE_UNANSWERED_ASKS => {
+                .map(|(k, (count, _))| (k.clone(), *count))
+            {
+                if count < MAX_CONSECUTIVE_UNANSWERED_ASKS {
                     map.remove(&oldest);
                 }
-                Some(_) => return,
-                None => {}
             }
         }
         let entry = map.entry(key.clone()).or_insert((0, None));
@@ -1130,8 +1133,9 @@ mod tests {
             .ask_throttle_remaining_secs(&("BRAKED".to_string(), "select"))
             .is_some());
 
-        // (3) Bila semua kunci sedang ter-rem, kunci baru tidak disisipkan —
-        // tidak ada rem yang dilepas.
+        // (3) Bila semua kunci sedang ter-rem, kunci baru TETAP disisipkan
+        // (R-N1) — cap adalah batas lunak; tidak ada rem yang dilepas dan
+        // tidak ada catatan yang hilang.
         {
             let mut map = plugin
                 .state
@@ -1151,11 +1155,18 @@ mod tests {
                 .consecutive_unanswered
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            assert_eq!(map.len(), MAX_THROTTLE_KEYS);
-            assert!(map.get(&("NEW2".to_string(), "select")).is_none());
-            assert!(map
-                .values()
-                .all(|(c, _)| *c == MAX_CONSECUTIVE_UNANSWERED_ASKS));
+            assert_eq!(map.len(), MAX_THROTTLE_KEYS + 1);
+            assert_eq!(
+                map.get(&("NEW2".to_string(), "select")).map(|(c, _)| *c),
+                Some(1)
+            );
+            // Semua kunci lama utuh — tidak ada rem yang dilepas.
+            assert_eq!(
+                map.values()
+                    .filter(|(c, _)| *c == MAX_CONSECUTIVE_UNANSWERED_ASKS)
+                    .count(),
+                MAX_THROTTLE_KEYS
+            );
         }
     }
 

@@ -794,6 +794,41 @@ async fn notify_user_reports_write_failed_with_failing_sink() {
     assert_eq!(ev["message"], "halo");
 }
 
+#[tokio::test]
+async fn send_line_returns_false_when_configured_sink_lock_is_poisoned() {
+    let _sink_guard = output_sink_test_mutex().lock().await;
+
+    struct OkWriter;
+    impl io::Write for OkWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // Sink sehat dulu, lalu racuni lock-nya dengan panic sambil memegang guard.
+    let sink: Arc<Mutex<Box<dyn io::Write + Send + Sync>>> =
+        Arc::new(Mutex::new(Box::new(OkWriter)));
+    set_output_sink(Some(Arc::clone(&sink)));
+    let _reset = OutputSinkResetGuard;
+    let poisoned = Arc::clone(&sink);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = poisoned.lock().unwrap();
+        panic!("poison (tes)");
+    }));
+    assert!(sink.lock().is_err());
+
+    // Lock sink terkonfigurasi poisoned -> send_line harus false (R-I1),
+    // bukan jatuh ke stdout dan mengklaim "sent".
+    assert!(!RpcRuntime::send_line(&json!({"type": "ping"})));
+
+    // Kontrol: tanpa sink, stdout adalah channel dan send_line true.
+    set_output_sink(None);
+    assert!(RpcRuntime::send_line(&json!({"type": "ping"})));
+}
+
 struct OutputSinkGuard;
 
 impl OutputSinkGuard {
