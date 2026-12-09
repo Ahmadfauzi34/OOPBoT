@@ -315,8 +315,7 @@ internal class FileExplorerState(
    * failures. The files host's own codes (`files_gone`, `files_no_access`, ...) name a folder problem, and the
    * answer there is to collapse that folder, not to lose the tree.
    */
-  private fun isConnectionLoss(failed: Failure): Boolean =
-    failed.code?.startsWith(REMOTE_CODE_PREFIX) == true
+  private fun isConnectionLoss(failed: Failure): Boolean = failed.code?.startsWith(REMOTE_CODE_PREFIX) == true
 
   /**
    * The connection to a remote workspace's host is gone: the tree gives way to [failed], which offers Connect, until

@@ -38,8 +38,9 @@ class FileExplorerStateTest {
       return folders[path] ?: throw FileError(HostText("This file or folder no longer exists."), "files_gone")
     }
 
-    override suspend fun createFolder(root: String, parent: String, name: String): String =
-      createFailure?.let { throw it } ?: error("unused")
+    override suspend fun createFolder(root: String, parent: String, name: String): String {
+      throw createFailure ?: error("unused")
+    }
   }
 
   private val workspace = mapOf(
