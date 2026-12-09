@@ -177,6 +177,27 @@ class ExtensionNoticeTimelineTest {
   }
 
   @Test
+  fun aNoticeWithAKeyReusedByALaterMessageAfterAMidTurnCompactionFallsBackToItsTimestamp() {
+    timeline.restoreNotices {
+      listOf(
+        SavedNotice(NoticeLevel.Info, "Mid-turn compaction", after = 20, afterRun = false, afterKey = "m1"),
+      )
+    }
+    timeline.seed(
+      JSONArray(
+        """[{"role":"assistant","stopReason":"stop","timestamp":20,"durationMs":5,"content":$TEXT},
+          {"role":"user","content":"next","timestamp":30},
+          {"role":"assistant","stopReason":"stop","timestamp":40,"durationMs":5,"content":$TEXT}]""",
+      ),
+    )
+
+    // The compaction dropped the toolcall the notice followed, but its turn's later message survived, so the
+    // timestamp is still in the history and the key "m1" now names the next user message. The key must not
+    // be trusted past its own turn's end: the notice falls back to its timestamp, after the summary.
+    assertEquals(listOf("m0.0", "en0", "m1", "m2.0", "m2.footer"), items.map { it.key })
+  }
+
+  @Test
   fun restoredNoticesReplaceThePlacedOnesAndThoseWhoseMessageIsGoneComeFirst() {
     timeline.seed(JSONArray())
     notify("From the old session", "info")

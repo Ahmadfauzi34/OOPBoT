@@ -233,11 +233,14 @@ class ChatTimeline(
       notice.afterKey?.let { key ->
         // The last content row of that message: a key tells the messages of one turn apart, where a timestamp
         // cannot. The footer rule below then decides whether it also follows the run's footer. The key is only
-        // trusted while its timestamp is still in this history, so a key left over from a message a compaction
-        // dropped cannot attach to a different message that reused the key on reseed.
-        if (notice.after == null || messageEnds.containsKey(notice.after)) {
+        // trusted while its timestamp is still in this history and the message it names still ends no later
+        // than that timestamp's last row, so a key reused by a later message after a mid-turn compaction
+        // cannot place the notice past its own turn's end.
+        val after = notice.after
+        if (after == null || messageEnds.containsKey(after)) {
           val end = items.indexOfLast { it.belongsTo(key) && it !is TurnFooter }.takeIf { it >= 0 }?.plus(1)
-          if (end != null) {
+          // The resolved row must not sit past its own timestamp's last row; beyond it the key names a later message.
+          if (end != null && (after == null || end <= messageEnds.getValue(after))) {
             if (notice.afterRun && items.getOrNull(end) is TurnFooter) return@groupBy end + 1
             return@groupBy end
           }

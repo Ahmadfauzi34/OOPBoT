@@ -34,9 +34,11 @@ enum class NoticeLevel {
  * turn's start time, so several messages share one timestamp and a notice anchored only by [after] lands after the
  * turn's last message on reload, even when it showed above that message live. [afterKey] fixes that by naming the
  * message the notice followed — the key (`m<seq>`) of the last message that already had a row when the notice
- * arrived — and placement prefers it over [after]. A notice saved before this field existed has no key and falls
- * back to the timestamp, which still misplaces it after a turn's later messages; that is the accepted migration
- * limit, not a regression.
+ * arrived — and placement prefers it over [after]. The key is only trusted while the message it names still ends
+ * no later than that timestamp's last row, so a key reused by a later message after a mid-turn compaction falls
+ * back to the timestamp instead of following the wrong message. A notice saved before this field existed has
+ * no key and falls back to the timestamp, which still misplaces it after a turn's later messages; that is the
+ * accepted migration limit, not a regression.
  */
 @Immutable
 data class SavedNotice(
