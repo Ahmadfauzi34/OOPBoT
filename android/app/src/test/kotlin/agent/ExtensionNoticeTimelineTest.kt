@@ -103,11 +103,19 @@ class ExtensionNoticeTimelineTest {
     // The same turn (timestamp 20 for both assistant messages): a notify_user tool call, then the summary text.
     apply("""{"type":"message_start","message":{"role":"assistant","content":[],"timestamp":20}}""")
     notify("Iterasi 1 selesai", "info")
-    apply("""{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","timestamp":20,"content":[{"type":"toolCall","id":"c1","name":"notify_user"}]}}""")
+    apply(
+      """{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","timestamp":20,
+        "content":[{"type":"toolCall","id":"c1","name":"notify_user"}]}}""",
+    )
     apply("""{"type":"message_start","message":{"role":"assistant","content":[],"timestamp":20}}""")
     apply("""{"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}""")
-    apply("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Ringkasan"}}""")
-    apply("""{"type":"message_end","message":{"role":"assistant","stopReason":"stop","timestamp":20,"content":$TEXT}}""")
+    apply(
+      """{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,
+        "delta":"Ringkasan"}}""",
+    )
+    apply(
+      """{"type":"message_end","message":{"role":"assistant","stopReason":"stop","timestamp":20,"content":$TEXT}}""",
+    )
     // The live footer has a throwaway key, unlike the seeded one, so it is left out of the comparison.
     val live = items.dropLast(1).map { it.key }
 
@@ -238,7 +246,10 @@ class ExtensionNoticeTimelineTest {
       ),
       items.filterIsInstance<ExtensionNotice>(),
     )
-    assertEquals(listOf(SavedNotice(NoticeLevel.Info, "In the old session", after = 10, afterRun = true, afterKey = "m0")), saved.last())
+    assertEquals(
+      listOf(SavedNotice(NoticeLevel.Info, "In the old session", after = 10, afterRun = true, afterKey = "m0")),
+      saved.last(),
+    )
 
     // The fork ends before the old message, so the notice that followed it is not carried over.
     timeline.restoreNotices { placed -> placed.filter { it.after == null } }
@@ -268,7 +279,10 @@ class ExtensionNoticeTimelineTest {
       listOf("go", "Fork cancelled", "next"),
       items.map { (it as? ExtensionNotice)?.message ?: (it as User).text },
     )
-    assertEquals(listOf(SavedNotice(NoticeLevel.Warning, "Fork cancelled", after = 10, afterRun = true, afterKey = "m0")), saved.last())
+    assertEquals(
+      listOf(SavedNotice(NoticeLevel.Warning, "Fork cancelled", after = 10, afterRun = true, afterKey = "m0")),
+      saved.last(),
+    )
   }
 
   @Test
@@ -292,7 +306,14 @@ class ExtensionNoticeTimelineTest {
     val history = JSONArray("""[{"role":"user","content":"go","timestamp":10}]""")
     timeline.seed(history)
     timeline.addNotice(AppNotice.ConnectionLost, NoticeLevel.Warning)
-    val notice = SavedNotice(NoticeLevel.Warning, "", after = 10, afterRun = true, AppNotice.ConnectionLost, afterKey = "m0")
+    val notice = SavedNotice(
+      NoticeLevel.Warning,
+      "",
+      after = 10,
+      afterRun = true,
+      AppNotice.ConnectionLost,
+      afterKey = "m0",
+    )
     assertEquals(listOf(notice), saved.last())
 
     timeline.seed(history)
