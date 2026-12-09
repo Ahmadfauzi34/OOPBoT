@@ -1109,6 +1109,9 @@ mod tests {
         }
         let _sink_guard = crate::interfaces::rpc::output_sink_test_mutex().blocking_lock();
         let _cleanup = ClearPoisonOnDrop;
+        // (R-T5) Prasyarat: lock belum teracuni. Tanpa assert ini, bila lock
+        // sudah teracuni sebelumnya tes tetap hijau untuk alasan yang salah.
+        assert!(OUTPUT_SINK.read().is_ok());
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _write_guard = OUTPUT_SINK.write().unwrap();
             panic!("poison OUTPUT_SINK for R-I3 test");
