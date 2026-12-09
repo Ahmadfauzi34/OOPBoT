@@ -96,6 +96,79 @@ class ExtensionNoticeTimelineTest {
   }
 
   @Test
+  fun aReloadKeepsANoticeAboveTheTurnsLaterMessageWhenTheyShareATimestamp() {
+    apply("""{"type":"agent_start"}""")
+    apply("""{"type":"message_start","message":{"role":"user","content":"go","timestamp":10}}""")
+    apply("""{"type":"message_end","message":{"role":"user","content":"go","timestamp":10}}""")
+    // The same turn (timestamp 20 for both assistant messages): a notify_user tool call, then the summary text.
+    apply("""{"type":"message_start","message":{"role":"assistant","content":[],"timestamp":20}}""")
+    notify("Iterasi 1 selesai", "info")
+    apply("""{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","timestamp":20,"content":[{"type":"toolCall","id":"c1","name":"notify_user"}]}}""")
+    apply("""{"type":"message_start","message":{"role":"assistant","content":[],"timestamp":20}}""")
+    apply("""{"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}""")
+    apply("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Ringkasan"}}""")
+    apply("""{"type":"message_end","message":{"role":"assistant","stopReason":"stop","timestamp":20,"content":$TEXT}}""")
+    // The live footer has a throwaway key, unlike the seeded one, so it is left out of the comparison.
+    val live = items.dropLast(1).map { it.key }
+
+    timeline.seed(
+      JSONArray(
+        """[{"role":"user","content":"go","timestamp":10},
+          {"role":"assistant","stopReason":"toolUse","timestamp":20,"content":[{"type":"toolCall","id":"c1","name":"notify_user"}]},
+          {"role":"assistant","stopReason":"stop","timestamp":20,"durationMs":5,"content":$TEXT}]""",
+      ),
+    )
+
+    assertEquals(live, items.dropLast(1).map { it.key })
+    assertEquals(listOf("m0", "en0", "m1.0", "m2.0", "m2.footer"), items.map { it.key })
+  }
+
+  @Test
+  fun aNoticeSavedWithoutAKeyFallsBackToItsTimestamp() {
+    apply("""{"type":"agent_start"}""")
+    apply("""{"type":"message_start","message":{"role":"user","content":"go","timestamp":10}}""")
+    apply("""{"type":"message_end","message":{"role":"user","content":"go","timestamp":10}}""")
+    timeline.restoreNotices {
+      listOf(SavedNotice(NoticeLevel.Info, "Old notice", after = 20, afterRun = false))
+    }
+    timeline.seed(
+      JSONArray(
+        """[{"role":"user","content":"go","timestamp":10},
+          {"role":"assistant","stopReason":"toolUse","timestamp":20,"content":[{"type":"toolCall","id":"c1","name":"notify_user"}]},
+          {"role":"assistant","stopReason":"stop","timestamp":20,"durationMs":5,"content":$TEXT}]""",
+      ),
+    )
+
+    // No key, so the timestamp resolves to the end of the turn's last message: the old placement, kept for
+    // notices saved before message keys existed.
+    assertEquals(listOf("m0", "m1.0", "m2.0", "en0", "m2.footer"), items.map { it.key })
+  }
+
+  @Test
+  fun aNoticeWhoseKeyedMessageIsGoneComesFirst() {
+    timeline.restoreNotices {
+      listOf(
+        SavedNotice(NoticeLevel.Info, "Before the compaction", after = 5, afterRun = false, afterKey = "m0"),
+      )
+    }
+    timeline.seed(
+      JSONArray(
+        """[{"role":"compactionSummary","summary":"s","tokensBefore":1,"timestamp":40},
+          {"role":"user","content":"kept","timestamp":30}]""",
+      ),
+    )
+
+    // The keyed message is gone, and its timestamp is gone too, so the key is not trusted and the notice comes first.
+    assertEquals(
+      listOf(
+        ExtensionNotice("en0", NoticeLevel.Info, "Before the compaction"),
+        User("m0", "kept", emptyList(), 30),
+      ),
+      items,
+    )
+  }
+
+  @Test
   fun restoredNoticesReplaceThePlacedOnesAndThoseWhoseMessageIsGoneComeFirst() {
     timeline.seed(JSONArray())
     notify("From the old session", "info")
@@ -165,7 +238,7 @@ class ExtensionNoticeTimelineTest {
       ),
       items.filterIsInstance<ExtensionNotice>(),
     )
-    assertEquals(listOf(SavedNotice(NoticeLevel.Info, "In the old session", after = 10, afterRun = true)), saved.last())
+    assertEquals(listOf(SavedNotice(NoticeLevel.Info, "In the old session", after = 10, afterRun = true, afterKey = "m0")), saved.last())
 
     // The fork ends before the old message, so the notice that followed it is not carried over.
     timeline.restoreNotices { placed -> placed.filter { it.after == null } }
@@ -195,7 +268,7 @@ class ExtensionNoticeTimelineTest {
       listOf("go", "Fork cancelled", "next"),
       items.map { (it as? ExtensionNotice)?.message ?: (it as User).text },
     )
-    assertEquals(listOf(SavedNotice(NoticeLevel.Warning, "Fork cancelled", after = 10, afterRun = true)), saved.last())
+    assertEquals(listOf(SavedNotice(NoticeLevel.Warning, "Fork cancelled", after = 10, afterRun = true, afterKey = "m0")), saved.last())
   }
 
   @Test
@@ -207,8 +280,8 @@ class ExtensionNoticeTimelineTest {
 
     assertEquals(
       listOf(
-        listOf(SavedNotice(NoticeLevel.Info, "Loading", after = 7, afterRun = false)),
-        listOf(SavedNotice(NoticeLevel.Info, "Loaded", after = 7, afterRun = false)),
+        listOf(SavedNotice(NoticeLevel.Info, "Loading", after = 7, afterRun = false, afterKey = "m0")),
+        listOf(SavedNotice(NoticeLevel.Info, "Loaded", after = 7, afterRun = false, afterKey = "m0")),
       ),
       saved,
     )
@@ -219,7 +292,7 @@ class ExtensionNoticeTimelineTest {
     val history = JSONArray("""[{"role":"user","content":"go","timestamp":10}]""")
     timeline.seed(history)
     timeline.addNotice(AppNotice.ConnectionLost, NoticeLevel.Warning)
-    val notice = SavedNotice(NoticeLevel.Warning, "", after = 10, afterRun = true, AppNotice.ConnectionLost)
+    val notice = SavedNotice(NoticeLevel.Warning, "", after = 10, afterRun = true, AppNotice.ConnectionLost, afterKey = "m0")
     assertEquals(listOf(notice), saved.last())
 
     timeline.seed(history)

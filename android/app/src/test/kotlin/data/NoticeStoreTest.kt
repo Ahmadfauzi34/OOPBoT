@@ -25,6 +25,9 @@ class NoticeStoreTest {
   private val own =
     SavedNotice(NoticeLevel.Warning, "", after = 1_700_000_000_456, afterRun = true, AppNotice.ConnectionLost)
 
+  private val keyed =
+    SavedNotice(NoticeLevel.Info, "Keyed", after = 1_700_000_000_789, afterRun = false, afterKey = "m2")
+
   @Test
   fun noticesSurviveARestartPerSession() {
     NoticeStore(dir, now).put("/s/a.jsonl", listOf(first, second, own))
@@ -41,6 +44,35 @@ class NoticeStoreTest {
     file.writeText("""[{"level":"Info","message":"Sandbox ready","after":null,"afterRun":true}]""")
 
     assertEquals(listOf(first), NoticeStore(dir, now).load("/s/a.jsonl"))
+  }
+
+  @Test
+  fun noticesKeepTheirMessageKeyAcrossARestart() {
+    NoticeStore(dir, now).put("/s/a.jsonl", listOf(keyed))
+
+    assertEquals(listOf(keyed), NoticeStore(dir, now).load("/s/a.jsonl"))
+  }
+
+  @Test
+  fun noticesSavedBeforeMessageKeysStillLoad() {
+    NoticeStore(dir, now).put("/s/a.jsonl", listOf(keyed))
+    val file = dir.listFiles().orEmpty().single()
+    file.writeText("""[{"level":"Info","message":"Keyed","after":1700000000789,"afterRun":false}]""")
+
+    assertEquals(listOf(keyed.copy(afterKey = null)), NoticeStore(dir, now).load("/s/a.jsonl"))
+  }
+
+  @Test
+  fun sqliteStoreKeepsMessageKeys() {
+    val dbFile = folder.newFile("notices-keys.db")
+
+    JdbcSqlDb(dbFile).use { sqlDb ->
+      val store = NoticeStore(db = OopbotDatabase(sqlDb, now), dir = dir, writer = now)
+      store.put("/s/a.jsonl", listOf(keyed))
+
+      val reopened = NoticeStore(db = OopbotDatabase(sqlDb, now), dir = dir, writer = now)
+      assertEquals(listOf(keyed), reopened.load("/s/a.jsonl"))
+    }
   }
 
   @Test

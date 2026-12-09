@@ -214,8 +214,12 @@ class ChatTimeline(
   /** Puts the session's notices back among the items [seed] just made, those not yet seeded at the end, and publishes. */
   private fun placeSeededNotices(messageEnds: Map<Long, Int>) {
     // Pi sent these after the history it just gave, so they follow its end; Pi is idle, so any run is over.
+    // Their key anchor is dropped with the timestamp rewrite: it named a message of the history left behind,
+    // and the timestamp fallback below already resolves to the end of this history.
     val unseeded = firstUnseeded?.let { it until notices.size } ?: IntRange.EMPTY
-    for (index in unseeded) notices[index] = notices[index].copy(after = lastMessageAt, afterRun = true)
+    for (index in unseeded) {
+      notices[index] = notices[index].copy(after = lastMessageAt, afterRun = true, afterKey = null)
+    }
     firstUnseeded = null
     placeNotices(messageEnds)
     publish()
@@ -226,6 +230,19 @@ class ChatTimeline(
   private fun placeNotices(messageEnds: Map<Long, Int>) {
     if (notices.isEmpty()) return
     val byPosition = notices.withIndex().groupBy { (_, notice) ->
+      notice.afterKey?.let { key ->
+        // The last content row of that message: a key tells the messages of one turn apart, where a timestamp
+        // cannot. The footer rule below then decides whether it also follows the run's footer. The key is only
+        // trusted while its timestamp is still in this history, so a key left over from a message a compaction
+        // dropped cannot attach to a different message that reused the key on reseed.
+        if (notice.after == null || messageEnds.containsKey(notice.after)) {
+          val end = items.indexOfLast { it.belongsTo(key) && it !is TurnFooter }.takeIf { it >= 0 }?.plus(1)
+          if (end != null) {
+            if (notice.afterRun && items.getOrNull(end) is TurnFooter) return@groupBy end + 1
+            return@groupBy end
+          }
+        }
+      }
       val end = notice.after?.let(messageEnds::get) ?: return@groupBy 0
       // Seed adds a run's footer straight after its last reply.
       if (notice.afterRun && items.getOrNull(end) is TurnFooter) end + 1 else end
@@ -327,7 +344,16 @@ class ChatTimeline(
   /** Adds a notice of OOPBoT's own, saved with the extensions' notices so it stays through the reload that follows. */
   fun addNotice(notice: AppNotice, level: NoticeLevel) {
     synchronized(lock) {
-      append(SavedNotice(level, message = "", after = lastMessageAt, afterRun = runEnded, appNotice = notice))
+      append(
+        SavedNotice(
+          level,
+          message = "",
+          after = lastMessageAt,
+          afterRun = runEnded,
+          appNotice = notice,
+          afterKey = lastMessageKey(),
+        ),
+      )
       saveNotices()
       publish()
     }
@@ -644,9 +670,32 @@ class ChatTimeline(
       notices[lastIndex] = notices[lastIndex].copy(message = message)
       items[items.lastIndex] = last.copy(message = message)
     } else {
-      append(SavedNotice(level, message, after = lastMessageAt, afterRun = runEnded))
+      append(
+        SavedNotice(
+          level,
+          message,
+          after = lastMessageAt,
+          afterRun = runEnded,
+          afterKey = lastMessageKey(),
+        ),
+      )
     }
     saveNotices()
+  }
+
+  /**
+   * The key of the last message that already has a row in [items], or null when no message has one yet. Only rows
+   * keyed like a message count: a streamed block keeps its message's key (`m2.0` → `m2`), while notices, footers
+   * and execution rows carry their own keys and are skipped. A message that started but has no row yet is not
+   * counted: the notice is live above the rows that message will stream in below it, and anchoring to the previous
+   * message with rows puts it back there on reload.
+   */
+  private fun lastMessageKey(): String? {
+    for (item in items.asReversed()) {
+      val head = item.key.substringBefore('.')
+      if (head.length > 1 && head[0] == 'm' && head.substring(1).all { it.isDigit() }) return head
+    }
+    return null
   }
 
   private fun append(notice: SavedNotice) {

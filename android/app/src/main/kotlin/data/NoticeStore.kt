@@ -151,7 +151,8 @@ private fun List<SavedNotice>.toJson(): JSONArray = JSONArray().also { array ->
         .put("message", notice.message)
         .put("after", notice.after ?: JSONObject.NULL)
         .put("afterRun", notice.afterRun)
-        .put("appNotice", notice.appNotice?.name ?: JSONObject.NULL),
+        .put("appNotice", notice.appNotice?.name ?: JSONObject.NULL)
+        .put("afterKey", notice.afterKey ?: JSONObject.NULL),
     )
   }
 }
@@ -162,4 +163,6 @@ private fun savedNotice(json: JSONObject) = SavedNotice(
   after = if (json.isNull("after")) null else json.getLong("after"),
   afterRun = json.getBoolean("afterRun"),
   appNotice = if (json.isNull("appNotice")) null else AppNotice.valueOf(json.getString("appNotice")),
+  // Notices saved before message keys existed have no key; they load with null and fall back to the timestamp.
+  afterKey = if (json.isNull("afterKey")) null else json.getString("afterKey"),
 )

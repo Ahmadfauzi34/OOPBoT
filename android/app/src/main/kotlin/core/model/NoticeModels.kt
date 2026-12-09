@@ -29,6 +29,14 @@ enum class NoticeLevel {
  * first when it came before any message or that message is no longer in the history (a compaction drops the oldest).
  * One that came [afterRun], once the run that message ended had finished, follows that run's footer. A notice of
  * OOPBoT's own has its [appNotice] and no [message].
+ *
+ * [after] alone cannot tell the messages of one turn apart: Pi stamps every assistant message of a turn with the
+ * turn's start time, so several messages share one timestamp and a notice anchored only by [after] lands after the
+ * turn's last message on reload, even when it showed above that message live. [afterKey] fixes that by naming the
+ * message the notice followed — the key (`m<seq>`) of the last message that already had a row when the notice
+ * arrived — and placement prefers it over [after]. A notice saved before this field existed has no key and falls
+ * back to the timestamp, which still misplaces it after a turn's later messages; that is the accepted migration
+ * limit, not a regression.
  */
 @Immutable
 data class SavedNotice(
@@ -37,4 +45,5 @@ data class SavedNotice(
   val after: Long?,
   val afterRun: Boolean,
   val appNotice: AppNotice? = null,
+  val afterKey: String? = null,
 )

@@ -222,7 +222,7 @@ internal class NoticesDbStore(private val db: SqlDb) {
   fun load(sessionPath: String): List<SavedNotice> = try {
     db.query(
       """
-      SELECT level, message, after_ts, after_run, app_notice
+      SELECT level, message, after_ts, after_run, app_notice, after_key
       FROM session_notices
       WHERE session_path = ?
       ORDER BY ord ASC, id ASC
@@ -242,6 +242,7 @@ internal class NoticesDbStore(private val db: SqlDb) {
         after = row.longOrNull(2),
         afterRun = row.int(3) != 0,
         appNotice = appNotice,
+        afterKey = row.stringOrNull(5),
       )
     }.filterNotNull()
   } catch (error: OopbotSqlException) {
@@ -256,8 +257,8 @@ internal class NoticesDbStore(private val db: SqlDb) {
         notices.forEachIndexed { index, notice ->
           exec(
             """
-            INSERT INTO session_notices(session_path, ord, level, message, after_ts, after_run, app_notice)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO session_notices(session_path, ord, level, message, after_ts, after_run, app_notice, after_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             arrayOf(
               sessionPath,
@@ -267,6 +268,7 @@ internal class NoticesDbStore(private val db: SqlDb) {
               notice.after,
               if (notice.afterRun) 1 else 0,
               notice.appNotice?.name,
+              notice.afterKey,
             ),
           )
         }
