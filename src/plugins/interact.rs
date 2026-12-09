@@ -275,12 +275,16 @@ fn resolve_ask_kind(args: &Value, options: &Option<Vec<String>>) -> Result<&'sta
 /// Tolak argumen yang diberikan untuk kind dialog lain (L3). Sebelumnya
 /// argumen semacam itu divalidasi lalu dibuang diam-diam; kini model mendapat
 /// pesan jelas bahwa argumennya tidak dipakai.
+///
+/// Aturan "diberikan" (R1): satu aturan yang sama untuk keempat argumen —
+/// array kosong / string kosong-atau-whitespace dianggap TIDAK diberikan,
+/// jadi tidak memicu penolakan.
 fn reject_mismatched_kind_args(
     args: &Value,
     kind_name: &str,
     options: &Option<Vec<String>>,
 ) -> Result<(), String> {
-    if options.is_some() && kind_name != "select" {
+    if options.as_ref().is_some_and(|v| !v.is_empty()) && kind_name != "select" {
         return Err(format!(
             "argumen 'options' hanya berlaku untuk dialog kind 'select' (kind saat ini '{}')",
             kind_name
@@ -308,7 +312,12 @@ fn reject_mismatched_kind_args(
             kind_name
         ));
     }
-    if optional_str(args, "prefill")?.is_some() && kind_name != "editor" {
+    if optional_str(args, "prefill")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some()
+        && kind_name != "editor"
+    {
         return Err(format!(
             "argumen 'prefill' hanya berlaku untuk dialog kind 'editor' (kind saat ini '{}')",
             kind_name
@@ -760,6 +769,45 @@ mod tests {
             .execute(&json!({ "title": "T?", "kind": "input", "message": "   " }))
             .await
             .is_ok());
+    }
+
+    #[tokio::test]
+    async fn ask_user_ignores_empty_args_for_other_kinds() {
+        // R1: satu aturan "diberikan" untuk keempat argumen — array kosong /
+        // string kosong-atau-whitespace dianggap tidak diberikan (R4: dikunci tes).
+        let (plugin, reg) = setup_interact();
+        let tool = reg.get("ask_user").unwrap();
+        plugin.set_ask_handler(Arc::new(move |req| {
+            Box::pin(async move {
+                match req.kind {
+                    UiDialogKind::Confirm { .. } => Ok(UiDialogAnswer::Confirmed(true)),
+                    UiDialogKind::Select { .. } => Ok(UiDialogAnswer::Value("v".into())),
+                    UiDialogKind::Input { .. } => Ok(UiDialogAnswer::Value("v".into())),
+                    UiDialogKind::Editor { .. } => Ok(UiDialogAnswer::Cancelled),
+                }
+            })
+        }));
+
+        // Nilai kosong untuk kind lain: lolos, bukan error.
+        for args in [
+            json!({ "title": "T?", "kind": "confirm", "options": [] }),
+            json!({ "title": "T?", "kind": "input", "prefill": "" }),
+            json!({ "title": "T?", "kind": "input", "prefill": "   " }),
+            json!({ "title": "T?", "kind": "editor", "placeholder": "" }),
+            json!({ "title": "T?", "kind": "select", "options": ["a"], "message": "" }),
+        ] {
+            assert!(tool.execute(&args).await.is_ok(), "{:?}", args);
+        }
+
+        // Nilai tak-kosong untuk kind lain tetap ditolak.
+        assert!(tool
+            .execute(&json!({ "title": "T?", "kind": "input", "prefill": "x" }))
+            .await
+            .is_err());
+        assert!(tool
+            .execute(&json!({ "title": "T?", "kind": "confirm", "options": ["a"] }))
+            .await
+            .is_err());
     }
 
     #[tokio::test]
