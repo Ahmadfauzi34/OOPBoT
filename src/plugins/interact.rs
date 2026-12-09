@@ -154,7 +154,8 @@ impl InteractState {
 
     /// Catat hasil satu dialog untuk kunci ini: jawaban menghapus kunci,
     /// `timeout` / `cancelled` menaikkan. Kunci baru yang masuk saat peta
-    /// penuh membuang entri terlama (R2).
+    /// penuh membuang entri berhitungan terkecil (R-L1); bila semua kunci
+    /// sedang ter-rem, kunci baru tidak dicatat.
     fn record_ask_outcome(&self, key: &(String, &'static str), answered: bool) {
         let mut map = self
             .consecutive_unanswered
