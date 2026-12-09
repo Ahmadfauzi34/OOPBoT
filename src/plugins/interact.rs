@@ -23,6 +23,14 @@ pub const DEFAULT_ASK_TIMEOUT_SECS: u64 = 120;
 pub const MAX_ASK_TIMEOUT_SECS: u64 = 600;
 const MAX_NOTIFY_MESSAGE_BYTES: usize = 2000;
 const MAX_ASK_OPTIONS: usize = 20;
+// Batas payload `ask_user` (L1): tiap field dipotong dengan `truncate` yang
+// sama seperti `notify_user` — satu panggilan model tidak boleh mengirim
+// baris JSON raksasa ke UI. `prefill` editor lebih longgar karena isinya
+// memang draf teks/kode yang wajar lebih panjang.
+const MAX_ASK_MESSAGE_BYTES: usize = 2000;
+const MAX_ASK_OPTION_BYTES: usize = 200;
+const MAX_ASK_PLACEHOLDER_BYTES: usize = 200;
+const MAX_ASK_PREFILL_BYTES: usize = 8000;
 /// Batas dialog `ask_user` berturut-turut tanpa jawaban sebelum rem aktif (L5).
 const MAX_CONSECUTIVE_UNANSWERED_ASKS: u32 = 3;
 /// Jeda pendinginan (detik) setelah rem aktif sebelum dialog baru diizinkan (L5).
@@ -276,10 +284,17 @@ fn optional_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, Strin
         .ok_or_else(|| format!("argumen '{}' harus berupa string", key))
 }
 
+/// Potong `s` ke `max` byte dan laporkan apakah pemotongan terjadi (R-N6).
+fn truncate_flagged(s: &str, max: usize) -> (String, bool) {
+    (truncate(s, max), s.len() > max)
+}
+
 /// Parse + validasi `options` untuk `ask_user` (dipakai `preview` dan `execute`).
-fn parse_ask_options(args: &Value) -> Result<Option<Vec<String>>, String> {
+/// Mengembalikan juga apakah ada item yang terpotong (R-N6) — dipakai `execute`
+/// untuk menggemakan pemotongan di hasil.
+fn parse_ask_options(args: &Value) -> Result<(Option<Vec<String>>, bool), String> {
     if args["options"].is_null() {
-        return Ok(None);
+        return Ok((None, false));
     }
     let arr = args["options"]
         .as_array()
@@ -291,6 +306,7 @@ fn parse_ask_options(args: &Value) -> Result<Option<Vec<String>>, String> {
         ));
     }
     let mut list = Vec::with_capacity(arr.len());
+    let mut truncated = false;
     for (idx, item) in arr.iter().enumerate() {
         let s = item
             .as_str()
@@ -299,9 +315,13 @@ fn parse_ask_options(args: &Value) -> Result<Option<Vec<String>>, String> {
             .ok_or_else(|| {
                 format!("Elemen 'options[{}]' harus berupa string non-kosong", idx)
             })?;
-        list.push(s.to_string());
+        // (L1) Tiap item dipotong ke MAX_ASK_OPTION_BYTES — label pilihan
+        // yang panjangnya 100 KB tidak boleh lolos ke UI.
+        let (item, was_truncated) = truncate_flagged(s, MAX_ASK_OPTION_BYTES);
+        truncated |= was_truncated;
+        list.push(item);
     }
-    Ok(Some(list))
+    Ok((Some(list), truncated))
 }
 
 /// Tentukan kind dialog dari argumen — SATU jalur untuk `preview` dan `execute`
@@ -493,20 +513,20 @@ impl Tool for AskUserTool {
                 },
                 "message": {
                     "type": "string",
-                    "description": "Additional body text for `confirm` dialogs."
+                    "description": "Additional body text for `confirm` dialogs (truncated to 2000 bytes)."
                 },
                 "options": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Choices for a `select` dialog (max 20 options)."
+                    "description": "Choices for a `select` dialog (max 20 options, each truncated to 200 bytes)."
                 },
                 "placeholder": {
                     "type": "string",
-                    "description": "Placeholder text for an `input` dialog."
+                    "description": "Placeholder text for an `input` dialog (truncated to 200 bytes)."
                 },
                 "prefill": {
                     "type": "string",
-                    "description": "Initial text for an `editor` dialog."
+                    "description": "Initial text for an `editor` dialog (truncated to 8000 bytes)."
                 },
                 "timeout_secs": {
                     "type": "integer",
@@ -521,7 +541,7 @@ impl Tool for AskUserTool {
         let title = truncate(args["title"].as_str().unwrap_or(""), 60);
         // Jalur validasi kind yang sama dengan `execute` (N1): preview tidak
         // boleh menjanjikan dialog yang `execute` akan tolak.
-        let resolved = parse_ask_options(args).and_then(|options| {
+        let resolved = parse_ask_options(args).and_then(|(options, _)| {
             resolve_ask_kind(args, &options)
                 .and_then(|kind| reject_mismatched_kind_args(args, kind, &options).map(|_| kind))
         });
@@ -541,7 +561,7 @@ impl Tool for AskUserTool {
             .take(240)
             .collect::<String>();
 
-        let options = parse_ask_options(args)?;
+        let (options, options_truncated) = parse_ask_options(args)?;
         let kind_name = resolve_ask_kind(args, &options)?;
         reject_mismatched_kind_args(args, kind_name, &options)?;
 
@@ -557,13 +577,16 @@ impl Tool for AskUserTool {
             secs.min(MAX_ASK_TIMEOUT_SECS)
         };
 
-        let kind = match kind_name {
+        // `truncated` menggemakan pemotongan ke hasil (R-N6) supaya model
+        // tahu bila sebagian payload tidak tampil di UI.
+        let (kind, truncated) = match kind_name {
             "confirm" => {
-                let message = optional_str(args, "message")?
+                let raw = optional_str(args, "message")?
                     .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string());
-                UiDialogKind::Confirm { message }
+                    .filter(|s| !s.is_empty());
+                let truncated = raw.is_some_and(|s| s.len() > MAX_ASK_MESSAGE_BYTES);
+                let message = raw.map(|s| truncate(s, MAX_ASK_MESSAGE_BYTES));
+                (UiDialogKind::Confirm { message }, truncated)
             }
             "select" => {
                 let opts = options.ok_or_else(|| {
@@ -572,18 +595,21 @@ impl Tool for AskUserTool {
                 if opts.is_empty() {
                     return Err("argumen 'options' minimal berisi 1 pilihan".to_string());
                 }
-                UiDialogKind::Select { options: opts }
+                (UiDialogKind::Select { options: opts }, options_truncated)
             }
             "input" => {
-                let placeholder = optional_str(args, "placeholder")?
+                let raw = optional_str(args, "placeholder")?
                     .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string());
-                UiDialogKind::Input { placeholder }
+                    .filter(|s| !s.is_empty());
+                let truncated = raw.is_some_and(|s| s.len() > MAX_ASK_PLACEHOLDER_BYTES);
+                let placeholder = raw.map(|s| truncate(s, MAX_ASK_PLACEHOLDER_BYTES));
+                (UiDialogKind::Input { placeholder }, truncated)
             }
             "editor" => {
-                let prefill = optional_str(args, "prefill")?.map(|s| s.to_string());
-                UiDialogKind::Editor { prefill }
+                let raw = optional_str(args, "prefill")?;
+                let truncated = raw.is_some_and(|s| s.len() > MAX_ASK_PREFILL_BYTES);
+                let prefill = raw.map(|s| truncate(s, MAX_ASK_PREFILL_BYTES));
+                (UiDialogKind::Editor { prefill }, truncated)
             }
             _ => unreachable!(),
         };
@@ -619,24 +645,28 @@ impl Tool for AskUserTool {
                 "status": "answered",
                 "kind": kind_name,
                 "timeout_secs": timeout_secs,
+                "truncated": truncated,
                 "confirmed": confirmed
             }),
             UiDialogAnswer::Value(value) => json!({
                 "status": "answered",
                 "kind": kind_name,
                 "timeout_secs": timeout_secs,
+                "truncated": truncated,
                 "value": value
             }),
             UiDialogAnswer::Cancelled => json!({
                 "status": "cancelled",
                 "kind": kind_name,
                 "timeout_secs": timeout_secs,
+                "truncated": truncated,
                 "cancelled": true
             }),
             UiDialogAnswer::TimedOut => json!({
                 "status": "timeout",
                 "kind": kind_name,
                 "timeout_secs": timeout_secs,
+                "truncated": truncated,
                 "timed_out": true
             }),
         })
@@ -1207,5 +1237,229 @@ mod tests {
         assert!(preview.starts_with("ask_user (select):"), "{}", preview);
         let preview = tool.preview(&json!({ "title": "T?" }));
         assert!(preview.starts_with("ask_user (input):"), "{}", preview);
+    }
+
+    #[tokio::test]
+    async fn ask_user_truncates_unbounded_payloads() {
+        // (L1) Keempat field payload dipotong ke batasnya — satu panggilan
+        // model tidak boleh mengirim baris JSON raksasa ke UI.
+        let (plugin, reg) = setup_interact();
+        let tool = reg.get("ask_user").unwrap();
+
+        let last_req = Arc::new(StdMutex::new(None::<UiDialogRequest>));
+        let req_clone = Arc::clone(&last_req);
+        plugin.set_ask_handler(Arc::new(move |req| {
+            *req_clone.lock().unwrap() = Some(req.clone());
+            Box::pin(async move {
+                match req.kind {
+                    UiDialogKind::Confirm { .. } => Ok(UiDialogAnswer::Confirmed(true)),
+                    UiDialogKind::Select { options } => {
+                        Ok(UiDialogAnswer::Value(options[0].clone()))
+                    }
+                    UiDialogKind::Input { .. } => Ok(UiDialogAnswer::Value("v".into())),
+                    UiDialogKind::Editor { .. } => Ok(UiDialogAnswer::Cancelled),
+                }
+            })
+        }));
+        let take_req = || last_req.lock().unwrap().take().unwrap();
+
+        // (1) message confirm 5000 byte -> dipotong 2000 + penanda.
+        let res = tool
+            .execute(&json!({
+                "title": "Konfirmasi?",
+                "kind": "confirm",
+                "message": "x".repeat(5000)
+            }))
+            .await
+            .unwrap();
+        // (R-N6) Hasil menggemakan pemotongan.
+        assert_eq!(res["truncated"], true);
+        match take_req().kind {
+            UiDialogKind::Confirm { message } => {
+                let m = message.unwrap();
+                assert!(m.starts_with(&"x".repeat(2000)), "{}", &m[..80]);
+                assert!(m.contains("[terpotong, total 5000 byte]"), "{}", m);
+                assert!(m.len() < 5000);
+            }
+            other => panic!("kind salah: {:?}", other),
+        }
+
+        // (2) item options 100 KB -> dipotong 200 + penanda; item pendek utuh.
+        let res = tool
+            .execute(&json!({
+                "title": "Pilih?",
+                "kind": "select",
+                "options": ["y".repeat(100_000), "pendek"]
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["truncated"], true);
+        match take_req().kind {
+            UiDialogKind::Select { options } => {
+                assert!(options[0].starts_with(&"y".repeat(200)));
+                assert!(options[0].contains("[terpotong, total 100000 byte]"));
+                assert!(options[0].len() < 100_000);
+                assert_eq!(options[1], "pendek");
+            }
+            other => panic!("kind salah: {:?}", other),
+        }
+
+        // (3) placeholder 500 byte -> dipotong 200 + penanda.
+        let res = tool
+            .execute(&json!({
+                "title": "Nama?",
+                "kind": "input",
+                "placeholder": "z".repeat(500)
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["truncated"], true);
+        match take_req().kind {
+            UiDialogKind::Input { placeholder } => {
+                let p = placeholder.unwrap();
+                assert!(p.starts_with(&"z".repeat(200)));
+                assert!(p.contains("[terpotong, total 500 byte]"));
+            }
+            other => panic!("kind salah: {:?}", other),
+        }
+
+        // (4) prefill editor 20000 byte -> dipotong 8000 + penanda.
+        let res = tool
+            .execute(&json!({
+                "title": "Edit?",
+                "kind": "editor",
+                "prefill": "w".repeat(20_000)
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["truncated"], true);
+        match take_req().kind {
+            UiDialogKind::Editor { prefill } => {
+                let p = prefill.unwrap();
+                assert!(p.starts_with(&"w".repeat(8000)));
+                assert!(p.contains("[terpotong, total 20000 byte]"));
+                assert!(p.len() < 20_000);
+            }
+            other => panic!("kind salah: {:?}", other),
+        }
+
+        // (5) Tepat di batas -> lolos utuh tanpa penanda.
+        let res = tool
+            .execute(&json!({
+                "title": "Batas?",
+                "kind": "confirm",
+                "message": "b".repeat(2000)
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["truncated"], false);
+        match take_req().kind {
+            UiDialogKind::Confirm { message } => {
+                let m = message.unwrap();
+                assert_eq!(m.len(), 2000);
+                assert!(!m.contains("[terpotong]"), "{}", m);
+            }
+            other => panic!("kind salah: {:?}", other),
+        }
+        let res = tool
+            .execute(&json!({
+                "title": "Batas opsi?",
+                "kind": "select",
+                "options": ["a".repeat(200)]
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["truncated"], false);
+        match take_req().kind {
+            UiDialogKind::Select { options } => {
+                assert_eq!(options[0].len(), 200);
+                assert!(!options[0].contains("[terpotong]"));
+            }
+            other => panic!("kind salah: {:?}", other),
+        }
+        // (R-T6) Tepat di batas untuk placeholder (200) dan prefill (8000).
+        let res = tool
+            .execute(&json!({
+                "title": "Batas placeholder?",
+                "kind": "input",
+                "placeholder": "z".repeat(200)
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["truncated"], false);
+        match take_req().kind {
+            UiDialogKind::Input { placeholder } => {
+                let p = placeholder.unwrap();
+                assert_eq!(p.len(), 200);
+                assert!(!p.contains("[terpotong]"));
+            }
+            other => panic!("kind salah: {:?}", other),
+        }
+        let res = tool
+            .execute(&json!({
+                "title": "Batas prefill?",
+                "kind": "editor",
+                "prefill": "w".repeat(8000)
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["truncated"], false);
+        match take_req().kind {
+            UiDialogKind::Editor { prefill } => {
+                let p = prefill.unwrap();
+                assert_eq!(p.len(), 8000);
+                assert!(!p.contains("[terpotong]"));
+            }
+            other => panic!("kind salah: {:?}", other),
+        }
+
+        // (6) Multi-byte di batas -> tidak terbelah di tengah karakter.
+        let res = tool
+            .execute(&json!({
+                "title": "Unicode?",
+                "kind": "select",
+                "options": ["é".repeat(150)]
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["truncated"], true);
+        match take_req().kind {
+            UiDialogKind::Select { options } => {
+                let head = options[0].split("\n...[terpotong").next().unwrap();
+                assert!(head.chars().all(|c| c == 'é'), "{}", head);
+                assert_eq!(head.chars().count(), 100);
+                assert!(options[0].contains("[terpotong, total 300 byte]"));
+            }
+            other => panic!("kind salah: {:?}", other),
+        }
+
+        // (R-T7) Varian timeout juga menggemakan pemotongan — handler yang
+        // mengembalikan TimedOut, supaya keempat varian hasil terkunci.
+        let (timeout_plugin, timeout_reg) = setup_interact();
+        let timeout_tool = timeout_reg.get("ask_user").unwrap();
+        timeout_plugin.set_ask_handler(Arc::new(move |_| {
+            Box::pin(async move { Ok(UiDialogAnswer::TimedOut) })
+        }));
+
+        let res = timeout_tool
+            .execute(&json!({
+                "title": "Timeout terpotong?",
+                "kind": "editor",
+                "prefill": "w".repeat(20_000)
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+        assert_eq!(res["truncated"], true);
+        let res = timeout_tool
+            .execute(&json!({
+                "title": "Timeout batas?",
+                "kind": "editor",
+                "prefill": "w".repeat(8000)
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+        assert_eq!(res["truncated"], false);
     }
 }
