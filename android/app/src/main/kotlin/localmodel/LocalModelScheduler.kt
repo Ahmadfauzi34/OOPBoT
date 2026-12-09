@@ -160,7 +160,7 @@ internal class LocalModelScheduler(
   }
 }
 
-/** One request to a local model, by the Pi session it came from (null when Pi didn't say). */
+/** One request to a local model, by the engine session it came from (null when the engine didn't say). */
 internal data class QueuedRequest(val session: String?, val modelId: String)
 
 /** The scheduler's queue: [waiting] in order, the one [running], and the model a chat's reservation holds. */

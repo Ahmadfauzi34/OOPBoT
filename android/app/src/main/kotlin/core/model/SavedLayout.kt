@@ -23,7 +23,7 @@ internal sealed interface SavedPaneItem {
   /** The tab at [index] in [SavedLayout.tabs]. */
   data class Tab(val index: Int) : SavedPaneItem
 
-  /** A chat in [cwd], in the session file [sessionPath], or a new one before Pi named its session file. */
+  /** A chat in [cwd], in the session file [sessionPath], or a new one before the engine named its session file. */
   data class Chat(val cwd: String, val sessionPath: String?) : SavedPaneItem
 }
 

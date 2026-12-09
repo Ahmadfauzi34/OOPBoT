@@ -57,7 +57,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * The added providers: signed-in providers Pi ships, installed external ACP CLI engines, then custom
+ * The added providers: signed-in providers the engine ships, installed external ACP CLI engines, then custom
  * OpenAI-compatible endpoints; below them, the experimental models that run on the phone.
  */
 @Composable

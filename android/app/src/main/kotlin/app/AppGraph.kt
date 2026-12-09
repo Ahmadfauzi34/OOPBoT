@@ -30,7 +30,7 @@ import app.oopbot.data.ModelDefaults
 import app.oopbot.data.NoticeStore
 import app.oopbot.data.OopbotDatabase
 import app.oopbot.data.OopbotSqlException
-import app.oopbot.data.PiExtensionUpdate
+import app.oopbot.data.EngineExtensionUpdate
 import app.oopbot.data.Preferences
 import app.oopbot.data.RemoteHosts
 import app.oopbot.data.RemotePasswords
@@ -141,7 +141,7 @@ internal class AppGraph(
       idleParkMillis = preferences.idleStop.map { it.millis },
       onWorkEnded = { process ->
         turnNotifications.workEnded(process)
-        // Pi saves the run's messages a moment before the session list hears of them.
+        // The engine saves the run's messages a moment before the session list hears of them.
         process.sessionFile.value?.let { sessionArchive.touch(listOf(it)) }
       },
     ) { cwd, sessionPath, options ->
@@ -162,7 +162,7 @@ internal class AppGraph(
     }
   val accountRepository = AccountRepository(hostClient, registry, keepAlive)
   val configBackups = ConfigBackups(hostClient, registry, keepAlive, accountRepository, sessionRepository, scope)
-  val piExtensionUpdate = PiExtensionUpdate(hostClient, registry, keepAlive, sessionRepository, scope)
+  val piExtensionUpdate = EngineExtensionUpdate(hostClient, registry, keepAlive, sessionRepository, scope)
   val modelDefaults = ModelDefaults(hostClient)
   val panes = Panes(registry, sessionArchive::isArchived)
   val tabs = OpenTabs(panes)
@@ -203,7 +203,7 @@ internal class AppGraph(
     isSessionUsable = ::isScheduledSessionUsable,
   )
 
-  /** The session files of the chats on screen, which Pi can name late. */
+  /** The session files of the chats on screen, which the engine can name late. */
   @OptIn(ExperimentalCoroutinesApi::class)
   private val sessionFilesOnScreen = chatsOnScreen.flatMapLatest { chats ->
     if (chats.isEmpty()) flowOf(emptySet()) else combine(chats.map { it.sessionFile }) { it.filterNotNullTo(HashSet()) }

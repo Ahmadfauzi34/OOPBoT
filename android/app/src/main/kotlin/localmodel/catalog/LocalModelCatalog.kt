@@ -80,7 +80,7 @@ internal object LocalModelCatalog {
         sizeBytes = 5_027_783_488,
       ),
     ),
-    // Qwen3.5's LiteRT-LM builds keep 4,096 tokens, too few for Pi's prompt, so it runs on llama.cpp from Unsloth's
+    // Qwen3.5's LiteRT-LM builds keep 4,096 tokens, too few for the engine's prompt, so it runs on llama.cpp from Unsloth's
     // GGUFs. Most of its layers keep a fixed-size state rather than a cache that grows with the conversation.
     CatalogModel(
       id = "qwen3.5-2b",
@@ -176,7 +176,7 @@ internal object LocalModelCatalog {
         ),
       ),
     ),
-    // Mistral's own GGUF. Its LiteRT-LM build keeps 4,096 tokens, too few for Pi's prompt.
+    // Mistral's own GGUF. Its LiteRT-LM build keeps 4,096 tokens, too few for the engine's prompt.
     CatalogModel(
       id = "ministral-3-3b",
       name = "Ministral 3 3B",

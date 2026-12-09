@@ -103,7 +103,7 @@ class ScheduledSessionUsabilityTest {
   private class StubProcess(override val cwd: String, sessionPath: String?) : ManagedProcess {
     override val sessionFile = MutableStateFlow(sessionPath)
     override val busy = MutableStateFlow(false)
-    override val holdsPi = MutableStateFlow(false)
+    override val holdsEngine = MutableStateFlow(false)
     override val waitingOnBackground = MutableStateFlow(false)
 
     override suspend fun abort() = Unit

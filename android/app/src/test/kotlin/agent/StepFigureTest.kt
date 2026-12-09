@@ -9,8 +9,8 @@ import org.junit.Test
 
 class StepFigureTest {
   @Test
-  fun anEditCountsTheLinesOfPisDiff() {
-    // Pi's diff numbers each line after its sign; context lines and the elision marker start with a space.
+  fun anEditCountsTheLinesOfEnginesDiff() {
+    // The engine's diff numbers each line after its sign; context lines and the elision marker start with a space.
     val diff = "   1 keep\n-  2 old one\n-  3 old two\n+  2 new\n     ...\n+ 10 added\n  11 keep"
     assertEquals(StepFigure.Lines(2, 2), figure("edit", details = JSONObject().put("diff", diff)))
   }
@@ -55,7 +55,7 @@ class StepFigureTest {
     assertEquals(StepFigure.Exit(127), figure("bash", output = "Command exited with code 127\n", failed = true))
     assertEquals(StepFigure.TimedOut, figure("bash", output = "x\n\nCommand timed out after 30 seconds", failed = true))
     assertEquals(StepFigure.Stopped, figure("bash", output = "Command aborted", failed = true))
-    // Only Pi's own last line counts, not the same words earlier in the output.
+    // Only the engine's own last line counts, not the same words earlier in the output.
     assertNull(figure("bash", output = "Command exited with code 2\nok"))
   }
 

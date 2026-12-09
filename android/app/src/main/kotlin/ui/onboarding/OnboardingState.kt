@@ -51,7 +51,7 @@ internal sealed interface SetupAction {
 
   data object CopyAndOpenTermux : SetupAction
 
-  data object InstallPi : SetupAction
+  data object InstallEngine : SetupAction
 
   data class Login(val providerId: String) : SetupAction
 
@@ -71,7 +71,7 @@ internal data class DeviceChecks(
   val notificationsGranted: Boolean?,
   /** OOPBoT is exempt from battery optimization, so Android keeps its connection to the agent while the screen is off. */
   val backgroundAllowed: Boolean,
-  /** Termux is exempt from battery optimization, so Android doesn't stop it, and Pi running in it, mid-task. */
+  /** Termux is exempt from battery optimization, so Android doesn't stop it, and the engine running in it, mid-task. */
   val termuxBackgroundAllowed: Boolean,
   /** Android can ask for [termuxBackgroundAllowed] in a prompt, rather than the user finding it in Termux's app info. */
   val termuxBackgroundPromptable: Boolean,
@@ -183,7 +183,7 @@ internal data class OnboardingState(
   val storageInSettings: Boolean
     get() = checks.termux.isPlay || (storagePromptShown && TermuxInstall.allFilesAccessAvailable)
 
-  /** A hello counts only from the installed Termux: removing or replacing it took Pi and its setup with it. */
+  /** A hello counts only from the installed Termux: removing or replacing it took the engine and its setup with it. */
   private val currentHello: HostHello? get() = hello.takeIf { checks.termux.isTrusted && !checks.termuxChanged }
 
   val agentReady: Boolean get() = currentHello?.oopbotVersion == expectedOopbotVersion
@@ -211,7 +211,7 @@ internal data class OnboardingState(
     get() = awaitingTermuxReturn && !checks.helperPaired && !checks.termuxReached && currentHello == null
 
   /**
-   * Install Pi once Termux may be prepared: the setup command was copied for this installation, setup finished earlier,
+   * Install the engine once Termux may be prepared: the setup command was copied for this installation, setup finished earlier,
    * or a host already connected. After a reinstall, only a fresh copy counts. The install's first launch is also what
    * proves the setup command ran.
    */
@@ -272,7 +272,7 @@ internal data class OnboardingState(
     SetupStep.Storage -> if (currentHello?.sharedStorage == true) StepStatus.Done else StepStatus.Pending
     SetupStep.RunCommand -> runCommandStatus()
     SetupStep.TermuxSetup -> termuxSetupStatus()
-    SetupStep.InstallPi -> installPiStatus()
+    SetupStep.InstallEngine -> installEngineStatus()
     SetupStep.SignIn -> if (authStatus?.anyConfigured == true) StepStatus.Done else StepStatus.Pending
   }
 
@@ -303,10 +303,10 @@ internal data class OnboardingState(
     else -> StepStatus.Pending
   }
 
-  private fun installPiStatus(): StepStatus = when {
+  private fun installEngineStatus(): StepStatus = when {
     installing -> StepStatus.Running
     agentReady -> StepStatus.Done
-    errorFor(SetupStep.InstallPi) != null -> StepStatus.Failed
+    errorFor(SetupStep.InstallEngine) != null -> StepStatus.Failed
     else -> StepStatus.Pending
   }
 
@@ -350,10 +350,10 @@ internal fun rememberOnboardingState(graph: AppGraph, checks: DeviceChecks): Onb
 }
 
 /**
- * Starts the Pi install as soon as its prerequisites are met, and retries a failed one when OOPBoT comes back (the
+ * Starts the engine install as soon as its prerequisites are met, and retries a failed one when OOPBoT comes back (the
  * user may have fixed the problem in Termux). When "Copy command & open Termux" was just tapped on F-Droid, it waits
  * until OOPBoT actually leaves for Termux and returns so `RunCommandService` isn't called before the user pastes.
- * Refreshes sign-in status once Pi is installed.
+ * Refreshes sign-in status once the engine is installed.
  */
 @Composable
 internal fun AutoInstall(graph: AppGraph, state: OnboardingState) {

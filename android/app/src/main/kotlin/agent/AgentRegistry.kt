@@ -35,33 +35,33 @@ internal data class ProcessLaunchOptions(
 internal interface ManagedProcess {
   val cwd: String
 
-  /** The session file Pi reported, or the path the process was opened with until then. */
+  /** The session file the engine reported, or the path the process was opened with until then. */
   val sessionFile: StateFlow<String?>
 
   /** Whether a run is working, which the chat shows. */
   val busy: StateFlow<Boolean>
 
   /**
-   * Whether Pi has work to keep it alive for: [busy], or background tasks whose results it waits for. It stays true a
-   * moment after both end, so the handoff from a run to a task or back never lets go of Pi.
+   * Whether the engine has work to keep it alive for: [busy], or background tasks whose results it waits for. It stays true a
+   * moment after both end, so the handoff from a run to a task or back never lets go of the engine.
    */
-  val holdsPi: StateFlow<Boolean>
+  val holdsEngine: StateFlow<Boolean>
 
   /**
-   * Whether Pi has active background tasks (with the same post-release grace as [holdsPi]), so callers can distinguish
+   * Whether the engine has active background tasks (with the same post-release grace as [holdsEngine]), so callers can distinguish
    * waiting on background tasks from the short grace window after a normal chat turn.
    */
   val waitingOnBackground: StateFlow<Boolean>
 
   suspend fun abort()
 
-  /** Stops Pi's background tasks, if it runs any. */
+  /** Stops the engine's background tasks, if it runs any. */
   suspend fun stopBackgroundTasks()
 
-  /** Ends Pi but keeps the chat's history on screen, for [restart] to reload once Pi is back. */
+  /** Ends the engine but keeps the chat's history on screen, for [restart] to reload once the engine is back. */
   fun park()
 
-  /** Starts Pi again on the same cwd and session file, keeping the history until Pi has sent it again. */
+  /** Starts the engine again on the same cwd and session file, keeping the history until the engine has sent it again. */
   fun restart(allowBackground: Boolean = false)
 
   /**
@@ -71,7 +71,7 @@ internal interface ManagedProcess {
    */
   fun promoteToBackground()
 
-  /** Final: ends Pi and releases the process. */
+  /** Final: ends the engine and releases the process. */
   fun close()
 }
 
@@ -93,8 +93,8 @@ internal value class ChatKey(val value: String) {
 }
 
 /**
- * Opening another chat would need a Pi process past [limit] while not enough of the [open] ones are idle and hidden,
- * since a chat a pane shows keeps its Pi. [shownIdle] says an idle chat in a pane held a slot. [open] is above [limit]
+ * Opening another chat would need an engine process past [limit] while not enough of the [open] ones are idle and hidden,
+ * since a chat a pane shows keeps its engine. [shownIdle] says an idle chat in a pane held a slot. [open] is above [limit]
  * after the limit was lowered while chats were working. [message] is user-presentable, in the app's language.
  */
 internal class TooManyRunning(val open: Int, val limit: Int, val shownIdle: Boolean = false) : IllegalStateException() {
@@ -110,13 +110,13 @@ internal class TooManyRunning(val open: Int, val limit: Int, val shownIdle: Bool
 }
 
 /**
- * The app's open agent processes, at most [maxRunning]. A process that neither [holds its Pi][ManagedProcess.holdsPi]
+ * The app's open agent processes, at most [maxRunning]. A process that neither [holds its engine][ManagedProcess.holdsEngine]
  * nor is shown in a pane is parked after [idleParkMillis], never while that is null, and opening one more parks the idle
- * process shown least recently, never one a pane shows: its Pi ends, but the chat and its history are kept, so opening
- * its session again shows the history while Pi restarts. A changed idle delay counts from the change. Lowering
- * [maxRunning] parks hidden idle processes down to it at once, and the rest as they let go of their Pi or more chats
+ * process shown least recently, never one a pane shows: its engine ends, but the chat and its history are kept, so opening
+ * its session again shows the history while the engine restarts. A changed idle delay counts from the change. Lowering
+ * [maxRunning] parks hidden idle processes down to it at once, and the rest as they let go of their engine or more chats
  * open. At most [MAX_PARKED] chats stay parked; the least recently parked is closed for good. [onWorkEnded] hears each
- * time an open process lets go of its Pi: its run ended with no background task left, or its last task ended without
+ * time an open process lets go of its engine: its run ended with no background task left, or its last task ended without
  * waking it. Main thread only.
  */
 internal class AgentRegistry<P : ManagedProcess>(
@@ -141,7 +141,7 @@ internal class AgentRegistry<P : ManagedProcess>(
   /** Parked chats by session file, least recently parked first. */
   private val parked = LinkedHashMap<ChatKey, P>()
 
-  /** Open processes by chat; a new chat is rekeyed to its session file once Pi reports it. */
+  /** Open processes by chat; a new chat is rekeyed to its session file once the engine reports it. */
   val processes: StateFlow<Map<ChatKey, P>> = processState.asStateFlow()
 
   /**
@@ -153,7 +153,7 @@ internal class AgentRegistry<P : ManagedProcess>(
   /** True while any open process is working. */
   val busy: StateFlow<Boolean> = busyState.asStateFlow()
 
-  /** True while any open process [holds its Pi][ManagedProcess.holdsPi]. */
+  /** True while any open process [holds its engine][ManagedProcess.holdsEngine]. */
   val holding: StateFlow<Boolean> = holdingState.asStateFlow()
 
   /** True while any open process is waiting on background tasks (including post-release grace). */
@@ -175,7 +175,7 @@ internal class AgentRegistry<P : ManagedProcess>(
 
   /**
    * The open process for [sessionPath], the parked one restarted, or a new one (a new session when [sessionPath] is
-   * null). Throws [TooManyRunning] when [maxRunning] processes are open and all of them hold their Pi or are shown.
+   * null). Throws [TooManyRunning] when [maxRunning] processes are open and all of them hold their engine or are shown.
    */
   fun open(cwd: String, sessionPath: String?, options: ProcessLaunchOptions = ProcessLaunchOptions()): P {
     val key = sessionPath?.let { ChatKey.session(it) }
@@ -191,7 +191,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     val excess = entries.size - maxRunning.value + 1
     if (excess > evictable.size) {
       if (key != null && resumed != null) parked[key] = resumed
-      throw TooManyRunning(entries.size, maxRunning.value, shownIdle = entries.keys.any { !it.holdsPi.value })
+      throw TooManyRunning(entries.size, maxRunning.value, shownIdle = entries.keys.any { !it.holdsEngine.value })
     }
     evictable.take(excess.coerceAtLeast(0)).forEach(::park)
     val process = resumed?.also { it.restart(allowBackground = options.allowBackground) }
@@ -225,7 +225,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     if (paneOf(process) == null) park(process)
   }
 
-  /** Closes [process] and opens a fresh Pi on the same cwd and session file under the same key, in the same pane. */
+  /** Closes [process] and opens a fresh the engine on the same cwd and session file under the same key, in the same pane. */
   fun reload(process: P): P {
     val sessionPath = process.sessionFile.value
     val key = keyOf(process) ?: return open(process.cwd, sessionPath)
@@ -238,12 +238,12 @@ internal class AgentRegistry<P : ManagedProcess>(
   }
 
   /**
-   * Applies changed Pi configuration to every idle process: shown ones are reloaded; hidden ones are parked, since
-   * they restart with the new configuration when shown. Processes that hold their Pi are untouched.
+   * Applies changed engine configuration to every idle process: shown ones are reloaded; hidden ones are parked, since
+   * they restart with the new configuration when shown. Processes that hold their engine are untouched.
    */
   override fun reloadIdle() {
     for (process in processState.value.values.toList()) {
-      if (process.holdsPi.value) continue
+      if (process.holdsEngine.value) continue
       if (paneOf(process) != null) reload(process) else park(process)
     }
   }
@@ -255,13 +255,13 @@ internal class AgentRegistry<P : ManagedProcess>(
   fun abortAll() {
     for (process in processState.value.values) {
       if (process.busy.value) scope.launch { abortOrEnd(process) }
-      if (process.holdsPi.value) scope.launch { process.stopBackgroundTasks() }
+      if (process.holdsEngine.value) scope.launch { process.stopBackgroundTasks() }
     }
   }
 
   /**
-   * Ends every chat's Pi so its configuration can be replaced, aborting working chats first. Hidden chats are parked;
-   * shown ones keep their history on screen until [restartShown] starts their Pi again.
+   * Ends every chat's engine so its configuration can be replaced, aborting working chats first. Hidden chats are parked;
+   * shown ones keep their history on screen until [restartShown] starts their engine again.
    */
   override suspend fun stopAll() {
     for (process in processState.value.values.toList()) {
@@ -269,14 +269,14 @@ internal class AgentRegistry<P : ManagedProcess>(
         try {
           process.abort()
         } catch (_: RpcError) {
-          // Its Pi ends next either way.
+          // Its engine ends next either way.
         }
       }
       if (paneOf(process) != null) process.park() else park(process)
     }
   }
 
-  /** Starts Pi again for every chat a pane shows, after [stopAll]. */
+  /** Starts the engine again for every chat a pane shows, after [stopAll]. */
   override fun restartShown() {
     for (process in shownState.value.values) process.restart()
   }
@@ -303,9 +303,9 @@ internal class AgentRegistry<P : ManagedProcess>(
     hiddenIdleByLastShown().take((entries.size - maxRunning.value).coerceAtLeast(0)).forEach(::park)
   }
 
-  /** The processes that neither hold their Pi nor are shown, which may be parked to make room; least recently shown first. */
+  /** The processes that neither hold their engine nor are shown, which may be parked to make room; least recently shown first. */
   private fun hiddenIdleByLastShown(): List<P> = entries.entries
-    .filter { !it.key.holdsPi.value && paneOf(it.key) == null }
+    .filter { !it.key.holdsEngine.value && paneOf(it.key) == null }
     .sortedBy { it.value.lastShown }
     .map { it.key }
 
@@ -321,7 +321,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     if (detach(process)) process.close()
   }
 
-  /** Ends [process]'s Pi and keeps the chat for [open]; a chat without its own session file has nothing to keep. */
+  /** Ends [process]'s the engine and keeps the chat for [open]; a chat without its own session file has nothing to keep. */
   private fun park(process: P) {
     val key = keyOf(process)
     if (!detach(process)) return
@@ -351,13 +351,13 @@ internal class AgentRegistry<P : ManagedProcess>(
     // One collector, so the end of a chat's work is reported before a lowered limit parks it, which stops watching it.
     launch {
       var wasHolding = false
-      combine(process.busy, process.holdsPi, process.waitingOnBackground, ::Triple).collect { (_, holding, _) ->
+      combine(process.busy, process.holdsEngine, process.waitingOnBackground, ::Triple).collect { (_, holding, _) ->
         updateBusy()
         updateHolding()
         updateWaitingOnBackground()
         if (wasHolding && !holding) {
           onWorkEnded(process)
-          // A limit lowered while chats held their Pi applies once they let go.
+          // A limit lowered while chats held their engine applies once they let go.
           parkPastLimit()
         }
         wasHolding = holding
@@ -366,8 +366,8 @@ internal class AgentRegistry<P : ManagedProcess>(
     launch {
       process.sessionFile.collect { path -> if (path != null) rekey(process, ChatKey.session(path)) }
     }
-    // How long until the process parks: null while it holds its Pi, a pane shows it, or idle chats keep their Pi.
-    combine(process.holdsPi, shownState, idleParkMillis) { holding, panes, millis ->
+    // How long until the process parks: null while it holds its engine, a pane shows it, or idle chats keep their engine.
+    combine(process.holdsEngine, shownState, idleParkMillis) { holding, panes, millis ->
       if (holding || panes.values.any { it === process }) null else millis
     }
       .distinctUntilChanged()
@@ -382,7 +382,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     val current = keyOf(process) ?: return
     if (current == key || processState.value.containsKey(key)) return
     processState.value = processState.value - current + (key to process)
-    // A live chat took over a parked chat's session (Pi's /resume), so that copy's history is stale.
+    // A live chat took over a parked chat's session (the engine's /resume), so that copy's history is stale.
     parked.remove(key)?.close()
   }
 
@@ -391,7 +391,7 @@ internal class AgentRegistry<P : ManagedProcess>(
   }
 
   private fun updateHolding() {
-    holdingState.value = entries.keys.any { it.holdsPi.value }
+    holdingState.value = entries.keys.any { it.holdsEngine.value }
   }
 
   private fun updateWaitingOnBackground() {

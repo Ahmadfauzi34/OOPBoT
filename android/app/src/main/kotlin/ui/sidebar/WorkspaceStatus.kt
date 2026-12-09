@@ -19,7 +19,7 @@ internal enum class WorkspaceActivity { Idle, Working, Waiting }
 internal data class WorkspaceStatus(val activity: WorkspaceActivity, val tabs: Int)
 
 /**
- * What [processes] are doing, the most pressing first: a dialog Pi waits on the user for, then any run or background
+ * What [processes] are doing, the most pressing first: a dialog the engine waits on the user for, then any run or background
  * task. Combined off the main thread, since a streaming chat's timeline changes many times a second.
  */
 @Composable

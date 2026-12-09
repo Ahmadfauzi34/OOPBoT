@@ -5,8 +5,8 @@ import org.json.JSONObject
 
 /**
  * Follows one streamed chat completion through its chunks for the chat's status line: llama.cpp's `prompt_progress`
- * while the prompt is read, then the pace of the reply. Chunks pass on to Pi without `prompt_progress`, which the
- * proxy asks for on Pi's behalf.
+ * while the prompt is read, then the pace of the reply. Chunks pass on to the engine without `prompt_progress`, which the
+ * proxy asks for on the engine's behalf.
  */
 internal class StreamProgress(private val now: () -> Long = System::currentTimeMillis) {
   private var firstTokenAt = 0L
@@ -16,7 +16,7 @@ internal class StreamProgress(private val now: () -> Long = System::currentTimeM
   var activity: SessionActivity? = null
     private set
 
-  /** Reads one SSE `data:` payload and returns what to send Pi in its place. */
+  /** Reads one SSE `data:` payload and returns what to send the engine in its place. */
   fun onData(payload: String): String {
     if (payload == DONE) return payload
     val chunk = try {

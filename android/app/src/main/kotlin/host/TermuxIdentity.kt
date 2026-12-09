@@ -6,7 +6,7 @@ import app.oopbot.termux.TermuxInstall
 
 /**
  * Remembers which installation of Termux OOPBoT last reached, to notice when Termux was reinstalled or swapped between
- * its F-Droid and Play builds. Either wipes Termux's home folder: Pi, its sign-in and everything OOPBoT set up there.
+ * its F-Droid and Play builds. Either wipes Termux's home folder: the engine, its sign-in and everything OOPBoT set up there.
  */
 internal object TermuxIdentity {
   private const val FILE = "termux_identity"

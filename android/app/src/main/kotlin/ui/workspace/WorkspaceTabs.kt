@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The tab menu's tabs for a workspace: its open tabs, by [menuGroup] and then oldest first; its saved chats, newest
- * first, which leaves out a new chat until Pi saved its first message; and what the panes show. What this side's pane
+ * first, which leaves out a new chat until the engine saved its first message; and what the panes show. What this side's pane
  * shows comes first, so the menu opens on it: the shown tab heads [tabs], and the shown chat, which the menu lists
  * before the tabs, is [shownChat] and heads [chats].
  */

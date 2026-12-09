@@ -96,7 +96,7 @@ class EngineChoiceTest {
   }
 
   @Test
-  fun aBuildThatHoldsPisPromptBeatsFasterOnesThatDont() {
+  fun aBuildThatHoldsEnginesPromptBeatsFasterOnesThatDont() {
     val shortNpu = artifact(EngineKind.LITERT, Backend.NPU, setOf("Tensor G5"), contextLimit = 4096)
     val shortGpu = artifact(EngineKind.LITERT, Backend.GPU, contextLimit = 4096)
     val model = everything.copy(artifacts = listOf(shortNpu, shortGpu, llamaCpu))
@@ -104,14 +104,14 @@ class EngineChoiceTest {
   }
 
   @Test
-  fun withNothingThatHoldsPisPromptTheBestBuildRunsAnyway() {
+  fun withNothingThatHoldsEnginesPromptTheBestBuildRunsAnyway() {
     val shortNpu = artifact(EngineKind.LITERT, Backend.NPU, setOf("Tensor G5"), contextLimit = 4096)
     val shortCpu = artifact(EngineKind.LITERT, Backend.CPU, contextLimit = 4096)
     assertEquals(shortNpu, choose(everything.copy(artifacts = listOf(shortCpu, shortNpu)), pixel))
   }
 
   @Test
-  fun everyCatalogModelChoosesABuildThatHoldsPisPromptOnAnyPhone() {
+  fun everyCatalogModelChoosesABuildThatHoldsEnginesPromptOnAnyPhone() {
     val phones = listOf(DeviceProfile(socModel = "", gpu = null, memoryBytes = 4 * GB), pixel, adreno, mali)
     for (model in LocalModelCatalog.models) {
       for (phone in phones) {

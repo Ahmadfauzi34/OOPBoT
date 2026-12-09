@@ -205,7 +205,7 @@ private fun TabsLabels() {
   }
 }
 
-/** "Stop and archive" for a slid-out chat Pi is working in. */
+/** "Stop and archive" for a slid-out chat the engine is working in. */
 @Composable
 private fun ConfirmArchive(archiving: TabArchiving) {
   if (archiving.confirming == null) return
@@ -395,7 +395,7 @@ private class TabClosing(private val actions: ShellActions) {
 }
 
 /**
- * Archiving from the tab menu. A row first slides out; once it is gone the chat is archived, or, when Pi is working in
+ * Archiving from the tab menu. A row first slides out; once it is gone the chat is archived, or, when the engine is working in
  * it, the user is asked first and a cancelled row slides back.
  */
 private class TabArchiving(private val actions: ShellActions) {
@@ -403,7 +403,7 @@ private class TabArchiving(private val actions: ShellActions) {
   var leaving by mutableStateOf(emptySet<String>())
     private set
 
-  /** A slid-out chat Pi is working in, waiting for "Stop and archive". */
+  /** A slid-out chat the engine is working in, waiting for "Stop and archive". */
   var confirming by mutableStateOf<SessionInfo?>(null)
     private set
 

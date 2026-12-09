@@ -100,7 +100,7 @@ private val ICON_SIZE = 18.dp
 /**
  * The composer: a tray docked to the bottom of the chat, under the keyboard's top edge when it's up, holding the
  * attachment row, a growing text field and a toolbar with attach, the model and thinking chips, the context meter and
- * the primary send/stop button. Send stays greyed out while Pi starts. The model and thinking chips open their pickers
+ * the primary send/stop button. Send stays greyed out while the engine starts. The model and thinking chips open their pickers
  * through [onSheet]. Extension widgets show as tabs at the tray's top or bottom edge, and a tab opens its widget's
  * panel in the tray, which keeps to a few lines and scrolls when [tight]. The [subagents] tab, while the chat has
  * subagents, leads the tabs above the editor.
@@ -205,10 +205,10 @@ private fun ComposerToolbar(
 }
 
 /**
- * Pi answers a prompt within moments by starting its run, so Stop shows from the press on, and stays while the chat
+ * The engine answers a prompt within moments by starting its run, so Stop shows from the press on, and stays while the chat
  * [works][app.oopbot.agent.AgentProcess.working], background tasks included. A photo-only steer greys out Send
  * rather than showing Stop, which a tap meant as sending would otherwise press. So does a draft whose send is
- * [blocked]: by Pi starting, which could not take the prompt or most built-in commands yet, or by a remote chat's host
+ * [blocked]: by the engine starting, which could not take the prompt or most built-in commands yet, or by a remote chat's host
  * being lost, as the banner over the stream says. Stop shows again once the draft is empty.
  */
 private fun primaryAction(controller: ChatController, working: Boolean, blocked: Boolean): PrimaryAction = when {

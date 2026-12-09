@@ -76,7 +76,7 @@ private sealed interface Transcript {
 }
 
 /**
- * The archived chat in session file [path], read from its file without starting Pi: the chat's stream with no
+ * The archived chat in session file [path], read from its file without starting the engine: the chat's stream with no
  * composer. Restore takes it out of the archive and reopens it as a live chat through [onRestored]; Delete removes
  * its file. A subagent's tool row opens the subagent through [onOpenSubagent], with its tool call's id. Leaves on its
  * own once the chat is no longer archived.
@@ -247,7 +247,7 @@ private fun TranscriptBody(
         onOpenOnboarding = {},
         onRestart = {},
         lastTurn = TurnStatus.None,
-        // No Pi runs an archived chat, so every subagent it shows has finished, or was interrupted.
+        // No engine runs an archived chat, so every subagent it shows has finished, or was interrupted.
         subagents = remember(onOpenSubagent) { StreamSubagents(ChatSubagents.None, onOpenSubagent) },
       )
     }

@@ -81,7 +81,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * One open file in a pane: the pane's header with the file's name over its folder, which acts through [controls]; a
- * caption with the file's size and line count; and the file itself, read again each time its tab shows, since Pi may
+ * caption with the file's size and line count; and the file itself, read again each time its tab shows, since the engine may
  * have changed it. Text shows with line numbers, coloured when a grammar knows the extension; images show fitted to
  * the width. Select text, Copy path and Close file go to the session sheet the title opens.
  */

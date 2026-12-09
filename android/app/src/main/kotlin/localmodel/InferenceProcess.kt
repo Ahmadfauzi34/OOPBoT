@@ -169,7 +169,7 @@ internal class InferenceProcess(
     val intent = Intent(context, InferenceService::class.java)
     // BIND_NOT_PERCEPTIBLE ranks the process just below perceptible ones such as Termux's foreground service, and far
     // above background apps: under memory pressure Android kills those first, then the model, and only then Termux,
-    // which runs Pi. It keeps the scheduling of the main process, which AgentService keeps in the foreground.
+    // which runs the engine. It keeps the scheduling of the main process, which AgentService keeps in the foreground.
     val flags = Context.BIND_AUTO_CREATE or Context.BIND_NOT_PERCEPTIBLE
     check(context.bindService(intent, bound, flags)) { "Couldn't bind the inference service" }
     return bound

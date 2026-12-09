@@ -14,7 +14,7 @@ internal object AutoArchive {
   val SWEEP_INTERVAL_MILLIS = TimeUnit.HOURS.toMillis(1)
 
   /**
-   * Those of [sessions] untouched for at least [days] at [now]: no message from the user or the agent (Pi's
+   * Those of [sessions] untouched for at least [days] at [now]: no message from the user or the agent (the engine's
    * [SessionInfo.modified]), and no touch in [touched], for that long. [kept], such as chats on screen or working, never
    * count.
    */

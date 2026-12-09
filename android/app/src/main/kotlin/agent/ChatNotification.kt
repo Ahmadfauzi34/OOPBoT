@@ -18,7 +18,7 @@ internal object ChatNotification {
   private const val EXTRA_SESSION = "app.oopbot.extra.SESSION"
 
   /**
-   * The tag of [process]'s notifications, one per chat: its session file, which Pi names before a dialog comes up or
+   * The tag of [process]'s notifications, one per chat: its session file, which engine names before a dialog comes up or
    * a run ends, else its folder.
    */
   fun tag(process: AgentProcess): String = process.sessionFile.value ?: process.cwd
@@ -40,7 +40,7 @@ internal object ChatNotification {
   )
 
   /**
-   * [process]'s [ChatInbox] entry for [reason], now, naming [asker] as the subagent that asked; null before Pi names
+   * [process]'s [ChatInbox] entry for [reason], now, naming [asker] as the subagent that asked; null before engine names
    * its session file, which can't be opened.
    */
   fun inboxEntry(process: AgentProcess, reason: InboxReason, detail: String?, asker: String? = null): InboxEntry? {

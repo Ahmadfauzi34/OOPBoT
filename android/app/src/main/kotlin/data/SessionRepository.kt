@@ -24,13 +24,13 @@ import org.json.JSONArray
 import org.json.JSONException
 
 /**
- * Pi's session list, newest first. Seeded on cold start from SQLite `session_index` so the sidebar and archive
+ * The engine's session list, newest first. Seeded on cold start from SQLite `session_index` so the sidebar and archive
  * render immediately while Termux starts, and reconciled incrementally on each host refresh. [loaded] stays false and
  * [listings] stays quiet until a live host refresh completes.
  */
 internal class SessionRepository(
   private val hostClient: SessionHost,
-  /** Each session's extension notices, which Pi does not keep. */
+  /** Each session's extension notices, which the engine does not keep. */
   val notices: NoticeStore,
   scope: CoroutineScope,
   private val db: OopbotDatabase? = null,
@@ -46,13 +46,13 @@ internal class SessionRepository(
   )
   private val requests = Channel<Unit>(Channel.CONFLATED)
 
-  /** The extension titles of sessions whose Pi stopped, which a later Pi on the session starts with. */
+  /** The extension titles of sessions whose engine stopped, which a later engine on the session starts with. */
   val extensionTitles = KeptBySession<String>()
 
-  /** The extension statuses of sessions whose Pi stopped, by key, which a later Pi on the session starts with. */
+  /** The extension statuses of sessions whose engine stopped, by key, which a later engine on the session starts with. */
   val extensionStatuses = KeptBySession<Map<String, String>>()
 
-  /** The extension widgets of sessions whose Pi stopped, by key, which a later Pi on the session starts with. */
+  /** The extension widgets of sessions whose engine stopped, by key, which a later engine on the session starts with. */
   val extensionWidgets = KeptBySession<Map<String, ExtensionWidget>>()
 
   /** Forgets every session's kept extension UI, for when the extensions loaded change and wouldn't clear it. */
@@ -85,7 +85,7 @@ internal class SessionRepository(
     requests.trySend(Unit)
   }
 
-  /** Refreshes when [path], a session Pi just saved a message to, isn't listed yet. */
+  /** Refreshes when [path], a session the engine just saved a message to, isn't listed yet. */
   fun refreshIfUnlisted(path: String) {
     if (sessionsState.value.none { it.path == path }) refresh()
   }

@@ -22,14 +22,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Folds Pi RPC session events (`docs/json.md`) into the items the chat screen renders. Pure state without I/O;
+ * Folds the engine RPC session events (`docs/json.md`) into the items the chat screen renders. Pure state without I/O;
  * every entry point is synchronized, so callers may use any thread.
  *
  * Message items are keyed `m<seq>` (user, bash, extension) or `m<seq>.<contentIndex>` (assistant blocks), so a block
  * streamed through `message_update` keeps its key when `message_end` rebuilds the authoritative message. The open
  * run's [TurnFooter] is held apart and always rendered last.
  */
-@Suppress("TooManyFunctions") // Owns everything the chat renders from Pi's stream, extension dialogs included.
+@Suppress("TooManyFunctions") // Owns everything the chat renders from the engine's stream, extension dialogs included.
 class ChatTimeline(
   /** Called under the timeline's lock with the session's notices whenever a notice is added or changed. */
   private val onNoticesChanged: (List<SavedNotice>) -> Unit = {},
@@ -62,7 +62,7 @@ class ChatTimeline(
   private var queue = emptyList<String>()
   private var queueInFlight = false
 
-  /** Dialogs Pi waits on, oldest first; the screen shows the first. Extensions can ask several at once. */
+  /** Dialogs the engine waits on, oldest first; the screen shows the first. Extensions can ask several at once. */
   private val dialogs = ArrayDeque<ExtensionUiRequest>()
 
   /** How many dialogs left the front of [dialogs] since it was last empty: the ones the user saw go. */
@@ -71,7 +71,7 @@ class ChatTimeline(
   /** The session's extension notices in the order they came; the item of the one at index `i` is keyed `en<i>`. */
   private val notices = mutableListOf<SavedNotice>()
 
-  /** The Pi `timestamp` of the latest message, which a notice arriving now follows. */
+  /** The engine `timestamp` of the latest message, which a notice arriving now follows. */
   private var lastMessageAt: Long? = null
 
   /**
@@ -82,7 +82,7 @@ class ChatTimeline(
 
   /**
    * Where the notices that came before the next [seed] start in [notices], or null when no seed is awaited. Set by
-   * [restoreNotices] and [awaitHistory]: Pi sends those notices after the history that seed brings, so they follow its
+   * [restoreNotices] and [awaitHistory]: the engine sends those notices after the history that seed brings, so they follow its
    * end rather than the message the timeline showed last.
    */
   private var firstUnseeded: Int? = null
@@ -98,14 +98,14 @@ class ChatTimeline(
   /** How many agent runs have reached `agent_settled`; ignores non-turn events like compaction or queue updates. */
   val completedRuns: Long get() = synchronized(lock) { settledRunCount }
 
-  /** Every user message Pi started, in order. */
+  /** Every user message the engine started, in order. */
   val startedUserMessages = StartedUserMessages()
 
   /** A copy of the session's extension notices, for saving. */
   fun savedNotices(): List<SavedNotice> = synchronized(lock) { notices.toList() }
 
   /**
-   * Notices from here on came after the history the next [seed] brings, so they follow its end: Pi is about to move
+   * Notices from here on came after the history the next [seed] brings, so they follow its end: the engine is about to move
    * to another session, whose `session_start` handlers notify before OOPBoT has its history.
    */
   fun awaitHistory() {
@@ -114,7 +114,7 @@ class ChatTimeline(
     }
   }
 
-  /** Pi stayed on its session after [awaitHistory]: the notices since then stay where they came. */
+  /** The engine stayed on its session after [awaitHistory]: the notices since then stay where they came. */
   fun keepHistory() {
     synchronized(lock) {
       if (firstUnseeded == null) return
@@ -144,17 +144,17 @@ class ChatTimeline(
   }
 
   /**
-   * Replaces the stream with `get_messages` `data.messages`, with the session's notices back in place. Pi is idle
+   * Replaces the stream with `get_messages` `data.messages`, with the session's notices back in place. The engine is idle
    * whenever its history is seeded. With [ifNoEventsSince], it seeds only when no event was applied after
    * [appliedEvents] read that value: the stream is live then and the history may predate it. That check holds
    * [apply]'s lock, so no event lands in between. Returns whether it seeded.
    *
    * Each run gets back the [TurnFooter] it had while live. A run starts with a user message and ends with the reply
-   * that calls no tool, as a stop, an error or an abort; Pi times each reply, so the footer spans from the user message
-   * to that reply's end. Replies Pi didn't time, from before it did, get no footer.
+   * that calls no tool, as a stop, an error or an abort; the engine times each reply, so the footer spans from the user message
+   * to that reply's end. Replies the engine didn't time, from before it did, get no footer.
    *
-   * With [compactions], a compaction's summary among [messages] shows as the notice the live stream shows as Pi
-   * compacts. Without, as for a chat, it's left out: Pi's history holds only the latest one's, at its start.
+   * With [compactions], a compaction's summary among [messages] shows as the notice the live stream shows as the engine
+   * compacts. Without, as for a chat, it's left out: the engine's history holds only the latest one's, at its start.
    */
   fun seed(messages: JSONArray, ifNoEventsSince: Long? = null, compactions: Boolean = false): Boolean {
     synchronized(lock) {
@@ -165,7 +165,7 @@ class ChatTimeline(
       // restart does, gives each row the key it had and the list keeps its scroll position and row state.
       messageSeq = 0
       streamingArgs.clear()
-      // A seed follows a new connection, a session switch or a re-sync with an idle Pi, so neither a run nor a
+      // A seed follows a new connection, a session switch or a re-sync with an idle the engine, so neither a run nor a
       // compaction is still going.
       busy = false
       footer = null
@@ -213,7 +213,7 @@ class ChatTimeline(
 
   /** Puts the session's notices back among the items [seed] just made, those not yet seeded at the end, and publishes. */
   private fun placeSeededNotices(messageEnds: Map<Long, Int>) {
-    // Pi sent these after the history it just gave, so they follow its end; Pi is idle, so any run is over.
+    // The engine sent these after the history it just gave, so they follow its end; the engine is idle, so any run is over.
     // Their key anchor is dropped with the timestamp rewrite: it named a message of the history left behind,
     // and the timestamp fallback below already resolves to the end of this history.
     val unseeded = firstUnseeded?.let { it until notices.size } ?: IntRange.EMPTY
@@ -301,7 +301,7 @@ class ChatTimeline(
     }
   }
 
-  /** Applies one non-response Pi stdout record. Unknown events are ignored. */
+  /** Applies one non-response the engine stdout record. Unknown events are ignored. */
   fun apply(event: JSONObject) {
     synchronized(lock) {
       appliedCount += 1
@@ -324,7 +324,7 @@ class ChatTimeline(
     }
   }
 
-  /** Pi exited: ends any open run and appends an [ExitBanner]. */
+  /** The engine exited: ends any open run and appends an [ExitBanner]. */
   fun showExit(code: Int?, stderr: String) {
     synchronized(lock) {
       finishRun()
@@ -336,7 +336,7 @@ class ChatTimeline(
     }
   }
 
-  /** Drops every dialog, as Pi stopped and nothing waits on them any more. */
+  /** Drops every dialog, as the engine stopped and nothing waits on them any more. */
   fun clearDialogs() {
     synchronized(lock) {
       clearDialogQueue()
@@ -371,7 +371,7 @@ class ChatTimeline(
     }
   }
 
-  /** Drops dialog [id] once it is answered, or once Pi stopped waiting on it; other dialogs stay queued. */
+  /** Drops dialog [id] once it is answered, or once the engine stopped waiting on it; other dialogs stay queued. */
   fun dismissDialog(id: String) {
     synchronized(lock) {
       if (dialogs.firstOrNull()?.id == id) dialogsDone++
@@ -401,7 +401,7 @@ class ChatTimeline(
         finishRun(stopped = event.optBoolean("aborted"))
       }
 
-      // Pi takes the steers for the next turn right after `turn_end` and delivers them before its reply starts.
+      // The engine takes the steers for the next turn right after `turn_end` and delivers them before its reply starts.
       "turn_end" -> queueInFlight = true
 
       "agent_end" -> queueInFlight = false
@@ -431,7 +431,7 @@ class ChatTimeline(
 
       "extension_ui_request" -> extensionUi(event)
 
-      // Pi catches a failing extension command and still answers its prompt as handled, so this is the only report.
+      // The engine catches a failing extension command and still answers its prompt as handled, so this is the only report.
       "extension_error" -> items += TimelineItem.Error(
         "e${itemSeq++}",
         ErrorCause.Extension(event.optString("extensionPath"), event.optString("error")),
@@ -542,7 +542,7 @@ class ChatTimeline(
         replaceMessage(prefix, messageItems(message, prefix, settled = role == "bashExecution", timestamp))
       }
 
-      // Pi sends an extension's message whole, its message_start straight before this.
+      // The engine sends an extension's message whole, its message_start straight before this.
       "custom" -> extensionMessage(message, nextMessageKey())?.let { items += it }
 
       "toolResult" -> attachToolResult(message)
@@ -637,7 +637,7 @@ class ChatTimeline(
     when (val method = event.optString("method")) {
       "select", "confirm", "input", "editor" -> {
         val timeout = dialogTimeoutMillis(event)
-        // Pi answers a dialog with a negative timeout at once, so it never waits on the user.
+        // The engine answers a dialog with a negative timeout at once, so it never waits on the user.
         if (timeout == 0L) return
         dialogs +=
           ExtensionUiRequest(
@@ -654,7 +654,7 @@ class ChatTimeline(
 
       "notify" -> notify(event.optString("message"), NoticeLevel.of(event.optStringOrNull("notifyType")))
 
-      // M1: Pi berhenti menunggu dialog ini (timeout/abort) dan mengirim
+      // M1: the engine berhenti menunggu dialog ini (timeout/abort) dan mengirim
       // pembatalan — kartunya pergi sekarang, bukan saat timer-nya habis.
       // Dialog lain dalam antrean tetap menunggu.
       "cancel" -> dismissDialog(event.optString("id"))
@@ -664,7 +664,7 @@ class ChatTimeline(
   }
 
   /**
-   * Adds an extension's notice. Like Pi's terminal UI, an info notice straight after another replaces it, so an
+   * Adds an extension's notice. Like the engine's terminal UI, an info notice straight after another replaces it, so an
    * extension reporting progress keeps one row; anything else, or anything in between, starts a new row.
    */
   private fun notify(message: String, level: NoticeLevel) {
@@ -784,7 +784,7 @@ class ChatTimeline(
 }
 
 /**
- * Counts the user messages Pi started and keeps the texts of the latest ones, so a caller can tell which messages
+ * Counts the user messages the engine started and keeps the texts of the latest ones, so a caller can tell which messages
  * arrived after a [mark]. Safe to use from any thread.
  */
 class StartedUserMessages {
@@ -808,7 +808,7 @@ class StartedUserMessages {
   }
 
   private companion object {
-    /** More than Pi can queue and deliver while a caller holds a mark. */
+    /** More than the engine can queue and deliver while a caller holds a mark. */
     const val RECENT_TEXTS = 64
   }
 }
@@ -855,7 +855,7 @@ private fun userItem(message: JSONObject, key: String, timestamp: Long): User {
 }
 
 /**
- * The row for an extension's `custom` message, keyed [key]; null when the extension hid it (`display` unset, as Pi's
+ * The row for an extension's `custom` message, keyed [key]; null when the extension hid it (`display` unset, as the engine's
  * terminal UI reads it) or it holds neither text nor images.
  */
 private fun extensionMessage(message: JSONObject, key: String): TimelineItem.ExtensionMessage? {
@@ -921,14 +921,14 @@ private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() e
 /** Android's `optString` turns JSON null into "null"; this keeps it null. */
 private fun JSONObject.optStringOrNull(name: String): String? = if (isNull(name)) null else optString(name)
 
-/** The message's `timestamp`, or null when Pi sent none. */
+/** The message's `timestamp`, or null when the engine sent none. */
 private val JSONObject.piTimestamp: Long? get() = optLong("timestamp").takeIf { it > 0 }
 
-/** How long Pi took to send a reply, which it measures from the reply's `timestamp`; null when it didn't. */
+/** How long the engine took to send a reply, which it measures from the reply's `timestamp`; null when it didn't. */
 private val JSONObject.durationMs: Long? get() = if (has("durationMs")) optLong("durationMs") else null
 
 /**
- * Whether this assistant message ended a run the user stopped: Pi marks it `aborted`, or, when the request it was
+ * Whether this assistant message ended a run the user stopped: the engine marks it `aborted`, or, when the request it was
  * about to make got the abort, an `error` with the abort's own message, whose wording depends on where it came from.
  */
 private val JSONObject.isAborted: Boolean
@@ -938,5 +938,5 @@ private val JSONObject.isAborted: Boolean
     else -> false
   }
 
-/** The messages of Node's, undici's and Pi's own abort errors. */
+/** The messages of Node's, undici's and the engine's own abort errors. */
 private val ABORT_MESSAGE = Regex("""(?i)(this|the) operation was aborted\.?|request was aborted\.?""")

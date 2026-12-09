@@ -266,7 +266,7 @@ private fun StepIllustration(spec: StepSpec) {
   when {
     spec.step == SetupStep.TermuxSetup && !done -> PasteDemo()
 
-    spec.step == SetupStep.InstallPi && spec.status == StepStatus.Running ->
+    spec.step == SetupStep.InstallEngine && spec.status == StepStatus.Running ->
       SimmeringPot(size = POT_SIZE, tint = oopbotColors.foreground)
 
     else -> IconTile(icon = spec.icon, done = done)

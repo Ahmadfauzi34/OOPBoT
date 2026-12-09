@@ -12,20 +12,20 @@ import app.oopbot.host.objects
 import java.io.IOException
 import org.json.JSONObject
 
-/** Pi `auth_url` event: the page the browser should show. */
+/** The engine `auth_url` event: the page the browser should show. */
 internal data class BrowserStep(val url: String, val instructions: String?)
 
-/** Pi `device_code` event. */
+/** The engine `device_code` event. */
 internal data class DeviceCodeStep(val userCode: String, val verificationUri: String)
 
 internal data class AuthLink(val url: String, val label: String?)
 
-/** Latest Pi `info` or `progress` event. */
+/** Latest the engine `info` or `progress` event. */
 internal data class AuthStatusLine(val message: String, val links: List<AuthLink>)
 
 internal data class AuthOption(val id: String, val label: String, val description: String?)
 
-/** A Pi `AuthPrompt` waiting for the user; answer it through [reply]. */
+/** An engine `AuthPrompt` waiting for the user; answer it through [reply]. */
 internal data class PendingPrompt(
   val type: String,
   val message: String,

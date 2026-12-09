@@ -12,7 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
- * A Pi RPC command failed for [reason]. [message] is user-presentable: Pi's own [piError] when it rejected the command
+ * An engine RPC command failed for [reason]. [message] is user-presentable: the engine's own [piError] when it rejected the command
  * with one, else OOPBoT's explanation in the app's language when it is read.
  */
 internal class RpcError(
@@ -22,12 +22,12 @@ internal class RpcError(
   cause: Throwable? = null,
 ) : Exception(null, cause) {
   enum class Reason {
-    /** Pi answered `success:false`. */
+    /** The engine answered `success:false`. */
     Rejected,
     TimedOut,
     NotRunning,
 
-    /** The host refused to run Pi; the [HostRejected] cause says why. */
+    /** The host refused to run the engine; the [HostRejected] cause says why. */
     HostRefused,
   }
 
@@ -42,7 +42,7 @@ internal class RpcError(
 }
 
 /**
- * Correlates Pi RPC commands with their `response` records. Ids are `r<counter>`; every caller
+ * Correlates the engine RPC commands with their `response` records. Ids are `r<counter>`; every caller
  * waits at most [timeoutMillis]. Safe to use from any thread.
  */
 internal class RpcClient(
@@ -59,7 +59,7 @@ internal class RpcClient(
 
   /**
    * Sends `{type: command, id, ...params}` and returns the response's `data` (empty when absent).
-   * A null [timeoutMillis] waits until Pi answers or the connection closes.
+   * A null [timeoutMillis] waits until the engine answers or the connection closes.
    */
   suspend fun call(
     command: String,

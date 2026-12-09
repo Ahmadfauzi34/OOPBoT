@@ -29,7 +29,7 @@ import java.io.IOException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Pi's provider for the Claude subscription. */
+/** The engine's provider for the Claude subscription. */
 internal const val CLAUDE_PROVIDER = "anthropic"
 
 /**

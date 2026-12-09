@@ -42,7 +42,7 @@ internal class FileTab(
   /** Whether a markdown file shows rendered rather than as its source; Paseo opens markdown rendered. */
   var showsPreview by mutableStateOf(true)
 
-  /** Reads the file again, since Pi may have changed it; what was read before stays shown until then. */
+  /** Reads the file again, since the engine may have changed it; what was read before stays shown until then. */
   suspend fun reload() {
     stateFlow.value = try {
       FileState.Loaded(read(cwd, path))

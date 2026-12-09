@@ -11,7 +11,7 @@ class StreamProgressTest {
   private val progress = StreamProgress { now }
 
   @Test
-  fun `reads llama's prompt progress and strips it from what Pi gets`() {
+  fun `reads llama's prompt progress and strips it from what the engine gets`() {
     val sent = progress.onData(
       """{"choices":[{"index":0,"delta":{"role":"assistant","content":null}}],""" +
         """"prompt_progress":{"total":4300,"cache":3800,"processed":4100,"time_ms":900}}""",

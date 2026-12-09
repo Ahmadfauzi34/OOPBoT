@@ -79,10 +79,10 @@ import app.oopbot.ui.theme.oopbotColors
 import kotlinx.coroutines.delay
 
 /**
- * A Pi extension dialog (`docs/rpc-extension-ui.md`) as a card above the composer, the way Paseo shows an agent's
+ * An engine extension dialog (`docs/rpc-extension-ui.md`) as a card above the composer, the way Paseo shows an agent's
  * questions, so the chat and the composer stay usable while it waits. Only Submit answers, after an option is picked
  * or text is typed, so a stray tap never answers; Dismiss answers `cancelled`. [number] of [count] shows when
- * several dialogs came in together, and the seconds left when Pi answers the dialog itself after a timeout. Above the
+ * several dialogs came in together, and the seconds left when the engine answers the dialog itself after a timeout. Above the
  * title, [asker] names the subagent that asked, or says one of several did; see [app.oopbot.agent.askingSubagent].
  */
 @Composable
@@ -135,7 +135,7 @@ internal fun ExtensionUiCard(
           modifier = cardModifier,
         )
 
-        // Pi reads a cancelled `confirm` as No, so the card needs no Dismiss.
+        // The engine reads a cancelled `confirm` as No, so the card needs no Dismiss.
         "confirm" -> ChoiceCard(
           header = header,
           askerRoom = askerRoom,
@@ -155,7 +155,7 @@ internal fun ExtensionUiCard(
 }
 
 /**
- * Stacks [header], [answers] and [buttons], with the buttons always whole. Pi puts no limit on a title or a message,
+ * Stacks [header], [answers] and [buttons], with the buttons always whole. The engine puts no limit on a title or a message,
  * so when the header and answers together outgrow the card, each first keeps a floor: the header two lines, under the
  * [askerRoom] of the pill naming who asked, and the answers two lines inside a field's padding when [answersScroll], or
  * all of them when they can't scroll, as a one-line field can't. What's left over is split evenly, and a part that
@@ -264,7 +264,7 @@ private fun split(room: Int, headerWants: Int, answersWants: Int) = when {
 
 /**
  * Who asked, then the title and a `confirm`'s message, scrolling together when [CardLayout] gives them less than their
- * height, as Pi's terminal shows them as one text above the options; beside them, the seconds left and the counter.
+ * height, as the engine's terminal shows them as one text above the options; beside them, the seconds left and the counter.
  */
 @Composable
 private fun CardHeader(request: ExtensionUiRequest, asker: SubagentAsker, number: Int, count: Int) {
@@ -315,7 +315,7 @@ private fun CardHeader(request: ExtensionUiRequest, asker: SubagentAsker, number
 private val SubagentRun.names: List<String>
   get() = listOf(agent, description).filter { it.isNotBlank() }
 
-/** Counts down to [expiresAt], when Pi stops waiting and answers the dialog with its default. */
+/** Counts down to [expiresAt], when the engine stops waiting and answers the dialog with its default. */
 @Composable
 private fun SecondsLeft(expiresAt: Long) {
   var now by remember { mutableLongStateOf(System.currentTimeMillis()) }

@@ -12,8 +12,8 @@ import app.oopbot.host.ModelConfig
 import java.io.IOException
 
 /**
- * Draft of the models of a provider Pi ships: every model Pi offers for it, which of them show (Pi's
- * `enabledModels`), and their settings (`modelOverrides`, or extra models Pi doesn't know). For a provider
+ * Draft of the models of a provider the engine ships: every model the engine offers for it, which of them show (the engine's
+ * `enabledModels`), and their settings (`modelOverrides`, or extra models the engine doesn't know). For a provider
  * signed in to with an API key, the add-models page lists what the provider says the key may use.
  */
 @Stable
@@ -38,7 +38,7 @@ internal class SubscriptionForm(val providerId: String) : ModelDraft {
 
   override val canAddModels: Boolean get() = prefilled
 
-  /** The provider's list once read, each with the draft's settings when it has the model; else Pi's catalogue. */
+  /** The provider's list once read, each with the draft's settings when it has the model; else the engine's catalogue. */
   override val available: List<ModelConfig>
     get() {
       val listed = listed ?: return forms.map(ModelForm::preview)
@@ -51,7 +51,7 @@ internal class SubscriptionForm(val providerId: String) : ModelDraft {
   val canSave: Boolean get() = prefilled && forms.all { it.valid } && !saving
   val dirty: Boolean get() = snapshot() != baseline
 
-  /** Fills the draft from Pi's state; once the user has edited it, later status updates are ignored. */
+  /** Fills the draft from the engine's state; once the user has edited it, later status updates are ignored. */
   fun prefill(provider: BuiltinProvider) {
     if (prefilled && dirty) return
     prefilled = true
@@ -66,7 +66,7 @@ internal class SubscriptionForm(val providerId: String) : ModelDraft {
 
   override fun isAdded(modelId: String): Boolean = modelId in enabled
 
-  /** A listed model Pi doesn't ship joins as an extra model, and leaves again when taken off. */
+  /** A listed model the engine doesn't ship joins as an extra model, and leaves again when taken off. */
   override fun toggle(config: ModelConfig) {
     when {
       model(config.id) == null -> {
@@ -124,7 +124,7 @@ internal class SubscriptionForm(val providerId: String) : ModelDraft {
     }
   }
 
-  /** True once Pi's files hold the draft. */
+  /** True once the engine's files hold the draft. */
   suspend fun save(accounts: AccountRepository, fallbackError: String): Boolean {
     val configs = forms.mapNotNull { it.toConfig() }
     if (configs.size != forms.size) return false

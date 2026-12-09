@@ -39,8 +39,8 @@ import app.oopbot.app.AppGraph
 import app.oopbot.app.appGraph
 import app.oopbot.core.model.BundledExtension
 import app.oopbot.data.AccountRepository
-import app.oopbot.data.PiExtensionUpdate
-import app.oopbot.data.PiExtensionUpdateOutcome
+import app.oopbot.data.EngineExtensionUpdate
+import app.oopbot.data.EngineExtensionUpdateOutcome
 import app.oopbot.data.Preferences
 import app.oopbot.ui.chat.ConfirmDialog
 import app.oopbot.ui.components.HeaderBar
@@ -156,7 +156,7 @@ private fun AppearanceSection(preferences: Preferences) {
 }
 
 /**
- * A switch for each extension OOPBoT bundles that the user can turn off, and updating the Pi extensions installed in
+ * A switch for each extension OOPBoT bundles that the user can turn off, and updating the engine extensions installed in
  * its settings. A switch reloads idle chats so they pick the change up at once; a working chat picks it up when its
  * agent next starts.
  */
@@ -194,7 +194,7 @@ private fun ExtensionsSection(graph: AppGraph, snackbar: SnackbarStackState) {
  * snackbar, including when it ended while settings were closed.
  */
 @Composable
-private fun UpdateExtensionsRow(update: PiExtensionUpdate, snackbar: SnackbarStackState) {
+private fun UpdateExtensionsRow(update: EngineExtensionUpdate, snackbar: SnackbarStackState) {
   val scope = rememberCoroutineScope()
   val running by update.running.collectAsStateWithLifecycle()
   val progress by update.progress.collectAsStateWithLifecycle()
@@ -205,8 +205,8 @@ private fun UpdateExtensionsRow(update: PiExtensionUpdate, snackbar: SnackbarSta
   LaunchedEffect(outcome) {
     val ended = outcome ?: return@LaunchedEffect
     val message = when (ended) {
-      PiExtensionUpdateOutcome.Updated -> updated
-      is PiExtensionUpdateOutcome.Failed -> ended.message ?: failed
+      EngineExtensionUpdateOutcome.Updated -> updated
+      is EngineExtensionUpdateOutcome.Failed -> ended.message ?: failed
     }
     // Acknowledging changes this effect's key and cancels it, so the snackbar shows from the row's own scope.
     scope.launch { snackbar.show(message) }
@@ -238,7 +238,7 @@ private fun UpdateExtensionsRow(update: PiExtensionUpdate, snackbar: SnackbarSta
   )
 }
 
-/** Pi's config folder: where it is, reloading idle chats after editing it, and backing it up. */
+/** The engine's config folder: where it is, reloading idle chats after editing it, and backing it up. */
 @Composable
 private fun ConfigurationSection(graph: AppGraph, snackbar: SnackbarStackState, onOpenBackups: () -> Unit) {
   val context = LocalContext.current

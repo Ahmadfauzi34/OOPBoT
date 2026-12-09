@@ -54,7 +54,7 @@ class SlashCommandsTest {
   }
 
   @Test
-  fun `menu lists each name once, preferring built-ins and then Pi's first command`() {
+  fun `menu lists each name once, preferring built-ins and then the engine's first command`() {
     val pi = listOf(
       SlashCommand("hello", "extension", CommandSource.Extension),
       SlashCommand("compact", "template", CommandSource.Prompt),
@@ -72,13 +72,13 @@ class SlashCommandsTest {
   }
 
   @Test
-  fun `a command's source is read from Pi's name for it, and an unknown or missing one is null`() {
+  fun `a command's source is read from the engine's name for it, and an unknown or missing one is null`() {
     assertEquals(CommandSource.Extension, CommandSource.of("extension"))
     assertEquals(CommandSource.Prompt, CommandSource.of("prompt"))
     assertEquals(CommandSource.Skill, CommandSource.of("skill"))
     assertNull(CommandSource.of("mcp"))
     assertNull(CommandSource.of(""))
-    // OOPBoT's own commands never come from Pi.
+    // OOPBoT's own commands never come from the engine.
     assertNull(CommandSource.of("builtin"))
   }
 
@@ -90,7 +90,7 @@ class SlashCommandsTest {
   }
 
   @Test
-  fun `pi commands and plain text are not builtins`() {
+  fun `engine commands and plain text are not builtins`() {
     assertNull(parseBuiltin("/skill:debug fix it"))
     assertNull(parseBuiltin("/compacting"))
     assertNull(parseBuiltin("please /compact"))

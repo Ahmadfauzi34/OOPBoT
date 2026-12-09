@@ -273,7 +273,7 @@ internal fun removalConsequences(counts: RemovalCounts): String {
 internal fun removalStops(counts: RemovalCounts): List<String> {
   val chats = counts.chats
   val working = counts.working
-  // A chat Pi just started may be working before its session file is listed, so working can exceed chats.
+  // A chat the engine just started may be working before its session file is listed, so working can exceed chats.
   val stopping = when {
     working == 0 -> null
     working == 1 && chats <= 1 -> stringResource(R.string.archive_remove_working_single)

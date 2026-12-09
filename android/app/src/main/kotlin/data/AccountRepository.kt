@@ -86,7 +86,7 @@ internal class AccountRepository(
     changed()
   }
 
-  /** Sign-in to a provider Pi ships, by OAuth or API key; cancelling the caller aborts it. */
+  /** Sign-in to a provider the engine ships, by OAuth or API key; cancelling the caller aborts it. */
   suspend fun login(providerId: String, ui: LoginUi) {
     keepAlive.acquire("sign-in").use { hostClient.login(providerId, ui) }
     changed()
@@ -122,8 +122,8 @@ internal class AccountRepository(
   }
 
   /**
-   * Makes Pi's `oopbot-local` provider list exactly [models], served at [baseUrl]; idle chats restart to see them only
-   * when that changed Pi's configuration, since this runs on every start, while the chat shown first is starting, or
+   * Makes the engine's `oopbot-local` provider list exactly [models], served at [baseUrl]; idle chats restart to see them only
+   * when that changed the engine's configuration, since this runs on every start, while the chat shown first is starting, or
    * when an earlier sync failed, which may have changed it before its answer was lost.
    */
   suspend fun syncLocalModels(baseUrl: String, apiKey: String, models: List<ModelConfig>) {

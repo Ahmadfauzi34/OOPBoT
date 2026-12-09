@@ -67,7 +67,7 @@ internal object TermuxInstall {
 
   /**
    * Identifies one installation of Termux: its build and when it was installed. Reinstalling Termux, or switching
-   * between the F-Droid and Play builds, wipes Termux's home folder, and with it Pi and everything OOPBoT set up there.
+   * between the F-Droid and Play builds, wipes Termux's home folder, and with it the engine and everything OOPBoT set up there.
    */
   fun installation(context: Context): String? = packageInfo(context)?.let { info ->
     val build = if (status(info).isPlay) "play" else "fdroid"

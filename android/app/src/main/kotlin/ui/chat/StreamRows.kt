@@ -199,7 +199,7 @@ internal fun ErrorRow(message: String, modifier: Modifier = Modifier) {
   }
 }
 
-/** A centred pill noting Pi's own work on the chat, such as retrying or compacting. */
+/** A centred pill noting the engine's own work on the chat, such as retrying or compacting. */
 @Composable
 internal fun NoticeRow(kind: NoticeKind, modifier: Modifier = Modifier) {
   val colors = oopbotColors

@@ -22,7 +22,7 @@ import org.json.JSONObject
 
 /**
  * A subagent's transcript built from its session events, as the `oopbot-subagents` extension sends them while a
- * subagent screen follows the run. The events have the shape of Pi's RPC events, so a [ChatTimeline] builds the rows
+ * subagent screen follows the run. The events have the shape of the engine's RPC events, so a [ChatTimeline] builds the rows
  * as for a chat. Each event's time, as the extension saw it, stands in for the timeline's clock, so a log sent mid-run
  * times the run as it went rather than from when the screen opened.
  */
@@ -74,7 +74,7 @@ internal class LiveSubagents(private val scope: CoroutineScope, private val send
 
   /**
    * Takes back the steers followed run [runId] hasn't read, oldest first, so they never reach it; empty when it read
-   * them all, the extension didn't answer, or an earlier call for the run still waits. Pi may have taken them for the
+   * them all, the extension didn't answer, or an earlier call for the run still waits. The engine may have taken them for the
    * subagent's next turn just before and still delivers those, so, as the chat's Edit does, this waits for that turn
    * to start and leaves out every message the subagent started meanwhile.
    */
@@ -113,13 +113,13 @@ internal class LiveSubagents(private val scope: CoroutineScope, private val send
     runs.update { if (runId in it) it + (runId to live) else it }
   }
 
-  /** Forgets every run, as the chat's Pi goes away: the next one follows none. */
+  /** Forgets every run, as the chat's engine goes away: the next one follows none. */
   fun clear() {
     runs.value = emptyMap()
   }
 }
 
-/** How long [LiveSubagents.takeSteers] waits for the extension's answer, and for a turn Pi started meanwhile. */
+/** How long [LiveSubagents.takeSteers] waits for the extension's answer, and for a turn the engine started meanwhile. */
 private const val ANSWER_TIMEOUT_MILLIS = 10_000L
 
 /** Answers to [LiveSubagents.takeSteers] kept until their caller reads them; a few at most are ever in flight. */
@@ -127,7 +127,7 @@ private const val UNSTEERED_BUFFER = 8
 
 /**
  * Timeline states for a screen, at most once per [STREAM_UPDATE_MILLIS] and always ending on the latest state. A change
- * after a quiet spell shows at once; while Pi streams, the deltas in between are combined. Each state's
+ * after a quiet spell shows at once; while the engine streams, the deltas in between are combined. Each state's
  * [TimelineState.stream] is built here, so collect it off the main thread.
  */
 internal fun Flow<TimelineState>.forScreen(): Flow<TimelineState> = transform { state ->

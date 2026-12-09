@@ -53,16 +53,16 @@
         <item quantity="other">%1$d background tasks running</item>
     </plurals>
 
-    <!-- Notes in the chat while Pi works on the conversation itself. -->
+    <!-- Notes in the chat while the engine works on the conversation itself. -->
     <string name="chat_notice_retrying">Retrying…</string>
     <string name="chat_notice_compacting">Compacting context…</string>
     <string name="chat_notice_compacted">Context compacted</string>
-    <!-- The connection to the Termux side dropped without word of Pi exiting; what ended it isn't known. -->
+    <!-- The connection to the Termux side dropped without word of the engine exiting; what ended it isn't known. -->
     <string name="chat_notice_connection_lost">Lost the connection to Termux</string>
-    <!-- Error rows in the chat, shown when Pi gives no reason of its own. -->
+    <!-- Error rows in the chat, shown when the engine gives no reason of its own. -->
     <string name="chat_error_request_failed">Request failed</string>
     <string name="chat_error_compaction_failed">Compaction failed</string>
-    <!-- %1$s is how Pi names the extension, such as command:deploy; %2$s is the extension's own error message. -->
+    <!-- %1$s is how engine names the extension, such as command:deploy; %2$s is the extension's own error message. -->
     <string name="chat_error_extension">Extension \"%1$s\" error: %2$s</string>
 
     <!-- Tool calls -->
@@ -122,7 +122,7 @@
     <string name="chat_model_search_empty">No matching models</string>
     <string name="chat_reasoning">Reasoning effort</string>
 
-    <!-- Slash commands; descriptions follow Pi's own where OOPBoT does the same thing -->
+    <!-- Slash commands; descriptions follow the engine's own where OOPBoT does the same thing -->
     <string name="chat_commands_loading">Loading commands…</string>
     <string name="chat_commands_empty">No commands found</string>
     <!-- Where a slash-menu command comes from, at the end of its row. Shown in capitals. -->

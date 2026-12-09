@@ -2,7 +2,7 @@ package app.oopbot.core.platform
 
 /**
  * Narrow agent-pool lifecycle contract so `data/` repositories (`AccountRepository`, `ConfigBackups`,
- * `PiExtensionUpdate`, `Preferences`) can trigger reloads or read pool bounds without depending on `agent/`.
+ * `EngineExtensionUpdate`, `Preferences`) can trigger reloads or read pool bounds without depending on `agent/`.
  */
 internal interface AgentPoolControl {
   fun reloadIdle()

@@ -4,9 +4,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The object a streamed JSON text holds so far, read the way Pi's `parseStreamingJson` reads it: an
+ * The object a streamed JSON text holds so far, read the way the engine's `parseStreamingJson` reads it: an
  * unfinished string keeps what has arrived, while an unfinished key, number or literal is left out, as
- * is a key still waiting for its value. Null when the text does not open an object. Pi's RPC mode
+ * is a key still waiting for its value. Null when the text does not open an object. The engine's RPC mode
  * drops that parsed form from `toolcall_delta`, so the app rebuilds it from the raw deltas.
  */
 internal fun parsePartialJsonObject(text: String): JSONObject? = readPartialJsonObject(text)?.value

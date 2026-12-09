@@ -3,8 +3,8 @@ package app.oopbot.agent
 import org.json.JSONObject
 
 /**
- * How full the chat's context window is, from Pi's `get_session_stats`.
- * [tokens] and [percent] are null when Pi can't tell: no model with a known window, or right after a
+ * How full the chat's context window is, from the engine's `get_session_stats`.
+ * [tokens] and [percent] are null when the engine can't tell: no model with a known window, or right after a
  * compaction until the next reply reports usage. [contextWindow] is null when no window is known.
  */
 internal data class ContextUsage(

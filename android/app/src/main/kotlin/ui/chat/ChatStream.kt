@@ -86,9 +86,9 @@ private const val LAUNCHER_MASK_SCALE = 1.5f
 /**
  * The chat stream: process banner, timeline items, the empty state and Paseo's scroll-to-bottom button.
  * Keeps the end in view while the user is at the bottom; dragging away stops following. Opens where [view] says the
- * chat was left, with the replies it has parsed, and records where it is when it leaves. While Pi starts under a
+ * chat was left, with the replies it has parsed, and records where it is when it leaves. While the engine starts under a
  * history already shown, a pinned [LoadingPill] replaces the banner. [onRestart] retries a failed start and restarts
- * an exited Pi. The last run's footer shows its [lastTurn] status, and the open run's the subagents it waits on. [subagents] is what the `subagent` tool rows show and open.
+ * an exited the engine. The last run's footer shows its [lastTurn] status, and the open run's the subagents it waits on. [subagents] is what the `subagent` tool rows show and open.
  */
 @Suppress("LongParameterList") // One parameter per thing the stream shows or hands back to the chat.
 @Composable
@@ -272,7 +272,7 @@ private fun StreamList(
 /**
  * Holds back a newly shown list's drawing until every finished reply and extension message it has laid out on screen
  * is parsed, so a chat whose markdown wasn't parsed ahead appears once, in its final place, instead of drawing it
- * empty and then jumping as the text lands. A list without items yet, such as a chat whose history Pi still has to
+ * empty and then jumping as the text lands. A list without items yet, such as a chat whose history the engine still has to
  * send, draws at once but doesn't count: the history's arrival is held back the same way. Once it has drawn items, or
  * [stopHolding] was called, it holds nothing back, so markdown scrolled to later shows empty until parsed.
  */

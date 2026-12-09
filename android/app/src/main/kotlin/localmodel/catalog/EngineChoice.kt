@@ -61,7 +61,7 @@ internal val ModelArtifact.kind: String get() = "${engine.wire}/${backend.wire}"
 
 /**
  * Picks the build of a model to run on this phone, and the context to run it with. A build has to hold a coding agent's
- * conversation first: Pi's system prompt and tools alone come to about 7,000 tokens, so a build that can't start with
+ * conversation first: the engine's system prompt and tools alone come to about 7,000 tokens, so a build that can't start with
  * [AGENT_CONTEXT] is chosen only when no build can. Among builds that fit, the NPU beats the GPU, which beats the CPU,
  * the last resort; on the same chip LiteRT-LM comes first, since its builds are made for phones.
  */
@@ -72,7 +72,7 @@ internal object EngineChoice {
     return runnable.firstOrNull { it.contextLimit >= AGENT_CONTEXT } ?: runnable.firstOrNull()
   }
 
-  /** The builds of [model] that can run on [device], best first, before telling apart those too small for Pi. */
+  /** The builds of [model] that can run on [device], best first, before telling apart those too small for the engine. */
   fun runnable(model: CatalogModel, device: DeviceProfile): List<ModelArtifact> = model.artifacts
     .filter(device::runs)
     .sortedWith(compareBy({ BACKEND_ORDER.indexOf(it.backend) }, { ENGINE_ORDER.indexOf(it.engine) }))
@@ -97,7 +97,7 @@ internal object EngineChoice {
       model.cacheBytesPerToken
     }
 
-  /** The context Pi needs: its system prompt and tools, about 7,000 tokens, and room for the conversation. */
+  /** The context the engine needs: its system prompt and tools, about 7,000 tokens, and room for the conversation. */
   const val AGENT_CONTEXT = 16_384
 
   /** The context a build that isn't compiled for a fixed one gets on a phone with the memory for it. */

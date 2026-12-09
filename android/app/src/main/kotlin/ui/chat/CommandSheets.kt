@@ -32,7 +32,7 @@ import org.json.JSONObject
 
 private const val SHEET_MAX_HEIGHT = 0.8f
 
-/** `/session`: the session's name, file and id, message counts, tokens, context use and cost, as in Pi's terminal UI. */
+/** `/session`: the session's name, file and id, message counts, tokens, context use and cost, as in the engine's terminal UI. */
 @Composable
 internal fun SessionInfoSheet(stats: JSONObject, name: String?, home: String?, onDismiss: () -> Unit) {
   val locale = LocalConfiguration.current.locales[0]
@@ -74,7 +74,7 @@ internal fun formatCost(usd: Double): String = NumberFormat.getCurrencyInstance(
 
 private const val COST_DIGITS = 3
 
-/** Input counts the whole prompt, cached or not, like Pi's terminal UI. */
+/** Input counts the whole prompt, cached or not, like the engine's terminal UI. */
 @Composable
 private fun TokenRows(tokens: JSONObject, numbers: NumberFormat) {
   val cacheRead = tokens.optLong("cacheRead")
@@ -86,7 +86,7 @@ private fun TokenRows(tokens: JSONObject, numbers: NumberFormat) {
   InfoRow(R.string.session_total, numbers.format(tokens.optLong("total")))
 }
 
-/** Pi reports no context tokens right after compacting, until the next reply; then only the window shows. */
+/** The engine reports no context tokens right after compacting, until the next reply; then only the window shows. */
 @Composable
 private fun ContextRow(usage: JSONObject, numbers: NumberFormat) {
   val window = numbers.format(usage.optLong("contextWindow"))

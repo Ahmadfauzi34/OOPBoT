@@ -61,24 +61,24 @@ internal class ChatController(
   /** Images and files for the next prompt, in pick order. */
   val attachments = mutableStateListOf<Attachment>()
 
-  /** True from a send until Pi answered its `prompt`. */
+  /** True from a send until the engine answered its `prompt`. */
   var sending by mutableStateOf(false)
     private set
 
-  /** Whether [sending] a slash command, which Pi answers only once the command finished. */
+  /** Whether [sending] a slash command, which the engine answers only once the command finished. */
   var sendingCommand by mutableStateOf(false)
     private set
 
-  /** Stop was pressed before Pi answered the prompt being sent, so the run that prompt starts is aborted. */
+  /** Stop was pressed before the engine answered the prompt being sent, so the run that prompt starts is aborted. */
   private var stopRequested = false
 
   val canSend: Boolean get() = (draft.text.isNotBlank() || attachments.isNotEmpty()) && !photosOnlySteer
 
   /**
-   * Whether sending now would steer the run with photos and no text. Pi (1.1.0, still in 1.5.0) takes a delivered
+   * Whether sending now would steer the run with photos and no text. The engine (1.1.0, still in 1.5.0) takes a delivered
    * steer off the queue it reports only when the steer has text (`if (messageText)` in `AgentSession`'s
-   * `message_start` handling), so a photo-only steer would stay in the steering box after Pi delivered it.
-   * Revisit once Pi fixes that: remove this check when the pinned Pi clears steers with empty text.
+   * `message_start` handling), so a photo-only steer would stay in the steering box after the engine delivered it.
+   * Revisit once the engine fixes that: remove this check when the pinned the engine clears steers with empty text.
    */
   val photosOnlySteer: Boolean
     get() = process.busy.value && draft.text.isBlank() && attachments.isNotEmpty() &&
@@ -89,9 +89,9 @@ internal class ChatController(
   }
 
   /**
-   * Sends the draft; Pi steers a working run with it. A built-in command such as `/compact` runs in
-   * OOPBoT instead. Returns false when nothing was sent, as while Pi starts: the history shown then is only a copy,
-   * and the prompt or most built-in commands would reach no Pi. So it does while a remote chat's host is lost, where
+   * Sends the draft; the engine steers a working run with it. A built-in command such as `/compact` runs in
+   * OOPBoT instead. Returns false when nothing was sent, as while the engine starts: the history shown then is only a copy,
+   * and the prompt or most built-in commands would reach no engine. So it does while a remote chat's host is lost, where
    * every tool the agent reached for would fail; the draft stays for when the host is back.
    */
   fun send(): Boolean {
@@ -106,7 +106,7 @@ internal class ChatController(
   }
 
   /**
-   * Files are first copied into Termux and listed by path, since Pi's `prompt` only carries images. A
+   * Files are first copied into Termux and listed by path, since the engine's `prompt` only carries images. A
    * failed send puts the draft back.
    */
   private fun sendPrompt(): Boolean {
@@ -142,7 +142,7 @@ internal class ChatController(
     }
   }
 
-  /** Prompts Pi with [text] and [picked]; returns why that failed, if it did. */
+  /** Prompts the engine with [text] and [picked]; returns why that failed, if it did. */
   private suspend fun deliver(text: String, picked: List<Attachment>): String? = failureOf {
     val files = picked.filterIsInstance<Attachment.File>().map { it.name to it.bytes }
     val paths = if (files.isEmpty()) emptyList() else graph.hostClient.saveAttachments(process.cwd, files)
@@ -154,8 +154,8 @@ internal class ChatController(
   }
 
   /**
-   * Stops the run and sends [steers] as the messages they were queued as, one each, as Pi delivers steers itself:
-   * Pi takes the steers queued when a run starts into its first turn, so all but the first are queued before
+   * Stops the run and sends [steers] as the messages they were queued as, one each, as the engine delivers steers itself:
+   * The engine takes the steers queued when a run starts into its first turn, so all but the first are queued before
    * the first is prompted. Returns why that failed, if it did.
    */
   suspend fun interruptWith(steers: List<TakenSteer>): String? = failureOf {
@@ -169,7 +169,7 @@ internal class ChatController(
     abortIfStopped(disposition)
   }
 
-  /** Pi starts the run just after answering, so an abort for a Stop pressed while sending reaches it now. */
+  /** The engine starts the run just after answering, so an abort for a Stop pressed while sending reaches it now. */
   private fun abortIfStopped(disposition: String) {
     if (stopRequested && disposition == "started") launchRpc { process.abort() }
   }
@@ -252,7 +252,7 @@ internal class ChatController(
     scope.launch { process.respondUi(id, answer) }
   }
 
-  /** Runs [block] against Pi; null (with a snackbar) when Pi rejected it or is not running. */
+  /** Runs [block] against the engine; null (with a snackbar) when the engine rejected it or is not running. */
   suspend fun <T> query(block: suspend AgentProcess.() -> T): T? = try {
     process.block()
   } catch (error: RpcError) {
@@ -296,7 +296,7 @@ internal class ChatController(
   }
 
   /**
-   * Stops a working run first, then replaces Pi with a fresh process on the same session. Runs on the
+   * Stops a working run first, then replaces the engine with a fresh process on the same session. Runs on the
    * app scope: the swap replaces the visible process, which disposes this screen's scope.
    */
   fun reload() {

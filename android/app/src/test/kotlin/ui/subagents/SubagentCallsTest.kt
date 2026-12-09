@@ -151,7 +151,7 @@ class SubagentCallsTest {
     assertEquals(TranscriptSource.Queued, source(listing(queued)))
     // A call the extension doesn't list yet, as while a permission extension checks it, hasn't started either.
     assertEquals(TranscriptSource.Queued, source(ChatSubagents(emptyList(), SubagentAsker.Unknown, working = true)))
-    // Started, and Pi is still creating the subagent: its file comes next.
+    // Started, and the engine is still creating the subagent: its file comes next.
     assertEquals(TranscriptSource.Starting, source(listing(run("r1", "c1", SubagentStatus.Running))))
 
     val stoppedQueued = queued.copy(status = SubagentStatus.Stopped)
@@ -161,7 +161,7 @@ class SubagentCallsTest {
       .put("startedAt", JSONObject.NULL)
     assertEquals(TranscriptSource.NeverStarted, source(ChatSubagents.None, call("c1", "stopped", details = neverRan)))
 
-    // One that started and ended before Pi saved its first reply ran without a transcript.
+    // One that started and ended before the engine saved its first reply ran without a transcript.
     val stoppedEarly = run("r1", "c1", SubagentStatus.Stopped)
     assertEquals(TranscriptSource.None, source(listing(stoppedEarly, working = false)))
     val ranBriefly = JSONObject(neverRan.toString()).put("startedAt", 5L)
@@ -258,7 +258,7 @@ class SubagentCallsTest {
     val first = TranscriptHistory.of(JSONArray(start))
     assertEquals(start, first.messages)
 
-    // A compaction keeps the reply at 5 on: the task and the reply at 3 leave Pi's context but stay on screen, and
+    // A compaction keeps the reply at 5 on: the task and the reply at 3 leave the engine's context but stay on screen, and
     // the kept reply stays where it was, before the compaction.
     val compacted = listOf(message("system", 9), message("compactionSummary", 10), message("assistant", 5))
     val second = first.after(JSONArray(compacted + message("assistant", 11)))

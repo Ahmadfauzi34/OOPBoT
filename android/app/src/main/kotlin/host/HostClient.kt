@@ -87,7 +87,7 @@ internal class HostClient(
         .put("expectedVersion", expectedOopbotVersion)
         .put("reinstall", reinstall)
       val data = call("ensure", params, ENSURE_TIMEOUT_MILLIS, progress(onProgress))
-      // The utility host keeps the Pi it imported first, which may be the one this install replaced.
+      // The utility host keeps the engine it imported first, which may be the one this install replaced.
       withContext(Dispatchers.Main.immediate) { utility.retire() }
       val version = try {
         verifiedEnsureVersion(data, expectedOopbotVersion)
@@ -113,7 +113,7 @@ internal class HostClient(
     utilityCall("delete_sessions", JSONObject().put("paths", JSONArray(paths)))
   }
 
-  /** A session's messages as Pi's RPC `get_messages` reports them, read without starting Pi. */
+  /** A session's messages as the engine's RPC `get_messages` reports them, read without starting the engine. */
   override suspend fun sessionMessages(path: String): JSONArray =
     utilityCall("session_messages", JSONObject().put("path", path)).optJSONArray("messages") ?: JSONArray()
 
@@ -129,7 +129,7 @@ internal class HostClient(
     utilityCall("subagent_sessions", JSONObject().put("path", path)).optJSONArray("sessions").objects()
       .map(SubagentSession::from)
 
-  /** Sign-in to a provider Pi ships: OAuth, or Pi prompting for an API key. Cancelling the caller aborts the login. */
+  /** Sign-in to a provider the engine ships: OAuth, or the engine prompting for an API key. Cancelling the caller aborts the login. */
   suspend fun login(providerId: String, ui: LoginUi) {
     call("login", JSONObject().put("providerId", providerId), LOGIN_TIMEOUT_MILLIS) { channel, line ->
       val type = line.optString("type")
@@ -150,17 +150,17 @@ internal class HostClient(
     utilityCall("logout", JSONObject().put("providerId", providerId))
   }
 
-  /** The endpoint's models, each prefilled from its own metadata and then Pi's catalogue. */
+  /** The endpoint's models, each prefilled from its own metadata and then the engine's catalogue. */
   suspend fun providerModels(baseUrl: String, apiKey: String, api: String): List<ModelConfig> =
     utilityCall("provider_models", JSONObject().put("baseUrl", baseUrl).put("apiKey", apiKey).put("api", api))
       .optJSONArray("models").objects().map(ModelConfig::from)
 
-  /** Pi's catalogue settings for [ids], in order; an unknown id comes back with only its id. */
+  /** The engine's catalogue settings for [ids], in order; an unknown id comes back with only its id. */
   suspend fun modelDefaults(ids: List<String>, api: String): List<ModelConfig> =
     utilityCall("model_defaults", JSONObject().put("ids", JSONArray(ids)).put("api", api))
       .optJSONArray("models").objects().map(ModelConfig::from)
 
-  /** The models the stored API key of the Pi provider [providerId] may use as it lists them; null when it has no list. */
+  /** The models the stored API key of the engine provider [providerId] may use as it lists them; null when it has no list. */
   suspend fun subscriptionModels(providerId: String): List<ModelConfig>? =
     utilityCall("subscription_models", JSONObject().put("providerId", providerId))
       .optJSONArray("models")?.objects()?.map(ModelConfig::from)
@@ -185,8 +185,8 @@ internal class HostClient(
   }
 
   /**
-   * Makes Pi's `oopbot-local` provider serve exactly [models] from OOPBoT's local endpoint at [baseUrl] with [apiKey],
-   * compaction sized to each model's context; an empty list removes the provider. True when Pi's configuration
+   * Makes the engine's `oopbot-local` provider serve exactly [models] from OOPBoT's local endpoint at [baseUrl] with [apiKey],
+   * compaction sized to each model's context; an empty list removes the provider. True when the engine's configuration
    * changed, false when it already said all of that.
    */
   suspend fun localModelsSync(baseUrl: String, apiKey: String, models: List<ModelConfig>): Boolean = utilityCall(
@@ -426,7 +426,7 @@ internal class HostClient(
       sendRequest(channel, params)
       sent = true
     } finally {
-      // Cancellation skips sendRequest's IOException path; without this close the host and Pi outlive the caller.
+      // Cancellation skips sendRequest's IOException path; without this close the host and the engine outlive the caller.
       if (!sent) channel.close()
     }
     return channel

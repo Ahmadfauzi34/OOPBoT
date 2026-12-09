@@ -5,7 +5,7 @@
 //! - Engine inti (`oopbot`) bertindak sebagai harness orkestrator yang agnostik.
 //! - Setiap fitur tingkat tinggi (Todo, Web Access, Background Process, Subagent)
 //!   diimplementasikan sebagai objek independen yang mengimplementasikan [`Plugin`].
-//! - Memungkinkan reverse engineering dan integrasi mudah dari ekstensi Pi-Agent
+//! - Memungkinkan reverse engineering dan integrasi mudah dari ekstensi agen
 //!   maupun plugin agen AI open source lainnya (AutoGPT, LangChain, CrewAI).
 
 pub mod background;

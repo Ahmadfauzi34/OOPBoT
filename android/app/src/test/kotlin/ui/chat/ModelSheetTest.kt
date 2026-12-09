@@ -90,7 +90,7 @@ class ModelSheetTest {
   }
 
   @Test
-  fun `acp models bypass pi enabledModels scope even before account status loads`() {
+  fun `acp models bypass engine enabledModels scope even before account status loads`() {
     val acpModels = listOf(
       model("acp:antigravity", "gemini-4-neon-high", "Gemini 4 Neon (High)").put("api", "acp"),
       model("acp:antigravity", "gemini-4-neon-low", "Gemini 4 Neon (Low)").put("api", "acp"),

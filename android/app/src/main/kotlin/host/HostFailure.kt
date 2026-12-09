@@ -94,7 +94,7 @@ internal sealed class HostFailure(
 
   /**
    * Termux was reinstalled, or swapped between its F-Droid and Play builds, after OOPBoT set it up. Either wipes
-   * Termux's home folder, so Pi, its sign-in and OOPBoT's setup there are gone.
+   * Termux's home folder, so the engine, its sign-in and OOPBoT's setup there are gone.
    */
   class TermuxChanged : HostFailure(Kind.TermuxChanged, R.string.host_failure_termux_changed)
 

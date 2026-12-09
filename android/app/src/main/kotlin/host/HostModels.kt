@@ -51,7 +51,7 @@ internal data class BackupInfo(
 internal data class Backups(val dir: String, val backups: List<BackupInfo>)
 
 /**
- * One Pi session file; times are epoch milliseconds. [cwdExists] is false once its workspace folder is gone.
+ * One engine session file; times are epoch milliseconds. [cwdExists] is false once its workspace folder is gone.
  * [subagents] counts the transcripts of the subagents the chat ran, which are kept, archived and deleted with it.
  */
 internal data class SessionInfo(
@@ -112,8 +112,8 @@ internal data class SubagentSession(
 }
 
 /**
- * A provider Pi ships that OOPBoT connects (`BUILTIN_PROVIDERS` in the host). [type] is the
- * configured credential type, `oauth` or `api_key`, if any. [models] are every model Pi offers for
+ * A provider the engine ships that OOPBoT connects (`BUILTIN_PROVIDERS` in the host). [type] is the
+ * configured credential type, `oauth` or `api_key`, if any. [models] are every model the engine offers for
  * it with `models.json` overrides applied; [extraIds] are the ones `models.json` adds. [enabled]
  * lists the ids settings.json `enabledModels` shows, or is null when that list is empty and every
  * model shows.
@@ -207,13 +207,13 @@ internal data class ProviderConfig(
  * not block; answer prompts later through [AuthReply].
  */
 internal interface LoginUi {
-  /** A Pi `AuthEvent`: `auth_url`, `device_code`, `info`, `progress`, … */
+  /** An engine `AuthEvent`: `auth_url`, `device_code`, `info`, `progress`, … */
   fun onEvent(event: JSONObject)
 
-  /** A Pi `AuthPrompt` (`type`, `message`, optional `placeholder` and `options`). */
+  /** An engine `AuthPrompt` (`type`, `message`, optional `placeholder` and `options`). */
   fun onPrompt(prompt: JSONObject, reply: AuthReply)
 
-  /** Pi no longer needs the prompt [id] (for example the browser redirect won the race). */
+  /** The engine no longer needs the prompt [id] (for example the browser redirect won the race). */
   fun onPromptDismiss(id: Long)
 }
 

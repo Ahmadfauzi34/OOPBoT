@@ -7,7 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Saves the chat picker's model and thinking level as Pi's defaults in `settings.json`, which new
+ * Saves the chat picker's model and thinking level as the engine's defaults in `settings.json`, which new
  * chats start with. Saves run one at a time in pick order, so the last pick is the one kept.
  */
 internal class ModelDefaults(private val hostClient: HostClient) {

@@ -1125,7 +1125,7 @@ fn build_numbered_diff(working_text: &str, sorted_edits: &[ResolvedEdit]) -> Dif
         }
     }
 
-    // 4. Format Pi-style lines (`" {no} {text}"`, `"-{no} {text}"`, `"+{no} {text}"`, `"     ..."`)
+    // 4. Format numbered diff lines (`" {no} {text}"`, `"-{no} {text}"`, `"+{no} {text}"`, `"     ..."`)
     //    with safe truncation at MAX_DIFF_BYTES.
     let max_line_no = render_lines
         .iter()

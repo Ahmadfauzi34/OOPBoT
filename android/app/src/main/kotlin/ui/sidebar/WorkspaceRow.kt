@@ -50,7 +50,7 @@ import app.oopbot.ui.theme.pathTextStyle
 import java.text.BreakIterator
 
 /**
- * A workspace's row: a letter tile in the workspace's colour (the simmering pot while Pi works in one of its chats),
+ * A workspace's row: a letter tile in the workspace's colour (the simmering pot while the engine works in one of its chats),
  * with a server badge for a remote workspace, its name over its host for a remote one and its [status], and its
  * actions and New chat. [names] names the folder [cwd], its host and its path. The row is outlined in cobalt while the
  * sidebar's pane shows one of its chats or tabs.
@@ -272,7 +272,7 @@ internal fun AddWorkspaceRow(onClick: () -> Unit, modifier: Modifier = Modifier)
 }
 
 /**
- * The workspace's letter on a wash of its colour, or a simmering pot while Pi works there, with a server badge on its
+ * The workspace's letter on a wash of its colour, or a simmering pot while the engine works there, with a server badge on its
  * corner for a [remote] workspace; the name and path beside it say the same, so TalkBack skips it.
  */
 @Composable

@@ -78,7 +78,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Browses folders the way Termux (and so Pi) sees them, on the phone or on a remote host chosen in the machine row,
+ * Browses folders the way Termux (and so the engine) sees them, on the phone or on a remote host chosen in the machine row,
  * through one `browse` host kept open while the pane is shown. [onChoose] gets the workspace folder for the current
  * folder: the folder itself on the phone, its stand-in for a remote one. A folder [isWorkspace] already accepts can't be
  * added again. The folder list takes whatever height the pane has, so short windows shrink the list, never the button.

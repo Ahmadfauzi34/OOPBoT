@@ -148,7 +148,7 @@ internal class ShellActions(private val graph: AppGraph) {
     if (graph.panes.itemIn(Pane.Primary) == null) openMostRecent()
   }
 
-  /** Renames [session] through its Pi process, starting one in the background if it is not open. */
+  /** Renames [session] through its engine process, starting one in the background if it is not open. */
   fun rename(session: SessionInfo, name: String) {
     graph.scope.launch {
       val process = try {
@@ -172,11 +172,11 @@ internal class ShellActions(private val graph: AppGraph) {
     }
   }
 
-  /** Whether the chat in session file [path] has a Pi run or background tasks going, which archiving it would stop. */
-  fun isWorking(path: String): Boolean = processFor(path)?.holdsPi?.value == true
+  /** Whether the chat in session file [path] has an engine run or background tasks going, which archiving it would stop. */
+  fun isWorking(path: String): Boolean = processFor(path)?.holdsEngine?.value == true
 
-  /** How many chats in the workspace [cwd] have a Pi run or background tasks going. */
-  fun workingIn(cwd: String): Int = processesIn(cwd).count { it.holdsPi.value }
+  /** How many chats in the workspace [cwd] have an engine run or background tasks going. */
+  fun workingIn(cwd: String): Int = processesIn(cwd).count { it.holdsEngine.value }
 
   /** Archives [session], stopping its run if one is going, and offers Undo. */
   fun archive(session: SessionInfo) {
@@ -201,7 +201,7 @@ internal class ShellActions(private val graph: AppGraph) {
 
   /**
    * While auto archive is on, archives the chats nobody touched for its days, other than those on screen or holding
-   * their Pi, and offers Undo. Judges each list of chats a refresh reads, never one kept from before, which can miss
+   * their engine, and offers Undo. Judges each list of chats a refresh reads, never one kept from before, which can miss
    * messages saved since; asks for one as the setting changes and every [AutoArchive.SWEEP_INTERVAL_MILLIS]. Runs
    * until cancelled.
    */
@@ -226,7 +226,7 @@ internal class ShellActions(private val graph: AppGraph) {
   private fun archiveStale(listed: List<SessionInfo>, days: Int) {
     val shown = registry.shown.value.values
     val kept = registry.processes.value.values
-      .filter { it.holdsPi.value || it in shown }
+      .filter { it.holdsEngine.value || it in shown }
       .mapNotNullTo(HashSet()) { it.sessionFile.value }
     val stale = sessionArchive.stale(listed, days, kept)
     if (stale.isEmpty()) return
@@ -239,7 +239,7 @@ internal class ShellActions(private val graph: AppGraph) {
   }
 
   /**
-   * Removes the workspace [cwd] from the sidebar, archives every chat in it, including ones open in Pi that have no
+   * Removes the workspace [cwd] from the sidebar, archives every chat in it, including ones open in the engine that have no
    * saved history yet, whose runs stop, and closes its tabs, whose shells end. A pane left with nothing shows the most
    * recent other chat, or closes split screen.
    */
@@ -247,7 +247,7 @@ internal class ShellActions(private val graph: AppGraph) {
 
   /**
    * [removeWorkspace] for several workspaces at once, such as a removed host's. Panes are refilled only once all are
-   * gone, so a pane never opens a chat of a workspace that is about to go, which would start its Pi only to stop it.
+   * gone, so a pane never opens a chat of a workspace that is about to go, which would start its engine only to stop it.
    */
   fun removeWorkspaces(cwds: Collection<String>) {
     val open = cwds.flatMap(::processesIn)
@@ -290,7 +290,7 @@ internal class ShellActions(private val graph: AppGraph) {
     registry.processes.value.values.filter { sameFolder(it.cwd, cwd) }
 
   /**
-   * Stops [processes]: a working run is aborted first so Pi saves what it has, then Pi ends. A chat among them in the
+   * Stops [processes]: a working run is aborted first so the engine saves what it has, then the engine ends. A chat among them in the
    * main pane is replaced by the most recent one that is not archived, in the workspace [replaceIn] when given; one in
    * the second pane is replaced by the most recent one in [replaceIn], or closes split screen when there is no
    * [replaceIn] or no slot for it.
@@ -304,7 +304,7 @@ internal class ShellActions(private val graph: AppGraph) {
           try {
             process.abort()
           } catch (_: RpcError) {
-            // Pi stopped on its own; closing it below is all that is left.
+            // The engine stopped on its own; closing it below is all that is left.
           }
         }
         registry.close(process)

@@ -89,7 +89,7 @@ internal class ChatSubagents(
   }
 
   companion object {
-    /** A chat with no Pi behind it, as an archived one: every call that never got a result was interrupted. */
+    /** A chat with no engine behind it, as an archived one: every call that never got a result was interrupted. */
     val None = ChatSubagents(emptyList(), SubagentAsker.Unknown, working = false)
   }
 }
@@ -171,8 +171,8 @@ internal sealed interface TranscriptSource {
   data class File(val path: String) : TranscriptSource
 
   /**
-   * Not known from the run or a result, as for a call Pi never finished: the host lists the chat's subagent files,
-   * and the one the chat saved at [parentPath] started with the call is it. Pi writes a transcript with the
+   * Not known from the run or a result, as for a call the engine never finished: the host lists the chat's subagent files,
+   * and the one the chat saved at [parentPath] started with the call is it. The engine writes a transcript with the
    * subagent's first reply, so none there means the subagent was cut off before it saved anything.
    */
   data class Lookup(val parentPath: String, val toolCallId: String) : TranscriptSource
@@ -180,7 +180,7 @@ internal sealed interface TranscriptSource {
   /** It hasn't started: it waits for one of the chat's parallel slots, or for its tool call's checks to let it. */
   data object Queued : TranscriptSource
 
-  /** It started, and its run names no file yet: the extension names one as soon as Pi creates the subagent. */
+  /** It started, and its run names no file yet: the extension names one as soon as the engine creates the subagent. */
   data object Starting : TranscriptSource
 
   /** It was stopped while queued, so it never ran. */
@@ -246,7 +246,7 @@ private fun runSource(run: SubagentRun): TranscriptSource {
 
     run.startedAt == null -> TranscriptSource.NeverStarted
 
-    // A run that failed before Pi saved anything has no file to name; its error says why.
+    // A run that failed before the engine saved anything has no file to name; its error says why.
     run.status == SubagentStatus.Failed && run.messages == 0 && run.error != null ->
       TranscriptSource.StartFailed(run.error)
 
@@ -283,7 +283,7 @@ internal fun transcriptStats(messages: JSONArray): TranscriptStats {
   for (message in messages.objects()) {
     message.optLong("timestamp").takeIf { it > 0 }?.let { timestamp ->
       if (first == null) first = timestamp
-      // A reply's timestamp is when it started; Pi times how long it took.
+      // A reply's timestamp is when it started; the engine times how long it took.
       last = timestamp + message.optLong("durationMs")
     }
     if (message.optString("role") == "assistant") {
@@ -296,7 +296,7 @@ internal fun transcriptStats(messages: JSONArray): TranscriptStats {
 
 /**
  * A subagent's [messages] as its open screen has read them: every message an earlier read had, then the ones new
- * since, so a compaction, after which Pi's context starts at its summary, leaves the rows the screen showed in place.
+ * since, so a compaction, after which the engine's context starts at its summary, leaves the rows the screen showed in place.
  */
 internal class TranscriptHistory(val messages: List<JSONObject>) {
   /**
@@ -309,7 +309,7 @@ internal class TranscriptHistory(val messages: List<JSONObject>) {
   }
 
   /**
-   * The history once a read gives [read]. Without a compaction, Pi's context is the whole transcript. With one, the
+   * The history once a read gives [read]. Without a compaction, the engine's context is the whole transcript. With one, the
    * messages it kept are already here, before the place it happened, as in the live chat; only the unseen ones join.
    */
   fun after(read: JSONArray): TranscriptHistory {
@@ -326,7 +326,7 @@ internal class TranscriptHistory(val messages: List<JSONObject>) {
 }
 
 /**
- * The index of the compaction summary Pi's context starts with, after the system prompt it may carry over; null when
+ * The index of the compaction summary the engine's context starts with, after the system prompt it may carry over; null when
  * it starts with no summary.
  */
 private fun List<JSONObject>.leadingSummary(): Int? {
@@ -334,6 +334,6 @@ private fun List<JSONObject>.leadingSummary(): Int? {
   return index.takeIf { this[it].optString("role") == "compactionSummary" }
 }
 
-/** What tells a message from the others when read again: Pi times each, and parallel tool results by their call. */
+/** What tells a message from the others when read again: the engine times each, and parallel tool results by their call. */
 private val JSONObject.identity: String
   get() = "${optString("role")}/${optLong("timestamp")}/${optString("toolCallId")}"

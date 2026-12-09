@@ -166,13 +166,13 @@ internal class Preferences internal constructor(
   /** Whether the Changes tab's Commits section is folded; Paseo starts it folded. */
   val commitsCollapsed: StateFlow<Boolean> = commitsCollapsedState.asStateFlow()
 
-  /** How many chats may have Pi running at once, within [AgentPoolControl.RUNNING_LIMITS]. */
+  /** How many chats may have the engine running at once, within [AgentPoolControl.RUNNING_LIMITS]. */
   val maxRunningChats: StateFlow<Int> = maxRunningChatsState.asStateFlow()
 
   /** Whether chats that finish or wait on a dialog off screen show in the pill under the header bar. */
   val inAppNotifications: StateFlow<Boolean> = inAppNotificationsState.asStateFlow()
 
-  /** How long a chat that is neither working nor shown keeps its Pi. */
+  /** How long a chat that is neither working nor shown keeps its engine. */
   val idleStop: StateFlow<IdleStop> = idleStopState.asStateFlow()
 
   /** Whether OOPBoT stays alive in low-power Standby mode (no wake lock) when idle. */
@@ -181,10 +181,10 @@ internal class Preferences internal constructor(
   /** Whether scheduled jobs opt into exact Android alarms when `SCHEDULE_EXACT_ALARM` is granted; defaults off. */
   val exactScheduleAlarms: StateFlow<Boolean> = exactScheduleAlarmsState.asStateFlow()
 
-  /** The extensions OOPBoT bundles that the user turned off, by [BundledExtension.id]; a chat's next Pi leaves them out. */
+  /** The extensions OOPBoT bundles that the user turned off, by [BundledExtension.id]; a chat's next engine leaves them out. */
   val disabledExtensions: StateFlow<Set<String>> = disabledExtensionsState.asStateFlow()
 
-  /** Whether OOPBoT offers on-device models to Pi; off until the user turns the experiment on. */
+  /** Whether OOPBoT offers on-device models to the engine; off until the user turns the experiment on. */
   val localModelsEnabled: StateFlow<Boolean> = localModelsEnabledState.asStateFlow()
 
   /**

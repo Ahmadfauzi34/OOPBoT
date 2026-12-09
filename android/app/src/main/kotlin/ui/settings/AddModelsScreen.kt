@@ -44,7 +44,7 @@ import app.oopbot.ui.theme.oopbotColors
 import kotlinx.coroutines.launch
 
 /**
- * Lists the provider's custom models, then what the endpoint, the provider or Pi offers, narrowed by a search; tapping
+ * Lists the provider's custom models, then what the endpoint, the provider or the engine offers, narrowed by a search; tapping
  * a model adds it to the provider or takes it off again. A search that isn't a listed model's id offers to add it as a
  * custom model.
  */
