@@ -15,12 +15,17 @@ use serde_json::{json, Value};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Batas default dan maksimum timeout dialog `ask_user` (detik).
 pub const DEFAULT_ASK_TIMEOUT_SECS: u64 = 120;
 pub const MAX_ASK_TIMEOUT_SECS: u64 = 600;
 const MAX_NOTIFY_MESSAGE_BYTES: usize = 2000;
 const MAX_ASK_OPTIONS: usize = 20;
+/// Batas dialog `ask_user` berturut-turut tanpa jawaban sebelum rem aktif (L5).
+const MAX_CONSECUTIVE_UNANSWERED_ASKS: u32 = 3;
+/// Jeda pendinginan (detik) setelah rem aktif sebelum dialog baru diizinkan (L5).
+const UNANSWERED_ASK_COOLDOWN_SECS: u64 = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiDialogKind {
@@ -56,6 +61,9 @@ pub type AskCallback = Arc<
 struct InteractState {
     notify_cb: Mutex<Option<NotifyCallback>>,
     ask_cb: Mutex<Option<AskCallback>>,
+    /// Hitungan dialog `ask_user` berturut-turut yang berakhir tanpa jawaban
+    /// (`timeout` / `cancelled`) + waktu tanpa-jawaban terakhir — rem L5.
+    consecutive_unanswered: Mutex<(u32, Option<Instant>)>,
 }
 
 impl InteractState {
@@ -88,6 +96,45 @@ impl InteractState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Sisa detik pendinginan bila rem pengulangan aktif (`None` bila tidak).
+    /// Rem aktif setelah `MAX_CONSECUTIVE_UNANSWERED_ASKS` dialog berturut-turut
+    /// tanpa jawaban; hitungan kedaluwarsa sendiri setelah masa pendinginan.
+    fn ask_throttle_remaining_secs(&self) -> Option<u64> {
+        let (count, last) = *self
+            .consecutive_unanswered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if count < MAX_CONSECUTIVE_UNANSWERED_ASKS {
+            return None;
+        }
+        let elapsed = last.map(|at| at.elapsed()).unwrap_or(Duration::MAX);
+        let cooldown = Duration::from_secs(UNANSWERED_ASK_COOLDOWN_SECS);
+        if elapsed >= cooldown {
+            return None;
+        }
+        Some(cooldown.saturating_sub(elapsed).as_secs().max(1))
+    }
+
+    /// Catat hasil satu dialog: jawaban me-reset hitungan, `timeout` /
+    /// `cancelled` menaikkan. Hitungan yang sudah lewat masa pendinginan
+    /// kedaluwarsa dulu sebelum dihitung.
+    fn record_ask_outcome(&self, answered: bool) {
+        let mut guard = self
+            .consecutive_unanswered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if answered {
+            *guard = (0, None);
+            return;
+        }
+        let cooldown = Duration::from_secs(UNANSWERED_ASK_COOLDOWN_SECS);
+        if guard.1.map(|at| at.elapsed() >= cooldown).unwrap_or(false) {
+            guard.0 = 0;
+        }
+        guard.0 = guard.0.saturating_add(1);
+        guard.1 = Some(Instant::now());
     }
 }
 
@@ -170,6 +217,106 @@ fn optional_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, Strin
         .ok_or_else(|| format!("argumen '{}' harus berupa string", key))
 }
 
+/// Parse + validasi `options` untuk `ask_user` (dipakai `preview` dan `execute`).
+fn parse_ask_options(args: &Value) -> Result<Option<Vec<String>>, String> {
+    if args["options"].is_null() {
+        return Ok(None);
+    }
+    let arr = args["options"]
+        .as_array()
+        .ok_or_else(|| "argumen 'options' harus berupa array string".to_string())?;
+    if arr.len() > MAX_ASK_OPTIONS {
+        return Err(format!(
+            "Jumlah 'options' maksimal {} item",
+            MAX_ASK_OPTIONS
+        ));
+    }
+    let mut list = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let s = item
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                format!("Elemen 'options[{}]' harus berupa string non-kosong", idx)
+            })?;
+        list.push(s.to_string());
+    }
+    Ok(Some(list))
+}
+
+/// Tentukan kind dialog dari argumen — SATU jalur untuk `preview` dan `execute`
+/// (N1). `kind` eksplisit yang valid menang; tanpa `kind`, `options` yang ada
+/// berarti `select`, selainnya `input`. `select` tanpa `options` (atau dengan
+/// `options` kosong) ditolak di sini, bukan di ujung `execute`.
+fn resolve_ask_kind(args: &Value, options: &Option<Vec<String>>) -> Result<&'static str, String> {
+    let explicit_kind = optional_str(args, "kind")?.map(|s| s.trim().to_ascii_lowercase());
+    match explicit_kind.as_deref() {
+        Some("confirm") => Ok("confirm"),
+        Some("input") => Ok("input"),
+        Some("editor") => Ok("editor"),
+        Some("select") => match options {
+            Some(opts) if !opts.is_empty() => Ok("select"),
+            Some(_) => Err("argumen 'options' minimal berisi 1 pilihan".to_string()),
+            None => Err("argumen 'options' wajib diisi untuk dialog kind 'select'".to_string()),
+        },
+        Some(other) => Err(format!(
+            "Nilai 'kind' tidak valid: '{}' (gunakan 'confirm', 'select', 'input', atau 'editor')",
+            other
+        )),
+        None => match options {
+            Some(opts) if !opts.is_empty() => Ok("select"),
+            Some(_) => Err("argumen 'options' minimal berisi 1 pilihan".to_string()),
+            None => Ok("input"),
+        },
+    }
+}
+
+/// Tolak argumen yang diberikan untuk kind dialog lain (L3). Sebelumnya
+/// argumen semacam itu divalidasi lalu dibuang diam-diam; kini model mendapat
+/// pesan jelas bahwa argumennya tidak dipakai.
+fn reject_mismatched_kind_args(
+    args: &Value,
+    kind_name: &str,
+    options: &Option<Vec<String>>,
+) -> Result<(), String> {
+    if options.is_some() && kind_name != "select" {
+        return Err(format!(
+            "argumen 'options' hanya berlaku untuk dialog kind 'select' (kind saat ini '{}')",
+            kind_name
+        ));
+    }
+    if optional_str(args, "message")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some()
+        && kind_name != "confirm"
+    {
+        return Err(format!(
+            "argumen 'message' hanya berlaku untuk dialog kind 'confirm' (kind saat ini '{}')",
+            kind_name
+        ));
+    }
+    if optional_str(args, "placeholder")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some()
+        && kind_name != "input"
+    {
+        return Err(format!(
+            "argumen 'placeholder' hanya berlaku untuk dialog kind 'input' (kind saat ini '{}')",
+            kind_name
+        ));
+    }
+    if optional_str(args, "prefill")?.is_some() && kind_name != "editor" {
+        return Err(format!(
+            "argumen 'prefill' hanya berlaku untuk dialog kind 'editor' (kind saat ini '{}')",
+            kind_name
+        ));
+    }
+    Ok(())
+}
+
 pub struct NotifyUserTool {
     state: Arc<InteractState>,
 }
@@ -231,11 +378,15 @@ impl Tool for NotifyUserTool {
         };
 
         let message = truncate(raw_msg, MAX_NOTIFY_MESSAGE_BYTES);
-        let delivered = self.state.emit_notify(level, &message);
+        // `emit_notify` hanya tahu callback terdaftar atau tidak — callback
+        // tidak mengembalikan keberhasilan tulis (L2). Nama field dibuat jujur
+        // soal itu; perbaikan penuh (callback mengembalikan hasil tulis)
+        // butuh perubahan kontrak di `runtime.rs`, di luar file ini.
+        let handler_registered = self.state.emit_notify(level, &message);
 
         Ok(json!({
             "status": "sent",
-            "delivered": delivered,
+            "handler_registered": handler_registered,
             "level": level,
             "message": message
         }))
@@ -288,7 +439,7 @@ impl Tool for AskUserTool {
                 },
                 "timeout_secs": {
                     "type": "integer",
-                    "description": "How long to wait for the user's response in seconds (default 120, max 600)."
+                    "description": "How long to wait for the user's response in seconds (default 120, max 600). The effective value is echoed in the result as `timeout_secs`."
                 }
             },
             "required": ["title"]
@@ -296,15 +447,17 @@ impl Tool for AskUserTool {
     }
 
     fn preview(&self, args: &Value) -> String {
-        let kind = args["kind"].as_str().unwrap_or_else(|| {
-            if args["options"].is_array() {
-                "select"
-            } else {
-                "input"
-            }
-        });
         let title = truncate(args["title"].as_str().unwrap_or(""), 60);
-        format!("ask_user ({}): {}", kind, title)
+        // Jalur validasi kind yang sama dengan `execute` (N1): preview tidak
+        // boleh menjanjikan dialog yang `execute` akan tolak.
+        let resolved = parse_ask_options(args).and_then(|options| {
+            resolve_ask_kind(args, &options)
+                .and_then(|kind| reject_mismatched_kind_args(args, kind, &options).map(|_| kind))
+        });
+        match resolved {
+            Ok(kind) => format!("ask_user ({}): {}", kind, title),
+            Err(err) => format!("ask_user (invalid: {})", err),
+        }
     }
 
     async fn execute(&self, args: &Value) -> Result<Value, String> {
@@ -317,52 +470,9 @@ impl Tool for AskUserTool {
             .take(240)
             .collect::<String>();
 
-        let options: Option<Vec<String>> = if args["options"].is_null() {
-            None
-        } else {
-            let arr = args["options"]
-                .as_array()
-                .ok_or_else(|| "argumen 'options' harus berupa array string".to_string())?;
-            if arr.len() > MAX_ASK_OPTIONS {
-                return Err(format!(
-                    "Jumlah 'options' maksimal {} item",
-                    MAX_ASK_OPTIONS
-                ));
-            }
-            let mut list = Vec::with_capacity(arr.len());
-            for (idx, item) in arr.iter().enumerate() {
-                let s = item
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| {
-                        format!("Elemen 'options[{}]' harus berupa string non-kosong", idx)
-                    })?;
-                list.push(s.to_string());
-            }
-            Some(list)
-        };
-
-        let explicit_kind = optional_str(args, "kind")?.map(|s| s.trim().to_ascii_lowercase());
-        let kind_name = match explicit_kind.as_deref() {
-            Some("confirm") => "confirm",
-            Some("select") => "select",
-            Some("input") => "input",
-            Some("editor") => "editor",
-            Some(other) => {
-                return Err(format!(
-                    "Nilai 'kind' tidak valid: '{}' (gunakan 'confirm', 'select', 'input', atau 'editor')",
-                    other
-                ))
-            }
-            None => {
-                if options.is_some() {
-                    "select"
-                } else {
-                    "input"
-                }
-            }
-        };
+        let options = parse_ask_options(args)?;
+        let kind_name = resolve_ask_kind(args, &options)?;
+        reject_mismatched_kind_args(args, kind_name, &options)?;
 
         let timeout_secs = if args["timeout_secs"].is_null() {
             DEFAULT_ASK_TIMEOUT_SECS
@@ -411,32 +521,48 @@ impl Tool for AskUserTool {
             "Dialog interaktif UI ('ask_user') tidak tersedia pada mode runtime ini".to_string()
         })?;
 
+        // Rem pengulangan (L5): dialog yang sama diulang tanpa jawaban.
+        if let Some(remaining) = self.state.ask_throttle_remaining_secs() {
+            return Err(format!(
+                "Dialog 'ask_user' ditolak sementara: {} dialog berturut-turut berakhir tanpa jawaban (timeout/dibatalkan); coba lagi dalam sekitar {} detik",
+                MAX_CONSECUTIVE_UNANSWERED_ASKS, remaining
+            ));
+        }
+
         let answer = handler(UiDialogRequest {
             title,
             kind,
             timeout_secs,
         })
         .await?;
+        self.state.record_ask_outcome(!matches!(
+            answer,
+            UiDialogAnswer::TimedOut | UiDialogAnswer::Cancelled
+        ));
 
         Ok(match answer {
             UiDialogAnswer::Confirmed(confirmed) => json!({
                 "status": "answered",
                 "kind": kind_name,
+                "timeout_secs": timeout_secs,
                 "confirmed": confirmed
             }),
             UiDialogAnswer::Value(value) => json!({
                 "status": "answered",
                 "kind": kind_name,
+                "timeout_secs": timeout_secs,
                 "value": value
             }),
             UiDialogAnswer::Cancelled => json!({
                 "status": "cancelled",
                 "kind": kind_name,
+                "timeout_secs": timeout_secs,
                 "cancelled": true
             }),
             UiDialogAnswer::TimedOut => json!({
                 "status": "timeout",
                 "kind": kind_name,
+                "timeout_secs": timeout_secs,
                 "timed_out": true
             }),
         })
@@ -447,6 +573,7 @@ impl Tool for AskUserTool {
 mod tests {
     use super::*;
     use std::sync::Mutex as StdMutex;
+    use std::time::{Duration, Instant};
 
     fn setup_interact() -> (InteractPlugin, ToolRegistry) {
         let plugin = InteractPlugin::new();
@@ -488,7 +615,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res["status"], "sent");
-        assert_eq!(res["delivered"], true);
+        assert_eq!(res["handler_registered"], true);
         assert_eq!(res["level"], "warning");
         assert_eq!(
             captured.lock().unwrap().as_slice(),
@@ -574,5 +701,213 @@ mod tests {
             .unwrap();
         assert_eq!(ed["status"], "cancelled");
         assert_eq!(ed["cancelled"], true);
+    }
+
+    #[tokio::test]
+    async fn notify_user_reports_handler_registered_not_delivery() {
+        let (plugin, reg) = setup_interact();
+        let tool = reg.get("notify_user").unwrap();
+
+        // Tanpa handler: tidak ada yang bisa menerima — field jujur soal itu.
+        let res = tool.execute(&json!({ "message": "halo" })).await.unwrap();
+        assert_eq!(res["status"], "sent");
+        assert_eq!(res["handler_registered"], false);
+        assert!(res.get("delivered").is_none());
+
+        plugin.set_notify_handler(Arc::new(|_, _| {}));
+        let res = tool.execute(&json!({ "message": "halo" })).await.unwrap();
+        assert_eq!(res["handler_registered"], true);
+        assert!(res.get("delivered").is_none());
+    }
+
+    #[tokio::test]
+    async fn ask_user_rejects_args_for_other_kinds() {
+        let (plugin, reg) = setup_interact();
+        let tool = reg.get("ask_user").unwrap();
+        plugin.set_ask_handler(Arc::new(move |req| {
+            Box::pin(async move {
+                match req.kind {
+                    UiDialogKind::Confirm { .. } => Ok(UiDialogAnswer::Confirmed(true)),
+                    UiDialogKind::Select { .. } => Ok(UiDialogAnswer::Value("v".into())),
+                    UiDialogKind::Input { .. } => Ok(UiDialogAnswer::Value("v".into())),
+                    UiDialogKind::Editor { .. } => Ok(UiDialogAnswer::Cancelled),
+                }
+            })
+        }));
+
+        // Argumen milik kind lain kini ditolak dengan pesan jelas, bukan dibuang.
+        for args in [
+            json!({ "title": "T?", "kind": "confirm", "options": ["a"] }),
+            json!({ "title": "T?", "kind": "confirm", "placeholder": "x" }),
+            json!({ "title": "T?", "kind": "confirm", "prefill": "x" }),
+            json!({ "title": "T?", "kind": "select", "options": ["a"], "message": "m" }),
+            json!({ "title": "T?", "kind": "select", "options": ["a"], "placeholder": "x" }),
+            json!({ "title": "T?", "kind": "input", "options": ["a"] }),
+            json!({ "title": "T?", "kind": "input", "prefill": "x" }),
+            json!({ "title": "T?", "kind": "editor", "options": ["a"] }),
+            json!({ "title": "T?", "kind": "editor", "message": "m" }),
+        ] {
+            let err = tool.execute(&args).await.unwrap_err();
+            assert!(err.contains("hanya berlaku untuk"), "{}", err);
+        }
+
+        // Argumen null / string kosong tetap dianggap tidak diberikan.
+        assert!(tool
+            .execute(&json!({ "title": "T?", "kind": "confirm", "options": null }))
+            .await
+            .is_ok());
+        assert!(tool
+            .execute(&json!({ "title": "T?", "kind": "input", "message": "   " }))
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn ask_user_echoes_effective_timeout() {
+        let (plugin, reg) = setup_interact();
+        let tool = reg.get("ask_user").unwrap();
+        plugin.set_ask_handler(Arc::new(move |req| {
+            Box::pin(async move {
+                assert!(req.timeout_secs <= MAX_ASK_TIMEOUT_SECS);
+                Ok(UiDialogAnswer::Value("v".into()))
+            })
+        }));
+
+        // Clamp 3600 -> 600 digemakan di hasil, bukan diam-diam.
+        let res = tool
+            .execute(&json!({
+                "title": "T?",
+                "options": ["a", "b"],
+                "timeout_secs": 3600
+            }))
+            .await
+            .unwrap();
+        assert_eq!(res["timeout_secs"], 600);
+
+        // Default 120 ikut digemakan.
+        let res = tool
+            .execute(&json!({ "title": "T?", "options": ["a", "b"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["timeout_secs"], 120);
+
+        // Nilai dalam batas digemakan apa adanya.
+        let res = tool
+            .execute(&json!({ "title": "T?", "options": ["a", "b"], "timeout_secs": 30 }))
+            .await
+            .unwrap();
+        assert_eq!(res["timeout_secs"], 30);
+    }
+
+    #[tokio::test]
+    async fn ask_user_throttles_after_repeated_unanswered_dialogs() {
+        let (plugin, reg) = setup_interact();
+        let tool = reg.get("ask_user").unwrap();
+
+        // 0 = timeout, 1 = dijawab, 2 = dibatalkan.
+        let mode = Arc::new(StdMutex::new(0u8));
+        let mode_clone = Arc::clone(&mode);
+        plugin.set_ask_handler(Arc::new(move |_| {
+            let m = *mode_clone.lock().unwrap();
+            Box::pin(async move {
+                match m {
+                    1 => Ok(UiDialogAnswer::Value("ok".into())),
+                    2 => Ok(UiDialogAnswer::Cancelled),
+                    _ => Ok(UiDialogAnswer::TimedOut),
+                }
+            })
+        }));
+
+        // Tiga timeout berturut-turut masih diizinkan ...
+        for _ in 0..3 {
+            let res = tool
+                .execute(&json!({ "title": "T?", "options": ["a"] }))
+                .await
+                .unwrap();
+            assert_eq!(res["status"], "timeout");
+        }
+        // ... yang keempat ditolak tanpa membuka dialog baru.
+        let err = tool
+            .execute(&json!({ "title": "T?", "options": ["a"] }))
+            .await
+            .unwrap_err();
+        assert!(err.contains("ditolak sementara"), "{}", err);
+
+        // Setelah masa pendinginan lewat, rem lepas sendiri.
+        {
+            let mut guard = plugin
+                .state
+                .consecutive_unanswered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.1 = Some(Instant::now() - Duration::from_secs(UNANSWERED_ASK_COOLDOWN_SECS + 1));
+        }
+        // Satu jawaban me-reset hitungan; timeout + batal ikut dihitung.
+        *mode.lock().unwrap() = 1;
+        let res = tool
+            .execute(&json!({ "title": "T?", "options": ["a"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "answered");
+        *mode.lock().unwrap() = 0;
+        let res = tool
+            .execute(&json!({ "title": "T?", "options": ["a"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+        *mode.lock().unwrap() = 2;
+        let res = tool
+            .execute(&json!({ "title": "T?", "options": ["a"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "cancelled");
+        *mode.lock().unwrap() = 0;
+        let res = tool
+            .execute(&json!({ "title": "T?", "options": ["a"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+        let err = tool
+            .execute(&json!({ "title": "T?", "options": ["a"] }))
+            .await
+            .unwrap_err();
+        assert!(err.contains("ditolak sementara"), "{}", err);
+    }
+
+    #[tokio::test]
+    async fn ask_user_preview_matches_execute_kind() {
+        let (_plugin, reg) = setup_interact();
+        let tool = reg.get("ask_user").unwrap();
+
+        // kind select tanpa options: preview tidak lagi menjanjikan dialog
+        // yang execute akan tolak.
+        let preview = tool.preview(&json!({ "title": "Pilih?", "kind": "select" }));
+        assert!(preview.contains("invalid"), "{}", preview);
+
+        // kind valid + argumen cocok: preview dan execute sepakat.
+        let preview = tool.preview(&json!({
+            "title": "Pilih?",
+            "kind": "select",
+            "options": ["a", "b"]
+        }));
+        assert!(preview.starts_with("ask_user (select):"), "{}", preview);
+
+        // kind tak dikenal: preview jujur soal penolakan execute.
+        let preview = tool.preview(&json!({ "title": "T?", "kind": "bogus" }));
+        assert!(preview.contains("invalid"), "{}", preview);
+
+        // Argumen milik kind lain: preview ikut menolak seperti execute.
+        let preview = tool.preview(&json!({
+            "title": "T?",
+            "kind": "confirm",
+            "options": ["a"]
+        }));
+        assert!(preview.contains("invalid"), "{}", preview);
+
+        // Inferensi tanpa kind eksplisit tetap sama di kedua jalur.
+        let preview = tool.preview(&json!({ "title": "T?", "options": ["a"] }));
+        assert!(preview.starts_with("ask_user (select):"), "{}", preview);
+        let preview = tool.preview(&json!({ "title": "T?" }));
+        assert!(preview.starts_with("ask_user (input):"), "{}", preview);
     }
 }
