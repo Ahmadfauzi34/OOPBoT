@@ -75,7 +75,7 @@ internal class ChatView {
 
   /**
    * The unsent steer for the subagent the chat's `subagent` call [toolCallId] started. Keyed by the call rather than
-   * the run's id, which a restarted Pi counts again from the first.
+   * the run's id, which a restarted engine counts again from the first.
    */
   fun steerDraft(toolCallId: String): TextFieldState = steerDrafts.getOrPut(toolCallId) { TextFieldState() }
 

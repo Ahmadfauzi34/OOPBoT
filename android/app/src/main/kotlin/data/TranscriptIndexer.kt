@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Extracts compact searchable plaintext from Pi `messages` JSON arrays (skipping base64 images and `<skill>` wrappers)
+ * Extracts compact searchable plaintext from the engine `messages` JSON arrays (skipping base64 images and `<skill>` wrappers)
  * and turns user queries into safe SQLite FTS4 `MATCH` prefix queries.
  */
 internal object TranscriptIndexer {

@@ -67,7 +67,7 @@ private class Pick(val model: JSONObject? = null, val level: String? = null)
 
 /**
  * The composer's model picker: a search field (starting at [initialQuery]) over the models grouped by provider, and
- * under them, for a reasoning [model], the thinking levels Pi offers for it with [thinkingLevel] picked.
+ * under them, for a reasoning [model], the thinking levels the engine offers for it with [thinkingLevel] picked.
  */
 @Composable
 internal fun ModelSheet(
@@ -85,13 +85,13 @@ internal fun ModelSheet(
   val refreshError by accounts.refreshError.collectAsStateWithLifecycle()
   LaunchedEffect(controller) { models = controller.query { availableModels() }.orEmpty() }
   LaunchedEffect(accounts) { accounts.refresh() }
-  // Pi's RPC lists every model with credentials; settings.json `enabledModels` picks the ones shown.
-  // External ACP engines manage their own catalog and don't wait on Pi account scope.
+  // The engine's RPC lists every model with credentials; settings.json `enabledModels` picks the ones shown.
+  // External ACP engines manage their own catalog and don't wait on the engine account scope.
   val scoped = remember(models, status, refreshError) {
     filterScopedModels(models, status?.scope, status != null || refreshError != null)
   }
   OopbotSheet(onDismissRequest = onDismiss, maxHeightFraction = PICKER_MAX_HEIGHT) { dismiss ->
-    // The sheet shows the pick at once and switches Pi once it has slid away, so Pi's answer can't reshape it on the
+    // The sheet shows the pick at once and switches the engine once it has slid away, so the engine's answer can't reshape it on the
     // way; other taps meanwhile are ignored. A finger that catches the sheet keeps it open to pick again.
     fun pickAndClose(picked: Pick, switch: () -> Unit) {
       if (pick != null) return
@@ -116,13 +116,13 @@ internal fun ModelSheet(
 }
 
 /**
- * The reasoning-effort levels Pi offers for [model], as pills of one width with [current] filled in cobalt. As many
+ * The reasoning-effort levels the engine offers for [model], as pills of one width with [current] filled in cobalt. As many
  * share a row as fit the widest name, so on a narrow screen or a large font they wrap instead of cutting it.
  */
 @Composable
 private fun ThinkingLevels(controller: ChatController, model: JSONObject?, current: String?, onPick: (String) -> Unit) {
   var levels by remember { mutableStateOf<List<String>?>(null) }
-  // Pi clamps the available levels to the model, so they reload whenever it changes.
+  // The engine clamps the available levels to the model, so they reload whenever it changes.
   LaunchedEffect(controller, model) { levels = controller.query { availableThinkingLevels() }.orEmpty() }
   val colors = oopbotColors
   SectionLabel(stringResource(R.string.chat_reasoning))

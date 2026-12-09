@@ -5,7 +5,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * The parts of an OpenAI Chat Completions request that LiteRT-LM can act on, in a form that compares by value: Pi
+ * The parts of an OpenAI Chat Completions request that LiteRT-LM can act on, in a form that compares by value: the engine
  * resends the whole history on every request, and [planTurn] decides by comparing it with what the live conversation
  * has already seen whether the model's cache still holds it.
  */

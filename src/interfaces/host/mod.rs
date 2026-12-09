@@ -189,7 +189,7 @@ pub async fn run_host_mode(mode: &str, port: u16) -> Result<(), BoxError> {
                 "type": "oopbot_result",
                 "ok": false,
                 "code": "unsupported",
-                "error": "Native OOPBoT engine does not run npm/pi package installs.",
+                "error": "Native OOPBoT engine does not run npm package installs.",
                 "data": {}
             });
             writeln!(writer, "{}", serde_json::to_string(&result)?)?;

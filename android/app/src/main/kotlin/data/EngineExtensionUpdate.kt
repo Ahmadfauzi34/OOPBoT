@@ -12,10 +12,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /** How the last update of OOPBoT's extensions ended; [Failed.message] is null when the host gave no reason. */
-internal sealed interface PiExtensionUpdateOutcome {
-  data object Updated : PiExtensionUpdateOutcome
+internal sealed interface EngineExtensionUpdateOutcome {
+  data object Updated : EngineExtensionUpdateOutcome
 
-  data class Failed(val message: String?) : PiExtensionUpdateOutcome
+  data class Failed(val message: String?) : EngineExtensionUpdateOutcome
 }
 
 /**
@@ -25,7 +25,7 @@ internal sealed interface PiExtensionUpdateOutcome {
  * host may have updated some packages before it stopped, and chats that couldn't start during the update start then.
  * Main thread only.
  */
-internal class PiExtensionUpdate(
+internal class EngineExtensionUpdate(
   private val hostClient: HostClient,
   private val registry: AgentPoolControl,
   private val keepAlive: KeepAliveHandle,
@@ -34,7 +34,7 @@ internal class PiExtensionUpdate(
 ) {
   private val runningState = MutableStateFlow(false)
   private val progressState = MutableStateFlow<String?>(null)
-  private val outcomeState = MutableStateFlow<PiExtensionUpdateOutcome?>(null)
+  private val outcomeState = MutableStateFlow<EngineExtensionUpdateOutcome?>(null)
 
   val running: StateFlow<Boolean> = runningState.asStateFlow()
 
@@ -42,7 +42,7 @@ internal class PiExtensionUpdate(
   val progress: StateFlow<String?> = progressState.asStateFlow()
 
   /** How the last update ended, until [acknowledge]. */
-  val outcome: StateFlow<PiExtensionUpdateOutcome?> = outcomeState.asStateFlow()
+  val outcome: StateFlow<EngineExtensionUpdateOutcome?> = outcomeState.asStateFlow()
 
   fun start() {
     if (runningState.value) return
@@ -55,13 +55,13 @@ internal class PiExtensionUpdate(
         keepAlive.acquire("updating extensions").use {
           hostClient.updateExtensions { progress -> progressState.value = progress }
         }
-        PiExtensionUpdateOutcome.Updated
+        EngineExtensionUpdateOutcome.Updated
       } catch (failure: IOException) {
-        PiExtensionUpdateOutcome.Failed(failure.message)
+        EngineExtensionUpdateOutcome.Failed(failure.message)
       } catch (rejected: HostRejected) {
         // Busy: a backup or restore holds the configuration, so nothing changed and chats can't start until it's done.
         updateRan = rejected.code != CONFIG_BUSY
-        PiExtensionUpdateOutcome.Failed(rejected.error)
+        EngineExtensionUpdateOutcome.Failed(rejected.error)
       } finally {
         runningState.value = false
         progressState.value = null

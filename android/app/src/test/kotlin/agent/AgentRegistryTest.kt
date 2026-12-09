@@ -35,9 +35,15 @@ class AgentRegistryTest {
     val backgroundTasks = MutableStateFlow(0)
 
     // Unconfined, so it follows busy and backgroundTasks as soon as a test sets them, like AgentProcess's.
-    override val holdsPi: StateFlow<Boolean> = combine(busy, backgroundTasks) { working, tasks -> working || tasks > 0 }
-      .releasedAfter(holdGraceMillis)
-      .stateIn(CoroutineScope(Dispatchers.Unconfined), SharingStarted.Eagerly, false)
+    override val holdsEngine: StateFlow<Boolean> =
+      combine(
+        busy,
+        backgroundTasks,
+      ) { working, tasks ->
+        working || tasks > 0
+      }
+        .releasedAfter(holdGraceMillis)
+        .stateIn(CoroutineScope(Dispatchers.Unconfined), SharingStarted.Eagerly, false)
 
     override val waitingOnBackground: StateFlow<Boolean> = backgroundTasks.map { it > 0 }
       .releasedAfter(holdGraceMillis)
@@ -86,7 +92,7 @@ class AgentRegistryTest {
   private val maxRunning = MutableStateFlow(MAX_RUNNING)
   private val idleParkMillis = MutableStateFlow(IdleStop.Default.millis)
 
-  /** The [ManagedProcess.holdsPi] grace of the processes a test opens; none, unless the test is about it. */
+  /** The [ManagedProcess.holdsEngine] grace of the processes a test opens; none, unless the test is about it. */
   private var holdGraceMillis = 0L
 
   @Test
@@ -394,9 +400,9 @@ class AgentRegistryTest {
     assertEquals(2, registry.processes.value.size)
   }
 
-  // A task's result reaches the app on OOPBoT's channel just before the run it wakes reaches it in Pi's events.
+  // A task's result reaches the app on OOPBoT's channel just before the run it wakes reaches it in the engine's events.
   @Test
-  fun aHiddenChatOverALoweredLimitKeepsItsPiFromATaskEndingToTheRunItWakes() = registryTest { registry ->
+  fun aHiddenChatOverALoweredLimitKeepsItsEngineFromATaskEndingToTheRunItWakes() = registryTest { registry ->
     holdGraceMillis = 200
     val waiting = registry.open(CWD, "/s/waiting.jsonl")
     List(2) { registry.open(CWD, "/s/$it.jsonl") }.forEach { it.busy.value = true }
@@ -600,7 +606,7 @@ class AgentRegistryTest {
   }
 
   @Test
-  fun stopAllEndsEveryPiAndRestartShownBringsBackOnlyTheChatsOnScreen() = registryTest { registry ->
+  fun stopAllEndsEveryEngineAndRestartShownBringsBackOnlyTheChatsOnScreen() = registryTest { registry ->
     val shownWorker = registry.open(CWD, "/s/shown.jsonl")
     val stuckHidden = registry.open(CWD, "/s/stuck.jsonl")
     val hidden = registry.open(CWD, "/s/hidden.jsonl")

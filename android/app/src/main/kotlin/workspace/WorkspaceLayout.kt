@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps the open tabs and what each pane shows across restarts. A chat comes back on its session file, or as a new chat
- * in its folder when Pi hadn't named one; a terminal comes back under its name with a new shell; a commit only while
+ * in its folder when the engine hadn't named one; a terminal comes back under its name with a new shell; a commit only while
  * its folder is still trusted. What each side of split screen showed comes back on that side, with the start side's
  * pane as the main one; each pane's Back history starts afresh. Main thread only.
  */
@@ -94,7 +94,7 @@ internal class WorkspaceLayout(
     registry.shown,
     swappedFlow,
     tabs.tabs.flatMapLatest { open -> open.filterIsInstance<WorkspaceTab.Terminal>().map { it.session.name }.merge() },
-    // A new chat's session file arrives once Pi has started.
+    // A new chat's session file arrives once the engine has started.
     registry.shown.flatMapLatest { shown -> shown.values.map { it.sessionFile }.merge() },
   )
     .map { snapshot() }

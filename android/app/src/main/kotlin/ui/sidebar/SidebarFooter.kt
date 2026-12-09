@@ -30,7 +30,7 @@ import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
 import kotlinx.coroutines.launch
 
-/** A card at the foot of the sidebar: Termux/Pi health (tap fixes what needs attention), Archive and Settings. */
+/** A card at the foot of the sidebar: Termux/the engine health (tap fixes what needs attention), Archive and Settings. */
 @Composable
 internal fun SidebarFooter(onOpenArchive: () -> Unit, onOpenSettings: () -> Unit, onOpenOnboarding: () -> Unit) {
   Row(
@@ -61,7 +61,7 @@ internal fun SidebarFooter(onOpenArchive: () -> Unit, onOpenSettings: () -> Unit
 }
 
 /**
- * Termux/Pi health. Tapping it opens onboarding when setup needs attention, or opens Termux when the Play build's
+ * Termux/the engine health. Tapping it opens onboarding when setup needs attention, or opens Termux when the Play build's
  * helper isn't running there; either way the dot turns yellow, as there's something the user can do.
  */
 @Composable

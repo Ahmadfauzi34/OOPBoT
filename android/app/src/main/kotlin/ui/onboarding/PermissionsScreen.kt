@@ -58,7 +58,7 @@ internal fun PermissionsScreen(onBack: () -> Unit) {
       )
     },
   ) {
-    val steps = state.visibleSteps - SetupStep.InstallPi - SetupStep.SignIn
+    val steps = state.visibleSteps - SetupStep.InstallEngine - SetupStep.SignIn
     steps.forEachIndexed { index, step -> StepCard(stepSpec(step, state, onAction), number = index + 1) }
   }
 }
@@ -110,7 +110,7 @@ internal fun rememberSetupActions(
         context.startSafely { TermuxSetup.copyAndOpen(context, command) }
       }
 
-      SetupAction.InstallPi -> SetupProgress.install(graph)
+      SetupAction.InstallEngine -> SetupProgress.install(graph)
 
       is SetupAction.Login -> onLogin(action.providerId)
 

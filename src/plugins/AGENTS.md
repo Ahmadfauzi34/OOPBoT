@@ -23,7 +23,7 @@ Modular `Plugin` & `PluginRegistry` layer decoupling high-level agent capabiliti
 - **Interact payload bounds (L1):** `ask_user` truncates every payload field with the same `truncate` helper as `notify_user` (char-boundary safe, `...[terpotong, total N byte]` marker): confirm `message` 2000 bytes, each `select` option 200 bytes, `input` placeholder 200 bytes, `editor` prefill 8000 bytes. `title` is capped at 240 chars; `notify_user` message at 2000 bytes. The `ask_user` result echoes truncation in a `truncated` boolean (R-N6), so the model knows when part of its payload never reached the UI.
 
 ## Work Guidance
-- Use `extract_plugin_id` conventions so plugins activate seamlessly by ID, short alias, or legacy Pi extension path (`/extensions/<id>/index.js`).
+- Use `extract_plugin_id` conventions so plugins activate seamlessly by ID, short alias, or legacy extension path (`/extensions/<id>/index.js`).
 - Keep widget line formatting (`render_widget`) and real-time `channel_status()` payloads aligned with Android listeners (`ExtensionWidget.kt`, `ChatTimeline.kt`).
 
 ## Verification

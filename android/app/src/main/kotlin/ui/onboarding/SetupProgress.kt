@@ -35,7 +35,7 @@ internal enum class SetupStep(val requirement: Requirement) {
   Background(Requirement.Recommended),
   TermuxBackground(Requirement.Recommended),
   Storage(Requirement.Recommended),
-  InstallPi(Requirement.Required),
+  InstallEngine(Requirement.Required),
   SignIn(Requirement.Optional),
 }
 
@@ -77,14 +77,14 @@ internal fun HostFailure.toSetupError(): SetupError {
     HostFailure.Kind.HelperRejected,
     -> SetupStep.TermuxSetup
 
-    else -> SetupStep.InstallPi
+    else -> SetupStep.InstallEngine
   }
   return SetupError(step, failure = this, command = command)
 }
 
 /**
  * Onboarding progress that outlives the screen, kept in memory for the process: which permissions Android stopped
- * prompting for, and the Pi install. The install runs in the app scope so leaving the screen does not abort `npm ci`.
+ * prompting for, and the engine install. The install runs in the app scope so leaving the screen does not abort `npm ci`.
  */
 internal object SetupProgress {
   private const val PROGRESS_LINES = 4
@@ -143,7 +143,7 @@ internal object SetupProgress {
     blockedPermissionsState.update { if (blocked) it + permission else it - permission }
   }
 
-  /** Installs the pinned Pi runtime unless an install is already running. Main thread only. */
+  /** Installs the pinned engine runtime unless an install is already running. Main thread only. */
   fun install(graph: AppGraph) {
     if (job?.isActive == true) return
     awaitingTermuxReturnState.value = false
@@ -152,7 +152,7 @@ internal object SetupProgress {
     installingState.value = true
     job = graph.scope.launch {
       try {
-        graph.keepAlive.acquire("install Pi").use {
+        graph.keepAlive.acquire("install engine").use {
           graph.hostClient.ensure { line ->
             if (line.isNotBlank()) progressState.update { (it + line).takeLast(PROGRESS_LINES) }
           }
@@ -161,11 +161,11 @@ internal object SetupProgress {
       } catch (failure: HostFailure) {
         errorState.value = failure.toSetupError()
       } catch (rejected: HostRejected) {
-        errorState.value = SetupError(SetupStep.InstallPi, rejected.error)
+        errorState.value = SetupError(SetupStep.InstallEngine, rejected.error)
       } catch (failure: IOException) {
-        errorState.value = SetupError(SetupStep.InstallPi, failure.message)
+        errorState.value = SetupError(SetupStep.InstallEngine, failure.message)
       } catch (failure: JSONException) {
-        errorState.value = SetupError(SetupStep.InstallPi, failure.message)
+        errorState.value = SetupError(SetupStep.InstallEngine, failure.message)
       } finally {
         installingState.value = false
       }

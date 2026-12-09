@@ -12,10 +12,10 @@ import kotlinx.coroutines.withContext
 
 /** Something picked for the next prompt. */
 internal sealed interface Attachment {
-  /** Sent inside Pi's `prompt`: the JPEG and its composer-tray thumbnail. */
+  /** Sent inside the engine's `prompt`: the JPEG and its composer-tray thumbnail. */
   class Image(val part: ImagePart, val thumbnail: ImageBitmap) : Attachment
 
-  /** Copied into Termux on send; the prompt lists its path for Pi's tools. */
+  /** Copied into Termux on send; the prompt lists its path for the engine's tools. */
   class File(val name: String, val bytes: ByteArray) : Attachment
 }
 

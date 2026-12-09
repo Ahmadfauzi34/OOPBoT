@@ -27,7 +27,7 @@ internal interface ChatNavigator {
   fun openSettings()
 }
 
-/** Runs Pi's interactive commands with OOPBoT's own screens and Pi's RPC equivalents. */
+/** Runs the engine's interactive commands with OOPBoT's own screens and the engine's RPC equivalents. */
 internal class BuiltinCommands(private val controller: ChatController, private val navigator: ChatNavigator) {
   private val process get() = controller.process
 
@@ -83,13 +83,13 @@ internal class BuiltinCommands(private val controller: ChatController, private v
       BuiltinCommand.Resume -> navigator.openTabs()
 
       BuiltinCommand.Reload ->
-        if (process.holdsPi.value) navigator.openSheet(ChatSheet.ConfirmReload) else controller.reload()
+        if (process.holdsEngine.value) navigator.openSheet(ChatSheet.ConfirmReload) else controller.reload()
     }
   }
 
   /**
-   * Once Pi starts compacting it reports a failure in the stream as well as in its answer, so only a
-   * Pi that never got the command (not running) gets a snackbar.
+   * Once the engine starts compacting it reports a failure in the stream as well as in its answer, so only a
+   * The engine that never got the command (not running) gets a snackbar.
    */
   private fun compact(instructions: String) {
     controller.scope.launch {
@@ -149,7 +149,7 @@ internal class BuiltinCommands(private val controller: ChatController, private v
     return remoteExportPath(argument, names.home, process.sessionFile.value)
   }
 
-  /** Pi resolves a relative export path against the chat's cwd; shown `~`-relative like other paths. */
+  /** The engine resolves a relative export path against the chat's cwd; shown `~`-relative like other paths. */
   private fun displayPath(path: String): String {
     val absolute = if (path.startsWith("/")) path else "${process.cwd.trimEnd('/')}/$path"
     val home = controller.home ?: return absolute
@@ -158,16 +158,16 @@ internal class BuiltinCommands(private val controller: ChatController, private v
 }
 
 /**
- * Where `/export` [argument] writes in a remote workspace. Pi puts a blank or relative path in its cwd, which there is
+ * Where `/export` [argument] writes in a remote workspace. The engine puts a blank or relative path in its cwd, which there is
  * the stand-in folder on the phone that the user never sees, so it goes to the Termux [home] instead, a blank one under
- * the name Pi would give it from the [sessionFile]. The file stays on the phone either way, as Pi runs there. Pi
- * expands only `~` and `~/…` itself; an in-memory session (no [sessionFile]) is left for Pi to refuse.
+ * the name the engine would give it from the [sessionFile]. The file stays on the phone either way, as the engine runs there. The engine
+ * expands only `~` and `~/…` itself; an in-memory session (no [sessionFile]) is left for the engine to refuse.
  */
 internal fun remoteExportPath(argument: String, home: String, sessionFile: String?): String {
   if (argument.startsWith('/') || argument == "~" || argument.startsWith("~/")) return argument
   val name = argument.ifBlank {
     sessionFile ?: return argument
-    "pi-session-" + sessionFile.substringAfterLast('/').removeSuffix(".jsonl") + ".html"
+    "engine-session-" + sessionFile.substringAfterLast('/').removeSuffix(".jsonl") + ".html"
   }
   return joinPath(home, name)
 }

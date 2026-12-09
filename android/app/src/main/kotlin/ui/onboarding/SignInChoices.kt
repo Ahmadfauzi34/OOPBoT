@@ -35,7 +35,7 @@ import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
 
 /**
- * The ways to reach a model: the providers Pi ships that OOPBoT connects, an OpenAI-compatible API, or the experimental
+ * The ways to reach a model: the providers the engine ships that OOPBoT connects, an OpenAI-compatible API, or the experimental
  * models that run on the phone, ready once one is downloaded with local models on.
  */
 @Composable

@@ -25,8 +25,8 @@ private const val DIM_ALPHA = 0.7f
 private const val TAB = "   "
 
 /**
- * The statuses extensions set with `ctx.ui.setStatus` as one line, as Pi's footer shows them: sorted by key, each
- * flattened to one line and trimmed, joined by spaces. Pi's ANSI styling becomes spans: the 16 palette colors Pi's
+ * The statuses extensions set with `ctx.ui.setStatus` as one line, as the engine's footer shows them: sorted by key, each
+ * flattened to one line and trimmed, joined by spaces. The engine's ANSI styling becomes spans: the 16 palette colors the engine's
  * default theme uses map to OOPBoT's roles (accent, success, warning, error), other colors show as sent, and dim text is
  * muted. Null when no status has visible text.
  */
@@ -46,8 +46,8 @@ internal fun extensionStatusLine(statuses: Map<String, String>, colors: OopbotCo
 }
 
 /**
- * A widget's lines as one text with a line break between them, as Pi's terminal UI draws them: spaces kept, a tab as
- * spaces, and Pi's ANSI styling as spans, as in [extensionStatusLine]. Each line starts unstyled, since Pi's terminal
+ * A widget's lines as one text with a line break between them, as the engine's terminal UI draws them: spaces kept, a tab as
+ * spaces, and the engine's ANSI styling as spans, as in [extensionStatusLine]. Each line starts unstyled, since the engine's terminal
  * UI resets the style at the end of every line.
  */
 internal fun extensionWidgetText(lines: List<String>, colors: OopbotColors): AnnotatedString =
@@ -76,7 +76,7 @@ internal fun extensionWidgetText(lines: List<String>, colors: OopbotColors): Ann
     }
   }.toAnnotatedString()
 
-/** One status: on one line with single spaces and no outer whitespace, as Pi's footer sanitizes it, and styled. */
+/** One status: on one line with single spaces and no outer whitespace, as the engine's footer sanitizes it, and styled. */
 private fun styledStatus(raw: String, colors: OopbotColors): AnnotatedString {
   val line = OneLine()
   forEachStyledRun(raw, colors, line::append)
@@ -222,7 +222,7 @@ private class SgrState(private val colors: OopbotColors) {
     }
 
   /**
-   * Palette slots 0-15 by the role Pi's default theme gives them; 16-255 as xterm defines them. Pi's themes make
+   * Palette slots 0-15 by the role the engine's default theme gives them; 16-255 as xterm defines them. The engine's themes make
    * magenta their accent, so it takes OOPBoT's; cyan keeps a hue of its own.
    */
   private fun paletteColor(index: Int): Color? = when (index) {

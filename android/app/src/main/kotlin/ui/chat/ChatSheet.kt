@@ -11,13 +11,13 @@ internal sealed interface ChatSheet {
 
   data object ConfirmReload : ChatSheet
 
-  /** Archiving would stop the run Pi is working on. */
+  /** Archiving would stop the run the engine is working on. */
   data object ConfirmArchive : ChatSheet
 
   /** The detail sheet of the thinking block or tool call with this timeline key. */
   data class Tool(val key: String) : ChatSheet
 
-  /** `/session`: Pi's `get_session_stats` data. */
+  /** `/session`: the engine's `get_session_stats` data. */
   data class SessionInfo(val stats: JSONObject) : ChatSheet
 
   /** The whole of the extension widget with this key. */

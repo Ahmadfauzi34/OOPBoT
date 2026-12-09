@@ -154,8 +154,8 @@ class LiveSubagentTest {
   }
 
   @Test
-  fun steersPiTookForTheNextTurnAreLeftOut() = runBlocking {
-    // A turn ended, so Pi may be handing the queue to the subagent's next turn as the steers are taken back.
+  fun steersEngineTookForTheNextTurnAreLeftOut() = runBlocking {
+    // A turn ended, so the engine may be handing the queue to the subagent's next turn as the steers are taken back.
     val subagents = followedAnswering(this, """["one","two"]""", """{"type":"turn_end"}""")
     val taken = async { subagents.takeSteers("r1") }
     yield()

@@ -6,8 +6,8 @@ import app.oopbot.core.model.BundledExtension
 import app.oopbot.host.AuthStatus
 
 /**
- * A provider Pi ships that OOPBoT connects: a subscription signed in to with OAuth, or, when
- * [usesApiKey], one Pi stores an API key for. [api] is the API its models use.
+ * A provider the engine ships that OOPBoT connects: a subscription signed in to with OAuth, or, when
+ * [usesApiKey], one engine stores an API key for. [api] is the API its models use.
  */
 internal data class Subscription(
   val id: String,
@@ -67,7 +67,7 @@ internal val subscriptions = listOf(
   ),
 )
 
-/** True once Pi holds a credential for the provider [id]. */
+/** True once the engine holds a credential for the provider [id]. */
 internal fun AuthStatus.isSignedIn(id: String): Boolean = builtin.any { it.id == id && it.configured }
 
 /** True for a provider OOPBoT connects with an API key, whose models the user picks after adding it. */

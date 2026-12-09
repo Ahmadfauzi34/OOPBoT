@@ -52,7 +52,7 @@ private sealed interface BackupList {
 }
 
 /**
- * Backs up Pi's configuration into Termux and restores or deletes those backups. The list reloads after every backup,
+ * Backs up the engine's configuration into Termux and restores or deletes those backups. The list reloads after every backup,
  * restore and deletion.
  */
 @Composable
@@ -230,7 +230,7 @@ private fun SavedSection(
   SettingsCaption(text = stringResource(R.string.backups_caption, dir ?: "~/.${TermuxBuild.NAME}/backups"))
 }
 
-/** One backup: when it was made, its size and Pi version, or why it can't be read; restorable only when readable. */
+/** One backup: when it was made, its size and engine version, or why it can't be read; restorable only when readable. */
 @Composable
 private fun BackupRow(backup: BackupInfo, enabled: Boolean, onRestore: () -> Unit, onDelete: () -> Unit) {
   val context = LocalContext.current

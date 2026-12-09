@@ -6,8 +6,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import app.oopbot.R
 
 /**
- * Pi's interactive commands that OOPBoT runs itself, since Pi's RPC mode would send them to the model as
- * text. Like in Pi's terminal UI they win over an extension command of the same name. [immediate]
+ * The engine's interactive commands that OOPBoT runs itself, since the engine's RPC mode would send them to the model as
+ * text. Like in the engine's terminal UI they win over an extension command of the same name. [immediate]
  * commands take no argument and run as soon as they are picked from the menu.
  */
 internal enum class BuiltinCommand(val command: String, @StringRes val description: Int, val immediate: Boolean) {
@@ -42,7 +42,7 @@ internal enum class CommandSource(@StringRes val label: Int) {
   ;
 
   companion object {
-    /** The source `get_commands` gives a Pi command, or null for one OOPBoT doesn't know. */
+    /** The source `get_commands` gives an engine command, or null for one OOPBoT doesn't know. */
     fun of(source: String): CommandSource? = when (source) {
       "extension" -> Extension
       "prompt" -> Prompt
@@ -53,8 +53,8 @@ internal enum class CommandSource(@StringRes val label: Int) {
 }
 
 /**
- * One row of the slash menu: a OOPBoT [builtin], or a Pi command (extension, prompt template or skill). [source] is
- * null for a Pi command whose source OOPBoT doesn't know.
+ * One row of the slash menu: a OOPBoT [builtin], or an engine command (extension, prompt template or skill). [source] is
+ * null for an engine command whose source OOPBoT doesn't know.
  */
 internal data class SlashCommand(
   val name: String,
@@ -70,7 +70,7 @@ private val NOT_IN_QUERY = Regex("""[/\s"']""")
 
 /**
  * The command name typed so far when the cursor sits in a `/name` at the very start of the draft, else
- * null. Pi only expands commands that open the message, so a slash later in the text is plain text.
+ * null. The engine only expands commands that open the message, so a slash later in the text is plain text.
  */
 internal fun slashQuery(text: CharSequence, selection: TextRange): String? {
   val cursor = selection.end

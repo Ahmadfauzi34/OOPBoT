@@ -46,12 +46,12 @@ private fun liteRtMessage(message: ChatMessage): Message = when (message) {
 private fun toolMessage(results: List<ChatMessage.ToolResult>): Message =
   Message.tool(Contents.of(results.map { Content.ToolResponse(it.name, it.text) }))
 
-/** A tool definition for LiteRT-LM, which renders it into the model's prompt; Pi runs the tools, never this process. */
+/** A tool definition for LiteRT-LM, which renders it into the model's prompt; the engine runs the tools, never this process. */
 internal class FunctionTool(private val function: String) : OpenApiTool {
   override fun getToolDescriptionJsonString(): String = function
 
   override fun execute(paramsJsonString: String): String =
-    throw UnsupportedOperationException("Tools run in Pi; automatic tool calling is off")
+    throw UnsupportedOperationException("Tools run in the engine; automatic tool calling is off")
 }
 
 /** LiteRT-LM's tool call arguments as JSON, the string an OpenAI tool call carries. */

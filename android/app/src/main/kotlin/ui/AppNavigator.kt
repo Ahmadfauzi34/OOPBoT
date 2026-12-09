@@ -26,7 +26,7 @@ sealed interface Destination {
   /** Details and recent run history for scheduled job [jobId]. */
   data class ScheduleRuns(val jobId: String) : Destination
 
-  /** Backups of Pi's configuration in Termux, reached from Settings. */
+  /** Backups of the engine's configuration in Termux, reached from Settings. */
   data object Backups : Destination
 
   /** Downloading and running models on the phone, reached from Providers and models › Experimental. */

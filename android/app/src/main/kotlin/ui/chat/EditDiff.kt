@@ -85,13 +85,13 @@ private fun DiffLine(marker: String, line: AnnotatedString, tint: Color) {
 }
 
 /**
- * `(oldText, newText)` pairs of Pi 1.5.0's edit tool arguments: `edits[]`, which some models send as a
+ * `(oldText, newText)` pairs of the engine 1.5.0's edit tool arguments: `edits[]`, which some models send as a
  * JSON string or a single object, plus the legacy top-level `oldText`/`newText`.
  */
 internal fun editPairs(args: JSONObject?): List<Pair<String, String>> {
   if (args == null) return emptyList()
   val raw = args.opt("edits")
-  // A string that is not a JSON array shows no diff; the tool result says what Pi made of it.
+  // A string that is not a JSON array shows no diff; the tool result says what the engine made of it.
   val edits = raw as? JSONArray
     ?: (raw as? JSONObject)?.let { JSONArray().put(it) }
     ?: (raw as? String)?.let { runCatching { JSONArray(it) }.getOrNull() }

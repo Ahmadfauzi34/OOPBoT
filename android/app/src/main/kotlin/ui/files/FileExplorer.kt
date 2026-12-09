@@ -76,7 +76,7 @@ import kotlinx.coroutines.launch
  * files and refresh, and the tree of the workspace folder [cwd]. Folders expand in place, listed as they open; tapping
  * a file calls [onOpenFile] with its workspace-relative path. Each workspace keeps its own expanded folders and scroll
  * position, saved as [ExplorerTrees] says. The tree is listed each time Files comes into view: when the panel [open]s
- * on it and whenever the panel switches to it, by a tap or because Changes went away, since Pi or git may have changed
+ * on it and whenever the panel switches to it, by a tap or because Changes went away, since the engine or git may have changed
  * the files meanwhile; failures other than the top folder's show on [snackbar].
  *
  * Changes is there only while the workspace root is a git repository and Termux has git, which is detected when the

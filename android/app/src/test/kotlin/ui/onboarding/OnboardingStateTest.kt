@@ -15,7 +15,7 @@ class OnboardingStateTest {
   fun eachBuildGetsOnlyItsOwnTermuxStep() {
     assertTrue(SetupStep.RunCommand in state(fdroid()).visibleSteps)
     assertFalse(SetupStep.RunCommand in state(play()).visibleSteps)
-    // Pi runs inside Termux with either build, so both ask to keep Termux running.
+    // The engine runs inside Termux with either build, so both ask to keep Termux running.
     assertTrue(SetupStep.TermuxBackground in state(fdroid()).visibleSteps)
     assertTrue(SetupStep.TermuxBackground in state(play()).visibleSteps)
     // Below Android 13 there is no notification permission to ask for.
@@ -88,7 +88,7 @@ class OnboardingStateTest {
     assertTrue(state(fdroid(runCommand = true), hello = READY).agentReady)
     val removed = checks(Status.NotInstalled)
     assertEquals(StepStatus.Pending, state(removed, hello = READY).status(SetupStep.TermuxSetup))
-    assertEquals(StepStatus.Pending, state(removed, hello = READY).status(SetupStep.InstallPi))
+    assertEquals(StepStatus.Pending, state(removed, hello = READY).status(SetupStep.InstallEngine))
     val replaced = fdroid(runCommand = true).copy(termuxChanged = true)
     assertFalse(state(replaced, hello = READY).agentReady)
     // Setup finished for the old Termux; the new one waits for the command to be copied for it.

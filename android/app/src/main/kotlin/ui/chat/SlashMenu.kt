@@ -55,11 +55,11 @@ private data class Highlight(val query: String, val index: Int)
 
 /**
  * Paseo's slash-command menu for one chat: while the draft starts with `/name` it lists OOPBoT's
- * built-in commands and Pi's own (extension commands, prompt templates, skills), best match nearest
+ * built-in commands and the engine's own (extension commands, prompt templates, skills), best match nearest
  * the composer. Picking inserts the command, or runs a built-in that takes no argument.
  */
 internal class SlashMenu(private val controller: ChatController) {
-  /** Pi's commands from the last `get_commands`, null until one answered. */
+  /** The engine's commands from the last `get_commands`, null until one answered. */
   var piCommands by mutableStateOf<List<SlashCommand>?>(null)
     private set
 
@@ -107,7 +107,7 @@ internal class SlashMenu(private val controller: ChatController) {
         )
       }
     } catch (_: RpcError) {
-      // Pi is still starting or gone; the built-ins still work and the menu asks again once Pi is ready.
+      // The engine is still starting or gone; the built-ins still work and the menu asks again once the engine is ready.
     } finally {
       loading = false
     }

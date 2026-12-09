@@ -54,22 +54,22 @@ import org.json.JSONException
 import org.json.JSONObject
 
 internal sealed interface AgentProcessState {
-  /** Pi is on its way up: nothing can reach it yet, but it will answer shortly. */
+  /** The engine is on its way up: nothing can reach it yet, but it will answer shortly. */
   val starting: Boolean get() = this == Starting || this is Installing
 
   data object Starting : AgentProcessState
 
-  /** Pi is being (re)installed because the host reported `pi_version`; [progressLine] is npm's latest output. */
+  /** The engine is being (re)installed because the host reported `engine_version`; [progressLine] is npm's latest output. */
   data class Installing(val progressLine: String?) : AgentProcessState
 
   data object Ready : AgentProcessState
 
-  /** Pi ended without being asked to; the timeline shows an exit banner. */
+  /** The engine ended without being asked to; the timeline shows an exit banner. */
   data class Exited(val code: Int?, val signal: String?, val stderr: String) : AgentProcessState
 
   /**
-   * Pi could not start. [failure] is set when Termux could not run the host (onboarding may fix it);
-   * [code] is the host's refusal code (`cwd_missing`, `pi_version`, …) when it refused, and [remote] says which host
+   * The engine could not start. [failure] is set when Termux could not run the host (onboarding may fix it);
+   * [code] is the host's refusal code (`cwd_missing`, `engine_version`, …) when it refused, and [remote] says which host
    * when the refusal is that the chat's remote host can't be reached.
    */
   data class Failed(
@@ -80,7 +80,7 @@ internal sealed interface AgentProcessState {
   ) : AgentProcessState
 }
 
-/** A reply to a dialog `extension_ui_request` (Pi `docs/rpc-extension-ui.md`). */
+/** A reply to a dialog `extension_ui_request` (the engine `docs/rpc-extension-ui.md`). */
 internal sealed interface UiAnswer {
   /** The chosen option (`select`) or the entered text (`input`, `editor`). */
   data class Value(val value: String) : UiAnswer
@@ -109,9 +109,9 @@ internal class AgentProcess(
   sessionPath: String?,
   scope: CoroutineScope,
   private val sessions: SessionRepository,
-  /** Where a remote chat learns its host from, and tells what Pi's tool calls found of the host's connection. */
+  /** Where a remote chat learns its host from, and tells what the engine's tool calls found of the host's connection. */
   remoteHosts: RemoteHosts,
-  /** [app.oopbot.core.model.BundledExtension.id]s the user turned off, which each new Pi leaves out. */
+  /** [app.oopbot.core.model.BundledExtension.id]s the user turned off, which each new engine leaves out. */
   private val disabledExtensions: StateFlow<Set<String>>,
   /** Optional external ACP engine selector (e.g. `acp:antigravity`) used when starting a brand-new session. */
   private val activeEngine: StateFlow<String?> = MutableStateFlow(null),
@@ -135,7 +135,7 @@ internal class AgentProcess(
     @Volatile
     var rejection: HostRejected? = null
 
-    /** The host's `oopbot_exit` record, once Pi ended. */
+    /** The host's `oopbot_exit` record, once the engine ended. */
     @Volatile
     var exit: JSONObject? = null
 
@@ -166,36 +166,36 @@ internal class AgentProcess(
   private val pendingScheduleProposals = ConcurrentHashMap<String, PendingScheduleProposal>()
 
   /**
-   * How many of the `oopbot-background` extension's tasks run in this Pi, as it last said over OOPBoT's channel. Not
-   * saved: the tasks end with Pi, so every new connection starts at none.
+   * How many of the `oopbot-background` extension's tasks run in this engine, as it last said over OOPBoT's channel. Not
+   * saved: the tasks end with the engine, so every new connection starts at none.
    */
   private val backgroundTasksState = MutableStateFlow(0)
 
   /**
    * The `oopbot-subagents` extension's runs, as it last listed them over OOPBoT's channel. Not saved: the runs live in
-   * Pi's process, so every new connection starts with none; finished ones stay reachable from their tool rows.
+   * The engine's process, so every new connection starts with none; finished ones stay reachable from their tool rows.
    */
   private val subagentRunsState = MutableStateFlow<List<SubagentRun>>(emptyList())
 
   /**
-   * When each subagent still active as its Pi went away was cut off, by its tool call id: the time an interrupted run
+   * When each subagent still active as its engine went away was cut off, by its tool call id: the time an interrupted run
    * ran until, which its transcript can't tell when it was cut off in a tool call. Kept while this chat's process is.
    */
   private val subagentsCutOffState = MutableStateFlow<Map<String, Long>>(emptyMap())
 
   /**
    * Whether the `oopbot-subagents` extension stands aside for another extension's `subagent` tool, as it last said;
-   * reset with the runs, since each connection's Pi says so again.
+   * reset with the runs, since each connection's engine says so again.
    */
   private val subagentsStandingAsideState = MutableStateFlow(false)
 
-  /** Pi's setTitle requests and renames so far, so a cancelled [moveSession] knows whether the title changed since. */
+  /** The engine's setTitle requests and renames so far, so a cancelled [moveSession] knows whether the title changed since. */
   @Volatile
   private var extensionTitleChanges = 0
 
   /**
-   * The status and widget keys Pi set or cleared since [moveSession] took them down, so a cancelled move keeps those.
-   * Guarded, with every write to the statuses and widgets, by [extensionUiLock]: Pi's reader thread sets them while a
+   * The status and widget keys the engine set or cleared since [moveSession] took them down, so a cancelled move keeps those.
+   * Guarded, with every write to the statuses and widgets, by [extensionUiLock]: the engine's reader thread sets them while a
    * move takes them down or puts them back.
    */
   private val extensionStatusKeysChanged = HashSet<String>()
@@ -203,9 +203,9 @@ internal class AgentProcess(
   private val extensionUiLock = Any()
 
   /**
-   * The [disabledExtensions] of the Pi that set the extension title, statuses and widgets shown. Another set means
-   * another set of extensions, which wouldn't clear what a turned-off one showed, so the next Pi starts without them,
-   * as Pi's own `/reload` does, and they aren't kept for later ones. What [SessionRepository] keeps came from this
+   * The [disabledExtensions] of the engine that set the extension title, statuses and widgets shown. Another set means
+   * another set of extensions, which wouldn't clear what a turned-off one showed, so the next engine starts without them,
+   * as the engine's own `/reload` does, and they aren't kept for later ones. What [SessionRepository] keeps came from this
    * set: it forgets everything when the set changes.
    */
   private var extensionUiConfiguration = disabledExtensions.value
@@ -243,30 +243,30 @@ internal class AgentProcess(
 
   /**
    * The title an extension set with `ctx.ui.setTitle`, shown in place of the chat's name. It lasts until a rename or a
-   * move to another session, and across the Pi restarts OOPBoT makes, through [SessionRepository.extensionTitles];
-   * extensions may set another on `session_start`. A rename clears it as in Pi's terminal UI, which puts its own title
+   * move to another session, and across the engine restarts OOPBoT makes, through [SessionRepository.extensionTitles];
+   * extensions may set another on `session_start`. A rename clears it as in the engine's terminal UI, which puts its own title
    * back when the name changes.
    */
   val extensionTitle: StateFlow<String?> = extensionTitleState.asStateFlow()
 
   /**
-   * The text extensions set with `ctx.ui.setStatus`, by status key, with Pi's ANSI styling left in. Like the title, the
-   * statuses last until a move to another session, where Pi's terminal UI clears them too, and across the Pi restarts
+   * The text extensions set with `ctx.ui.setStatus`, by status key, with the engine's ANSI styling left in. Like the title, the
+   * statuses last until a move to another session, where the engine's terminal UI clears them too, and across the engine restarts
    * OOPBoT makes, through [SessionRepository.extensionStatuses].
    */
   val extensionStatuses: StateFlow<Map<String, String>> = extensionStatusesState.asStateFlow()
 
   /**
    * The widgets extensions set with `ctx.ui.setWidget`, by widget key, in the order the composer shows them. Like the
-   * statuses, they last until a move to another session and across the Pi restarts OOPBoT makes, through
+   * statuses, they last until a move to another session and across the engine restarts OOPBoT makes, through
    * [SessionRepository.extensionWidgets].
    */
   val extensionWidgets: StateFlow<Map<String, ExtensionWidget>> = extensionWidgetsState.asStateFlow()
 
-  /** How full the context window is, from `get_session_stats`; null until Pi first answered. */
+  /** How full the context window is, from `get_session_stats`; null until engine first answered. */
   val contextUsage: StateFlow<ContextUsage?> = contextUsageState.asStateFlow()
 
-  /** The timeline's run state while Pi is up; false once it exited or failed. */
+  /** The timeline's run state while the engine is up; false once it exited or failed. */
   override val busy: StateFlow<Boolean> = combine(timeline.state, stateFlow) { timelineState, processState ->
     timelineState.busy && processState == AgentProcessState.Ready
   }.stateIn(processScope, SharingStarted.Eagerly, false)
@@ -277,7 +277,7 @@ internal class AgentProcess(
   /** The chat's subagents since the user's last message, running or finished; see [SubagentRun]. */
   val subagentRuns: StateFlow<List<SubagentRun>> = subagentRunsState.asStateFlow()
 
-  /** When each subagent active as the chat's Pi went away was cut off, by tool call id, in epoch milliseconds. */
+  /** When each subagent active as the chat's engine went away was cut off, by tool call id, in epoch milliseconds. */
   val subagentsCutOff: StateFlow<Map<String, Long>> = subagentsCutOffState.asStateFlow()
 
   /** Whether the chat's `subagent` tool is another extension's, whose calls are ordinary tool calls to OOPBoT. */
@@ -295,10 +295,10 @@ internal class AgentProcess(
 
   /**
    * [working], let go [HOLD_GRACE_MILLIS] late: a task's start and end reach the app on OOPBoT's channel, apart from
-   * Pi's events, so a run settling and a task starting, or a task ending and the run it wakes, can arrive a moment
-   * apart, and neither the keep-alive nor the registry may let go of Pi in between.
+   * The engine's events, so a run settling and a task starting, or a task ending and the run it wakes, can arrive a moment
+   * apart, and neither the keep-alive nor the registry may let go of the engine in between.
    */
-  override val holdsPi: StateFlow<Boolean> =
+  override val holdsEngine: StateFlow<Boolean> =
     working.releasedAfter(HOLD_GRACE_MILLIS).stateIn(processScope, SharingStarted.Eagerly, false)
 
   override val waitingOnBackground: StateFlow<Boolean> =
@@ -316,7 +316,7 @@ internal class AgentProcess(
         try {
           contextUsageState.value = ContextUsage.from(call("get_session_stats"))
         } catch (_: RpcError) {
-          // Pi stopped or is restarting; the meter keeps its last reading until the next refresh.
+          // The engine stopped or is restarting; the meter keeps its last reading until the next refresh.
         }
       }
     }
@@ -328,7 +328,7 @@ internal class AgentProcess(
             val messages = getMessages()
             if (messages.length() > 0) sessions.cacheMessages(path, messages)
           } catch (_: RpcError) {
-            // Pi stopped or is restarting; the next start or turn end indexes the history.
+            // The engine stopped or is restarting; the next start or turn end indexes the history.
           }
         }
       }
@@ -354,8 +354,8 @@ internal class AgentProcess(
   }
 
   /**
-   * Ends Pi but keeps the timeline, so [restart] shows the history at once. Starting until then: the timeline is only
-   * a copy of Pi's history while Pi is down, and nothing can be sent to it.
+   * Ends the engine but keeps the timeline, so [restart] shows the history at once. Starting until then: the timeline is only
+   * a copy of the engine's history while the engine is down, and nothing can be sent to it.
    */
   override fun park() {
     keepExtensionUi()
@@ -377,42 +377,42 @@ internal class AgentProcess(
   }
 
   /**
-   * Returns Pi's `disposition`: `started`, `queued` or `handled`. Pi answers only after the extensions' `input` and
+   * Returns the engine's `disposition`: `started`, `queued` or `handled`. The engine answers only after the extensions' `input` and
    * `before_agent_start` handlers, a slash command's whole run, and any compaction due first; handlers can wait on the
-   * user's answers, so this waits without a deadline. A Pi that stops answering is caught by [resync].
+   * user's answers, so this waits without a deadline. An engine that stops answering is caught by [resync].
    */
   suspend fun prompt(message: String, images: List<ImagePart> = emptyList()): String {
     val params = messageParams(message, images)
-      // Pi only reads streamingBehavior while a run is streaming, so steering is safe to always request
+      // The engine only reads streamingBehavior while a run is streaming, so steering is safe to always request
       // and avoids a rejection when a run starts between the UI's busy check and this command.
       .put("streamingBehavior", "steer")
     return call("prompt", params, timeoutMillis = null).optString("disposition")
   }
 
   /**
-   * Queues [message] as a steer, even while Pi is idle, since the next run Pi starts takes the queued steers into
-   * its first turn. Returns Pi's `disposition`: `queued`, or `handled` when an extension consumed it. Pi answers after
+   * Queues [message] as a steer, even while the engine is idle, since the next run the engine starts takes the queued steers into
+   * its first turn. Returns the engine's `disposition`: `queued`, or `handled` when an extension consumed it. The engine answers after
    * the extensions' `input` handlers, which can wait on the user, so this waits without a deadline.
    */
   suspend fun steer(message: String, images: List<ImagePart> = emptyList()): String =
     call("steer", messageParams(message, images), timeoutMillis = null).optString("disposition")
 
   /**
-   * Stops Pi's run, which stops every subagent with it, and cancels the questions only they could have asked, as
-   * [stopAllSubagents] does. A question the parent may have asked goes too: Pi stops waiting on it when the run
+   * Stops the engine's run, which stops every subagent with it, and cancels the questions only they could have asked, as
+   * [stopAllSubagents] does. A question the parent may have asked goes too: the engine stops waiting on it when the run
    * ends and sends a cancel, so keeping its card would let the user answer a question nobody listens to any more.
    */
   override suspend fun abort() {
     stoppingSubagents(runId = null) { call("abort") }
   }
 
-  /** Asks Pi's `oopbot-background` extension to stop every task it runs; each one's result still reaches the chat. */
+  /** Asks the engine's `oopbot-background` extension to stop every task it runs; each one's result still reaches the chat. */
   override suspend fun stopBackgroundTasks() {
     val channel = connection?.channel ?: return
     try {
       channel.sendLine("""{"type":"${HostProtocol.CHANNEL}","topic":"$BACKGROUND_TOPIC","data":{"action":"stop"}}""")
     } catch (_: IOException) {
-      // Pi is gone, and its tasks with it.
+      // The engine is gone, and its tasks with it.
     }
   }
 
@@ -450,30 +450,30 @@ internal class AgentProcess(
 
   /**
    * Asks `oopbot-remote` to check that the chat's remote host answers now; it tells [remoteOutages] what it found. A
-   * local chat's Pi has no listener, so nothing answers.
+   * local chat's engine has no listener, so nothing answers.
    */
   suspend fun checkRemote() = sendChannel(RemoteOutages.TOPIC, JSONObject().put("action", "check"))
 
-  /** Sends [data] on [topic] to the extension listening there; nothing when no Pi runs. */
+  /** Sends [data] on [topic] to the extension listening there; nothing when no engine runs. */
   private suspend fun sendChannel(topic: String, data: JSONObject) {
     val channel = connection?.channel ?: return
     val line = JSONObject().put("type", HostProtocol.CHANNEL).put("topic", topic).put("data", data)
     try {
       channel.sendLine(line.toString())
     } catch (_: IOException) {
-      // Pi is gone, and the extensions with it.
+      // The engine is gone, and the extensions with it.
     }
   }
 
   suspend fun getMessages(): JSONArray = call("get_messages").optJSONArray("messages") ?: JSONArray()
 
-  /** Pi Model objects (`provider`, `id`, `name`, `input`, …). */
+  /** The engine Model objects (`provider`, `id`, `name`, `input`, …). */
   suspend fun availableModels(): List<JSONObject> = call("get_available_models").optJSONArray("models").objects()
 
   suspend fun setModel(provider: String, modelId: String) {
     val model = call("set_model", JSONObject().put("provider", provider).put("modelId", modelId))
     timeline.setModel(model)
-    // Pi clamps the thinking level to what the new model supports.
+    // The engine clamps the thinking level to what the new model supports.
     syncState()
     // The new model has its own context window.
     refreshContextUsage()
@@ -494,7 +494,7 @@ internal class AgentProcess(
     sessions.refresh()
   }
 
-  /** Empties Pi's steering and follow-up queues and returns their texts. */
+  /** Empties the engine's steering and follow-up queues and returns their texts. */
   suspend fun clearQueue(): List<String> {
     val data = call("clear_queue")
     return data.optJSONArray("steering").strings() + data.optJSONArray("followUp").strings()
@@ -514,7 +514,7 @@ internal class AgentProcess(
     }
   }
 
-  /** Answers dialog [id] and drops it from the timeline. False when Pi is no longer reachable. */
+  /** Answers dialog [id] and drops it from the timeline. False when the engine is no longer reachable. */
   suspend fun respondUi(id: String, answer: UiAnswer): Boolean {
     val pendingSchedule = pendingScheduleProposals.remove(id)
     if (pendingSchedule != null) {
@@ -638,12 +638,12 @@ internal class AgentProcess(
 
   /**
    * Sends [command], which moves this process to another session file (fork, clone) unless an extension cancels it,
-   * then re-reads state and history. Returns Pi's answer, or null when cancelled. Waits without a deadline: Pi answers
+   * then re-reads state and history. Returns the engine's answer, or null when cancelled. Waits without a deadline: the engine answers
    * after the extensions' `session_before_fork` handlers, which can wait on the user.
    *
-   * The old session's extension title, statuses and widgets go first, since Pi starts the new session's extensions,
+   * The old session's extension title, statuses and widgets go first, since the engine starts the new session's extensions,
    * which may set their own, before it answers; [SessionRepository] keeps them for the session left behind. A move that
-   * doesn't happen puts back whichever of them Pi didn't change meanwhile. Those extensions notify before Pi answers
+   * doesn't happen puts back whichever of them the engine didn't change meanwhile. Those extensions notify before the engine answers
    * too, so their notices wait for the new history. The new session starts with the notices that followed messages it
    * kept, unless it has saved notices of its own.
    */
@@ -679,9 +679,9 @@ internal class AgentProcess(
   }
 
   /**
-   * Brings the timeline in line with Pi after OOPBoT was away, since events can go missing while it is in the
+   * Brings the timeline in line with the engine after OOPBoT was away, since events can go missing while it is in the
    * background. The `get_state` write also surfaces a connection that died unnoticed, which [read] then replaces.
-   * A Pi that cannot answer `get_state` in [RESYNC_TIMEOUT_MILLIS] is unreachable, so this process reconnects; the
+   * An engine that cannot answer `get_state` in [RESYNC_TIMEOUT_MILLIS] is unreachable, so this process reconnects; the
    * session file keeps the history.
    */
   suspend fun resync() {
@@ -697,7 +697,7 @@ internal class AgentProcess(
     applyState(data)
     val shown = timeline.state.value
     val piWorking = data.optBoolean("isStreaming") || data.optBoolean("isCompacting")
-    // Events that arrived meanwhile show the stream is live, and a dialog means Pi waits on the user.
+    // Events that arrived meanwhile show the stream is live, and a dialog means the engine waits on the user.
     if (piWorking || !shown.busy || shown.pendingUi != null || timeline.appliedEvents != eventsBefore) return
     val messages = try {
       getMessages()
@@ -708,7 +708,7 @@ internal class AgentProcess(
     // A run that started while get_messages was answered has delivered events; its stream supersedes this reload.
     if (messages == null || !seedTimeline(messages, ifNoEventsSince = eventsBefore)) return
     indexMessages(messages)
-    Log.w(TAG, "Pi was idle but the chat still showed a run; reloaded its history")
+    Log.w(TAG, "The engine was idle but the chat still showed a run; reloaded its history")
     refreshContextUsage()
     sessions.refresh()
   }
@@ -748,7 +748,7 @@ internal class AgentProcess(
     }
   }
 
-  /** Before the first connection, so a notice Pi sends while starting joins the saved ones instead of replacing them. */
+  /** Before the first connection, so a notice the engine sends while starting joins the saved ones instead of replacing them. */
   private suspend fun restoreNotices() {
     if (noticesRestored) return
     sessionFileState.value?.let { path ->
@@ -810,11 +810,11 @@ internal class AgentProcess(
   private suspend fun seedTimeline(messages: JSONArray, ifNoEventsSince: Long? = null): Boolean =
     withContext(Dispatchers.Default) { timeline.seed(messages, ifNoEventsSince) }
 
-  /** Installs the pinned Pi once after a `pi_version` refusal; false (with [state] Failed) when that failed. */
+  /** Installs the pinned engine once after a `engine_version` refusal; false (with [state] Failed) when that failed. */
   private suspend fun install(): Boolean {
     stateFlow.value = AgentProcessState.Installing(null)
     try {
-      keepAlive?.acquire("install Pi").use {
+      keepAlive?.acquire("install engine").use {
         hostClient.ensure { line -> stateFlow.value = AgentProcessState.Installing(line) }
       }
       return true
@@ -839,9 +839,9 @@ internal class AgentProcess(
   }
 
   /**
-   * The connection ended unasked. Without the host's `oopbot_exit` the connection dropped rather than Pi exiting,
+   * The connection ended unasked. Without the host's `oopbot_exit` the connection dropped rather than the engine exiting,
    * which the chat notes: what ended it, Termux or the host alone, isn't known. A connection that was working
-   * reconnects and reloads the history; Pi stopped with it, so no run survives. Otherwise, or on a second drop within
+   * reconnects and reloads the history; the engine stopped with it, so no run survives. Otherwise, or on a second drop within
    * [AUTO_RECONNECT_INTERVAL_MILLIS] (so a failing host cannot loop), the timeline shows an exit banner.
    */
   private fun onConnectionEnded(current: Connection) {
@@ -851,7 +851,7 @@ internal class AgentProcess(
     val now = SystemClock.elapsedRealtime()
     val recentlyReconnected = lastAutoReconnectAt?.let { now - it < AUTO_RECONNECT_INTERVAL_MILLIS } ?: false
     if (dropped && !recentlyReconnected) {
-      Log.w(TAG, "Connection to Pi dropped without an exit record; reconnecting")
+      Log.w(TAG, "Connection to the engine dropped without an exit record; reconnecting")
       lastAutoReconnectAt = now
       timeline.clearDialogs()
       processScope.launch(Dispatchers.Main) { restart(allowBackground = lastAllowBackground) }
@@ -859,7 +859,7 @@ internal class AgentProcess(
     }
     val code = if (exit == null || exit.isNull("code")) null else exit.optInt("code")
     val signal = exit?.opt("signal") as? String
-    Log.w(TAG, "Pi stopped: exitRecord=${exit != null} code=$code signal=$signal")
+    Log.w(TAG, "The engine stopped: exitRecord=${exit != null} code=$code signal=$signal")
     val stderr = exit?.optString("stderr").orEmpty()
     stateFlow.value = AgentProcessState.Exited(code, signal, stderr)
     forgetChannel()
@@ -873,7 +873,7 @@ internal class AgentProcess(
 
       HostProtocol.isExit(type) -> current.exit = line
 
-      // A line from a connection already replaced can't tell what the current Pi runs.
+      // A line from a connection already replaced can't tell what the current engine runs.
       HostProtocol.isChannel(type) -> if (connection === current) onChannel(current, line)
 
       HostProtocol.isResult(type) -> HostRejected.from(line)?.let { rejection ->
@@ -906,7 +906,7 @@ internal class AgentProcess(
     }
   }
 
-  /** Forgets what the last connection's Pi said over OOPBoT's channel, none of which outlives that Pi. */
+  /** Forgets what the last connection's engine said over OOPBoT's channel, none of which outlives that engine. */
   private fun forgetChannel() {
     backgroundTasksState.value = 0
     remoteOutages.clear()
@@ -1027,7 +1027,7 @@ internal class AgentProcess(
     }
   }
 
-  /** Forgets what the last connection's Pi said about its subagents, noting when the active ones were cut off. */
+  /** Forgets what the last connection's engine said about its subagents, noting when the active ones were cut off. */
   private fun clearSubagents() {
     val active = subagentRunsState.value.filter { it.status.active }
     if (active.isNotEmpty()) {
@@ -1045,7 +1045,7 @@ internal class AgentProcess(
       // Each turn adds a response and tool results to the context; compaction shrinks it.
       "turn_end", "compaction_end" -> refreshContextUsage()
 
-      // Pi saves each message as its message_end goes out; a new chat's first one creates its session file.
+      // The engine saves each message as its message_end goes out; a new chat's first one creates its session file.
       "message_end" -> if (event.optJSONObject("message")?.optString("role") == "user") {
         sessionFileState.value?.let(sessions::refreshIfUnlisted)
       }
@@ -1085,7 +1085,7 @@ internal class AgentProcess(
         return
       }
     }
-    // Pi sends a cancel when it stops waiting on a dialog (timeout or abort), so the dialog goes at once; the
+    // The engine sends a cancel when it stops waiting on a dialog (timeout or abort), so the dialog goes at once; the
     // timer below is only the backstop when that cancel never arrives.
     val timeout = dialogTimeoutMillis(event)?.takeIf { it > 0 } ?: return
     val id = event.optString("id")
@@ -1095,7 +1095,7 @@ internal class AgentProcess(
     }
   }
 
-  /** Pi's reader thread is the only caller, so the count has a single writer. */
+  /** The engine's reader thread is the only caller, so the count has a single writer. */
   private fun setExtensionTitle(title: String?) {
     extensionTitleChanges++
     extensionTitleState.value = title
@@ -1145,7 +1145,7 @@ internal class AgentProcess(
     return left
   }
 
-  /** Puts back what [takeDownExtensionUi] took down, except the title or the status and widget keys Pi changed since. */
+  /** Puts back what [takeDownExtensionUi] took down, except the title or the status and widget keys the engine changed since. */
   private fun putBack(left: LeftExtensionUi) {
     if (extensionTitleChanges == left.titleChanges) extensionTitleState.value = left.title
     synchronized(extensionUiLock) {
@@ -1156,7 +1156,7 @@ internal class AgentProcess(
     }
   }
 
-  /** Hands the extension UI to [SessionRepository] for the next Pi on this session, whichever process that is. */
+  /** Hands the extension UI to [SessionRepository] for the next engine on this session, whichever process that is. */
   private fun keepExtensionUi() {
     val sessionFile = sessionFileState.value ?: return
     val ui = LeftExtensionUi(
@@ -1195,13 +1195,13 @@ internal class AgentProcess(
     }
     (data.opt("sessionId") as? String)?.let { sessionIdState.value = it }
     sessionNameState.value = data.opt("sessionName") as? String
-    // With no usable model Pi (1.1.0, still in 1.5.0) reports a placeholder whose provider is "unknown" rather than
+    // With no usable model the engine (1.1.0, still in 1.5.0) reports a placeholder whose provider is "unknown" rather than
     // omitting it.
     timeline.setModel(data.optJSONObject("model")?.takeUnless { it.optString("provider") == "unknown" })
     timeline.setThinkingLevel(data.opt("thinkingLevel") as? String)
   }
 
-  /** Best-effort `get_state` after a change Pi may have adjusted; events and the next change correct a miss. */
+  /** Best-effort `get_state` after a change the engine may have adjusted; events and the next change correct a miss. */
   private suspend fun syncState() {
     try {
       applyState(call("get_state"))
@@ -1210,7 +1210,7 @@ internal class AgentProcess(
     }
   }
 
-  /** Pi's RPC [command]; throws [RpcError]. A null [timeoutMillis] waits until Pi answers or exits. */
+  /** The engine's RPC [command]; throws [RpcError]. A null [timeoutMillis] waits until the engine answers or exits. */
   suspend fun call(
     command: String,
     params: JSONObject = JSONObject(),
@@ -1232,7 +1232,7 @@ internal class AgentProcess(
     /** Dialog method rendered by `ScheduleProposalCard` above the chat composer. */
     const val SCHEDULE_PROPOSAL_METHOD = "schedule_proposal"
 
-    /** How long [holdsPi] stays true once nothing holds Pi; OOPBoT's channel and Pi's output arrive milliseconds apart. */
+    /** How long [holdsEngine] stays true once nothing holds the engine; OOPBoT's channel and the engine's output arrive milliseconds apart. */
     const val HOLD_GRACE_MILLIS = 2_000L
 
     const val RESYNC_TIMEOUT_MILLIS = 15_000L
@@ -1248,7 +1248,7 @@ internal fun helloVersionMismatch(hello: JSONObject, expectedVersion: String): H
   return HostRejected(OOPBOT_VERSION, "OOPBoT engine $reported does not match required $expectedVersion.")
 }
 
-/** The `message` and `images` of Pi's `prompt` and `steer`. */
+/** The `message` and `images` of the engine's `prompt` and `steer`. */
 private fun messageParams(message: String, images: List<ImagePart>): JSONObject {
   val params = JSONObject().put("message", message)
   if (images.isEmpty()) return params
@@ -1256,7 +1256,7 @@ private fun messageParams(message: String, images: List<ImagePart>): JSONObject 
   return params.put("images", JSONArray(parts))
 }
 
-/** The Pi `timestamp` of every message in a `get_messages` history. */
+/** The engine `timestamp` of every message in a `get_messages` history. */
 private fun messageTimestamps(messages: JSONArray): Set<Long> = (0 until messages.length()).mapNotNullTo(HashSet()) {
   messages.optJSONObject(it)?.optLong("timestamp")?.takeIf { timestamp -> timestamp > 0 }
 }

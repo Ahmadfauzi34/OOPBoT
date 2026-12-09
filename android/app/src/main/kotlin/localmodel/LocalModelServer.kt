@@ -27,7 +27,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * The endpoint Pi's `oopbot-local` provider talks to: OpenAI's chat completions, keyed with [apiKey], on loopback
+ * The endpoint the engine's `oopbot-local` provider talks to: OpenAI's chat completions, keyed with [apiKey], on loopback
  * [port]. Each request waits its turn in the scheduler through [serve], then is proxied byte for byte to the model the
  * `:inference` process serves, while [StreamProgress] reads the chunks for the chat's status line.
  *
@@ -96,7 +96,7 @@ internal class LocalModelServer(
         } catch (failure: LocalModelException) {
           client.fail(failure.message)
         } catch (failure: IOException) {
-          // Pi hanging up closes the engine's connection on purpose, which fails the read in progress.
+          // The engine hanging up closes the engine's connection on purpose, which fails the read in progress.
           call.ensureActive()
           Log.w(TAG, "Lost the connection to $modelId's engine", failure)
           client.fail(AppStrings.get(R.string.local_model_error_connection, modelId, failure.message.orEmpty()))
@@ -106,12 +106,12 @@ internal class LocalModelServer(
         }
       }
     } catch (_: CancellationException) {
-      // Pi hung up; the scheduler has dropped or ended its request.
+      // The engine hung up; the scheduler has dropped or ended its request.
     }
   }
 
   /**
-   * Forwards [body] to the engine. An engine still finishing a request Pi gave up on, as LiteRT-LM does until a
+   * Forwards [body] to the engine. An engine still finishing a request the engine gave up on, as LiteRT-LM does until a
    * cancelled prompt read ends, answers 503; the request is tried again for a while rather than failing the next turn.
    */
   private suspend fun proxy(
@@ -206,7 +206,7 @@ internal class LocalModelServer(
     }
   }
 
-  /** The response to Pi, written from the handler thread and the keepalive coroutine. */
+  /** The response to the engine, written from the handler thread and the keepalive coroutine. */
   private class Client(private val response: HttpResponse) {
     private val lock = Any()
 
@@ -250,7 +250,7 @@ internal class LocalModelServer(
       try {
         writeError(JSONObject().put("message", message).put("type", ERROR_TYPE))
       } catch (_: IOException) {
-        // Pi already went away.
+        // The engine already went away.
       }
     }
 
@@ -267,7 +267,7 @@ internal class LocalModelServer(
     private const val ERROR_TYPE = "local_model_unavailable"
     private const val KEEPALIVE_MILLIS = 10_000L
 
-    /** How long a request waits for an engine that's still ending a request Pi gave up on, and how often it asks. */
+    /** How long a request waits for an engine that's still ending a request the engine gave up on, and how often it asks. */
     private const val BUSY_RETRY_MILLIS = 30_000L
     private const val BUSY_RETRY_DELAY_MILLIS = 500L
     private const val STATUS_OK = 200

@@ -31,9 +31,9 @@ internal fun TimelineItem.ToolCall.withResult(output: String?, failed: Boolean, 
 
 /**
  * The figure for a [toolName] call with [args] whose result came: [output], whether it [failed], and the result's
- * [details]. Edits count the `+` and `-` lines of the diff Pi's edit tool returns, so an edit from before Pi returned
+ * [details]. Edits count the `+` and `-` lines of the diff the engine's edit tool returns, so an edit from before the engine returned
  * one, or one that failed, has none. A write counts the lines it wrote. A shell command reads its status from the last
- * line Pi appends to the output.
+ * line the engine appends to the output.
  */
 internal fun stepFigure(
   toolName: String,
@@ -56,7 +56,7 @@ private fun editFigure(failed: Boolean, details: JSONObject?): StepFigure.Lines?
   return details.optString("diff").takeIf { it.isNotEmpty() }?.let(::diffLines)
 }
 
-/** The `+` and `-` lines of Pi's diff (`+12 text`, `-12 text`); context lines start with a space. */
+/** The `+` and `-` lines of the engine's diff (`+12 text`, `-12 text`); context lines start with a space. */
 private fun diffLines(diff: String): StepFigure.Lines {
   var added = 0
   var removed = 0
@@ -76,7 +76,7 @@ private fun lineCount(text: String): Int {
   return if (text.endsWith('\n')) breaks else breaks + 1
 }
 
-/** The status Pi's shell tool appends as the output's last line, or null when the command exited with 0. */
+/** The status the engine's shell tool appends as the output's last line, or null when the command exited with 0. */
 private fun shellStatus(output: String): StepFigure? {
   val last = output.trimEnd().substringAfterLast('\n')
   if (last == "Command aborted") return StepFigure.Stopped

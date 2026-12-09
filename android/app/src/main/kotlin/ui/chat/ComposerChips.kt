@@ -36,7 +36,7 @@ internal fun ModelChip(model: JSONObject?, onClick: () -> Unit, modifier: Modifi
   }
 }
 
-/** The reasoning effort Pi reports for the chat; opens the reasoning picker. */
+/** The reasoning effort the engine reports for the chat; opens the reasoning picker. */
 @Composable
 internal fun ThinkingChip(thinkingLevel: String?, onClick: () -> Unit) {
   ToolbarChip(onClick, onClickLabel = stringResource(R.string.chat_reasoning)) {

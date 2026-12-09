@@ -3,7 +3,7 @@ package app.oopbot.data
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Whether idle chats need a reload after a write to Pi's configuration that reports whether it changed anything. A
+ * Whether idle chats need a reload after a write to the engine's configuration that reports whether it changed anything. A
  * write that throws or is cancelled may have changed the configuration before its answer was lost, and a retry then
  * finds nothing left to change, so the next write to finish asks for the reload the lost one owed.
  */

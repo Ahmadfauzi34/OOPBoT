@@ -221,7 +221,7 @@ internal class FileExplorerState(
   }
 
   /**
-   * Lists the top folder and every expanded one again, together, since Pi may have changed any of them. An expanded
+   * Lists the top folder and every expanded one again, together, since the engine may have changed any of them. An expanded
    * folder that can't be listed any more (deleted or renamed) collapses; when the top folder itself can't be, the
    * whole tree goes, so its failure shows instead of files that may no longer be there. A lost connection to a remote
    * workspace's host shows as [lose] does.

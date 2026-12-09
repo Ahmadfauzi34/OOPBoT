@@ -29,7 +29,7 @@ import org.json.JSONObject
  * Serves OpenAI Chat Completions from one LiteRT-LM [engine], one request at a time (the main process queues them).
  *
  * LiteRT-LM keeps a conversation's tokens in the model's cache, but it has no way to diff a resent history against
- * it. Pi resends everything on every request, so this keeps one live [Conversation] and the [Transcript] of what it
+ * it. The engine resends everything on every request, so this keeps one live [Conversation] and the [Transcript] of what it
  * holds, and sends only the new tail when a request extends it (see [planTurn]); anything else starts a new
  * conversation seeded with the request's history, which the model then reads again in full.
  */
@@ -82,7 +82,7 @@ internal class ChatServer(
     }
     val started = SystemClock.elapsedRealtime()
     val events = ReplyEvents()
-    // The main process hangs up when Pi stops, which may come while the model is still silently reading the prompt.
+    // The main process hangs up when the engine stops, which may come while the model is still silently reading the prompt.
     request.onHangUp { events.queue.put(ReplyEvent.HungUp) }
     val turn = try {
       send(chat, plan, events)
@@ -218,7 +218,7 @@ internal class ChatServer(
    * many it wrote. A new conversation ([heldBefore] null) read its whole prompt. Before a user message, LiteRT-LM drops
    * the last turn's reasoning from the cache by rewinding and reading that turn's messages again, and it only reports
    * the last read; so [heldBefore] counts as cached only when the turn added exactly what it read and wrote. Null if
-   * the engine can't tell at all.
+   * The engine can't tell at all.
    */
   @OptIn(ExperimentalApi::class)
   private fun usage(live: Conversation, heldBefore: Int?): Usage? {

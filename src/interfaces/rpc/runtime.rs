@@ -186,7 +186,7 @@ impl Drop for PendingUiRequestGuard {
                 map.remove(&self.req_id).is_some()
             };
             if removed {
-                // M1: Pi berhenti menunggu (timeout/abort) — kartu dialog di
+                // M1: the engine berhenti menunggu (timeout/abort) — kartu dialog di
                 // Android harus ikut pergi, bukan jadi zombie sampai timer
                 // Android-nya sendiri habis. Pola yang sama dengan
                 // PendingScheduleRequestGuard di bawah: kirim pembatalan

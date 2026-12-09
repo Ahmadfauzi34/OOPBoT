@@ -82,7 +82,7 @@ internal fun LoginSheet(providerId: String, onDismiss: () -> Unit) {
   LaunchedEffect(flow) {
     flow.run(accounts, providerId)
     if (flow.outcome != LoginOutcome.SignedIn) return@LaunchedEffect
-    // Signing in refreshed the status, so it shows whether Pi already installs the plugin.
+    // Signing in refreshed the status, so it shows whether the engine already installs the plugin.
     val installed = accounts.status.value?.npmPackages.orEmpty()
     if (providerId == CLAUDE_PROVIDER && CLAUDE_PLUGIN_PACKAGE !in installed) {
       offerClaudePlugin = true
@@ -92,7 +92,7 @@ internal fun LoginSheet(providerId: String, onDismiss: () -> Unit) {
     finished = true
   }
   val browserUrl = flow.browser?.url
-  // Pi waits for the browser round trip, so open the page as soon as it is known.
+  // The engine waits for the browser round trip, so open the page as soon as it is known.
   LaunchedEffect(browserUrl) {
     if (browserUrl != null) open(browserUrl)
   }

@@ -16,7 +16,7 @@ internal class ModelForm(config: ModelConfig) {
   var images by mutableStateOf(config.images == true)
   var reasoning by mutableStateOf(config.reasoning == true)
 
-  /** Pi's `thinkingLevelMap`; null leaves every level at Pi's default. */
+  /** The engine's `thinkingLevelMap`; null leaves every level at the engine's default. */
   var levelMap by mutableStateOf(config.thinkingLevelMap)
     private set
   var contextWindow by mutableStateOf(config.contextWindow?.toString().orEmpty())
@@ -44,7 +44,7 @@ internal class ModelForm(config: ModelConfig) {
 
   val valid: Boolean get() = !contextWindowInvalid && !maxTokensInvalid && !costInvalid
 
-  /** Pi offers a level unless the map marks it null; `xhigh` and `max` need an explicit value. */
+  /** The engine offers a level unless the map marks it null; `xhigh` and `max` need an explicit value. */
   fun levelEnabled(level: String): Boolean {
     val map = levelMap
     if (map == null || !map.containsKey(level)) return level !in EXPLICIT_LEVELS

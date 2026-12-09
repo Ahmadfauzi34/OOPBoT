@@ -14,7 +14,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * A minimal HTTP/1.1 server on 127.0.0.1 for the local model endpoints: Pi's requests to the main process, and the main
+ * A minimal HTTP/1.1 server on 127.0.0.1 for the local model endpoints: the engine's requests to the main process, and the main
  * process's to the LiteRT-LM engine. One thread per connection, since a request lives as long as the model writes, and
  * one request per connection (`Connection: close`), which is all pi-ai's and the proxy's clients need.
  */

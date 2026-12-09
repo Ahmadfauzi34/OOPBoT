@@ -12,7 +12,7 @@ import java.io.IOException
 
 /** The models of a provider draft, as the add-models and model pages edit them. */
 internal interface ModelDraft {
-  /** The Pi API the models use, which picks between catalogue entries sharing an id. */
+  /** The engine API the models use, which picks between catalogue entries sharing an id. */
   val api: String
 
   /** False until the draft can offer models, for example before the connection is checked. */
@@ -24,7 +24,7 @@ internal interface ModelDraft {
   /** True while [loadAvailable] asks the provider for its models. */
   val loadingAvailable: Boolean get() = false
 
-  /** Why the provider's own list of models couldn't be read; [available] then falls back to Pi's catalogue. */
+  /** Why the provider's own list of models couldn't be read; [available] then falls back to the engine's catalogue. */
   val availableError: String? get() = null
 
   /** The models on the provider page, in order. */
@@ -42,7 +42,7 @@ internal interface ModelDraft {
   /** Takes the model off the provider page. */
   fun remove(modelId: String)
 
-  /** Adds [modelId] as a custom model, looked up in Pi's catalogue through [lookup]; [customLookup] tracks it. */
+  /** Adds [modelId] as a custom model, looked up in the engine's catalogue through [lookup]; [customLookup] tracks it. */
   suspend fun addCustom(modelId: String, lookup: suspend (String) -> ModelConfig, fallbackError: String)
 
   /** Fills [available] for the add-models page, for example from the provider's own list of models. */

@@ -4,14 +4,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The `models.json` model fields OOPBoT edits; null means the field is absent and Pi uses its
+ * The `models.json` model fields OOPBoT edits; null means the field is absent and the engine uses its
  * default. The host keeps every other field an entry has.
  */
 internal data class ModelConfig(
   val id: String,
   val name: String? = null,
   val reasoning: Boolean? = null,
-  /** Pi thinking level to the value sent to the provider; a null value marks the level unsupported. */
+  /** The engine thinking level to the value sent to the provider; a null value marks the level unsupported. */
   val thinkingLevelMap: Map<String, String?>? = null,
   val images: Boolean? = null,
   val contextWindow: Long? = null,
@@ -43,7 +43,7 @@ internal data class ModelConfig(
   }
 
   companion object {
-    /** Pi's thinking levels, lowest first. */
+    /** The engine's thinking levels, lowest first. */
     val THINKING_LEVELS = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
     private const val TEXT = "text"
@@ -68,7 +68,7 @@ internal data class ModelConfig(
   }
 }
 
-/** Prices in US dollars per million tokens; Pi needs all four together. */
+/** Prices in US dollars per million tokens; the engine needs all four together. */
 internal data class ModelCost(val input: Double, val output: Double, val cacheRead: Double, val cacheWrite: Double) {
   fun toJson(): JSONObject = JSONObject()
     .put("input", input)

@@ -14,7 +14,7 @@ internal data class ArchivedSession(val session: SessionInfo, val archivedAt: Lo
 /**
  * Which chats are archived. An archived chat leaves its workspace's tab menu and opens only as a read-only transcript
  * until it is restored; its session file stays until it is deleted from the archive, the only place chats are deleted.
- * Archive marks live in [Preferences] by session path, so Pi and its files know nothing of them.
+ * Archive marks live in [Preferences] by session path, so the engine and its files know nothing of them.
  */
 internal class SessionArchive(
   private val repository: SessionRepository,

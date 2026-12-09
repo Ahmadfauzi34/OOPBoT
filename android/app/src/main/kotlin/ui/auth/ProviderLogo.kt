@@ -11,7 +11,7 @@ import app.oopbot.ui.theme.oopbotColors
 /** Claude's brand orange; the other marks are monochrome, so they follow the theme's foreground. */
 private val ClaudeOrange = Color(0xFFD97757)
 
-/** The brand mark beside a provider Pi ships; nothing for other providers. */
+/** The brand mark beside a provider the engine ships; nothing for other providers. */
 @Composable
 internal fun ProviderLogo(providerId: String, modifier: Modifier = Modifier) {
   val icon = when (providerId) {

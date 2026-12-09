@@ -8,7 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** `setWidget` requests as Pi's RPC mode sends them, applied to the widgets a chat shows. */
+/** `setWidget` requests as the engine's RPC mode sends them, applied to the widgets a chat shows. */
 class ExtensionWidgetTest {
   private fun request(key: String?, lines: List<Any?>?, placement: String? = null) = JSONObject()
     .put("type", "extension_ui_request")

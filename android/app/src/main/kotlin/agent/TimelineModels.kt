@@ -6,15 +6,15 @@ import app.oopbot.core.model.NoticeLevel
 import app.oopbot.core.model.ScheduleProposalUi
 import org.json.JSONObject
 
-/** Everything the chat screen renders for one Pi process. [model] is Pi's model JSON (`provider`, `id`, `input`). */
+/** Everything the chat screen renders for one engine process. [model] is the engine's model JSON (`provider`, `id`, `input`). */
 @Immutable
 data class TimelineState(
   val items: List<TimelineItem> = emptyList(),
   val busy: Boolean = false,
   val queue: List<String> = emptyList(),
-  /** The first of the dialogs Pi waits on; the next shows once this one is answered or expires. */
+  /** The first of the dialogs the engine waits on; the next shows once this one is answered or expires. */
   val pendingUi: ExtensionUiRequest? = null,
-  /** The ids of every dialog Pi waits on, oldest first, [pendingUi]'s among them. */
+  /** The ids of every dialog the engine waits on, oldest first, [pendingUi]'s among them. */
   val pendingUiIds: List<String> = emptyList(),
   /**
    * [pendingUi]'s place among the dialogs asked since none were waiting, counting from 1, and how many of those
@@ -25,8 +25,8 @@ data class TimelineState(
   val model: JSONObject? = null,
   val thinkingLevel: String? = null,
   /**
-   * Pi may already have taken [queue]'s messages for its next turn: from `turn_end` until that turn's reply starts
-   * or the run ends. `clear_queue` still returns them meanwhile, yet Pi delivers them anyway.
+   * The engine may already have taken [queue]'s messages for its next turn: from `turn_end` until that turn's reply starts
+   * or the run ends. `clear_queue` still returns them meanwhile, yet the engine delivers them anyway.
    */
   val queueInFlight: Boolean = false,
 ) {
@@ -48,8 +48,8 @@ internal const val STREAM_UPDATE_MILLIS = 100L
 
 /**
  * One row of the chat stream. [key] stays the same while a streamed block is rebuilt from `message_end`. User
- * messages and text blocks carry their message's `timestamp`: when Pi created it, or when this process first saw it
- * if Pi gave none.
+ * messages and text blocks carry their message's `timestamp`: when the engine created it, or when this process first saw it
+ * if the engine gave none.
  */
 @Immutable
 sealed interface TimelineItem {
@@ -109,7 +109,7 @@ sealed interface TimelineItem {
 
   /**
    * A message an extension showed with `ctx.ui.notify`, or a notice of OOPBoT's own ([appNotice]) shown the same way.
-   * Pi keeps no record of either, so OOPBoT saves it as a [SavedNotice] and puts it back whenever the chat reloads its
+   * The engine keeps no record of either, so OOPBoT saves it as a [SavedNotice] and puts it back whenever the chat reloads its
    * history.
    */
   @Immutable
@@ -124,7 +124,7 @@ sealed interface TimelineItem {
   data class Notice(override val key: String, val kind: NoticeKind) : TimelineItem
 
   /**
-   * Closes a run that started at [startedAt]; [durationMillis] is null while Pi is still working. A run the user
+   * Closes a run that started at [startedAt]; [durationMillis] is null while the engine is still working. A run the user
    * [stopped] ended with Stop.
    */
   @Immutable
@@ -152,25 +152,25 @@ sealed interface TimelineItem {
   ) : TimelineItem
 }
 
-/** What a [TimelineItem.Notice] says about Pi's own work on the chat. */
+/** What a [TimelineItem.Notice] says about the engine's own work on the chat. */
 enum class NoticeKind {
   Retrying,
   Compacting,
   Compacted,
 }
 
-/** What failed in a [TimelineItem.Error]. The messages are Pi's own words, which OOPBoT shows as they are. */
+/** What failed in a [TimelineItem.Error]. The messages are the engine's own words, which OOPBoT shows as they are. */
 @Immutable
 sealed interface ErrorCause {
-  /** A request to the model failed; [message] is null when Pi gave no reason. */
+  /** A request to the model failed; [message] is null when the engine gave no reason. */
   @Immutable
   data class Request(val message: String?) : ErrorCause
 
-  /** Compacting the context failed; [message] is null when Pi gave no reason. */
+  /** Compacting the context failed; [message] is null when the engine gave no reason. */
   @Immutable
   data class Compaction(val message: String?) : ErrorCause
 
-  /** An extension's command threw [error]; [path] is how Pi names the extension. */
+  /** An extension's command threw [error]; [path] is how engine names the extension. */
   @Immutable
   data class Extension(val path: String, val error: String) : ErrorCause
 }
@@ -183,7 +183,7 @@ enum class ToolStatus { Pending, Running, Done }
 
 /**
  * A blocking `extension_ui_request` dialog (`select`, `confirm`, `input`, `editor`, or `schedule_proposal`) awaiting
- * an answer. [expiresAt] is when Pi stops waiting and answers with its default ([System.currentTimeMillis]); null when
+ * an answer. [expiresAt] is when the engine stops waiting and answers with its default ([System.currentTimeMillis]); null when
  * it waits for good.
  */
 @Immutable
@@ -200,13 +200,13 @@ data class ExtensionUiRequest(
 )
 
 /**
- * How long Pi waits on dialog `extension_ui_request` [event] before answering it with its default, or null when it waits
- * for the answer. Pi treats a `timeout` of 0 as none and answers a negative one at once.
+ * How long the engine waits on dialog `extension_ui_request` [event] before answering it with its default, or null when it waits
+ * for the answer. The engine treats a `timeout` of 0 as none and answers a negative one at once.
  */
 internal fun dialogTimeoutMillis(event: JSONObject): Long? =
   (event.opt("timeout") as? Number)?.toLong()?.takeIf { it != 0L }?.coerceAtLeast(0)
 
-/** One-shot UI actions requested by Pi extensions. */
+/** One-shot UI actions requested by engine extensions. */
 sealed interface TimelineEffect {
   data class SetEditorText(val text: String) : TimelineEffect
 }

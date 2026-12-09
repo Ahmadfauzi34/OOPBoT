@@ -24,13 +24,13 @@ internal enum class SubagentStatus {
 }
 
 /**
- * One subagent the chat's Pi runs or ran since the user's last message, from the `runs` list the `oopbot-subagents`
+ * One subagent the chat's engine runs or ran since the user's last message, from the `runs` list the `oopbot-subagents`
  * extension sends on OOPBoT's channel. [id] is the run's own id, [toolCallId] the parent's `subagent` tool call that
  * started it. [agent] is the agent definition's name, [description] the few words the model gave the task. Times are
  * epoch milliseconds. [messages] counts the messages in the subagent's transcript, so a screen showing it knows when
  * to read it again. [inFlight] counts the subagent's tool calls handed to the parent that haven't come back, which
  * [askingSubagent] uses to tell whose question the chat's card shows. [steering] holds the steers sent to it that it
- * hasn't read yet, oldest first, as Pi queued them.
+ * hasn't read yet, oldest first, as the engine queued them.
  */
 internal data class SubagentRun(
   val id: String,
@@ -94,8 +94,8 @@ internal sealed interface SubagentAsker {
 }
 
 /**
- * Who asked the dialog the chat's card shows, from the chat's [runs] and its [timeline]. Pi's `extension_ui_request`
- * doesn't say which tool call raised it, and Pi emits `tool_execution_start` before a call's permission checks run, so
+ * Who asked the dialog the chat's card shows, from the chat's [runs] and its [timeline]. The engine's `extension_ui_request`
+ * doesn't say which tool call raised it, and the engine emits `tool_execution_start` before a call's permission checks run, so
  * a subagent is named only when nothing else could have asked: exactly one run has tool calls in flight and the
  * parent has none of its own running. A `subagent` call counts as the parent's own until its run appears, since until
  * then it may be the call a permission extension asks about. Never a guess between subagents.

@@ -19,8 +19,8 @@ import org.json.JSONObject
 internal data class RemoteOutage(val hostId: String?, val failure: RemoteFailure?)
 
 /**
- * Whether the remote host of the chat in [cwd] was lost, as its Pi's `oopbot-remote` extension last said over OOPBoT's
- * channel ([TOPIC]) after a check or a tool call, or as the host said when Pi couldn't start there. [remoteHosts]
+ * Whether the remote host of the chat in [cwd] was lost, as its engine's `oopbot-remote` extension last said over OOPBoT's
+ * channel ([TOPIC]) after a check or a tool call, or as the host said when the engine couldn't start there. [remoteHosts]
  * learns each of these too, and gives the host the chat's stand-in folder stands for. A host with a saved password is
  * signed in again in [scope], and [send] tells the extension so on [TOPIC].
  */
@@ -30,7 +30,7 @@ internal class RemoteOutages(
   private val scope: CoroutineScope,
   private val send: suspend (JSONObject) -> Unit,
 ) {
-  /** Not saved: each connection's Pi says so again at its first check. */
+  /** Not saved: each connection's engine says so again at its first check. */
   private val stateFlow = MutableStateFlow<RemoteOutage?>(null)
 
   /** The chat's remote host while it was last found lost; null while it works, and for a local chat. */
@@ -63,7 +63,7 @@ internal class RemoteOutages(
     }
   }
 
-  /** The chat's host, when [rejection] says Pi couldn't start because it can't be reached; [remoteHosts] learns so. */
+  /** The chat's host, when [rejection] says the engine couldn't start because it can't be reached; [remoteHosts] learns so. */
   fun refused(rejection: HostRejected): RemoteOutage? {
     if (!RemoteFailure.isDisconnect(rejection.code)) return null
     val hostId = hostId() ?: return null
@@ -81,7 +81,7 @@ internal class RemoteOutages(
   }
 
   /**
-   * Forgets the outage: the Pi that saw it is gone, or the user connected the host again, so the chat stops saying
+   * Forgets the outage: the engine that saw it is gone, or the user connected the host again, so the chat stops saying
    * it's lost until a check or a tool call finds it so.
    */
   fun clear() {

@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Serves the downloaded models to Pi: the endpoint Pi's `oopbot-local` provider calls while [serve] is on, the
+ * Serves the downloaded models to the engine: the endpoint the engine's `oopbot-local` provider calls while [serve] is on, the
  * scheduler that runs one request and keeps one model loaded at a time, and the `:inference` process that holds that
  * model. Keeps OOPBoT awake while a request waits or runs, unloads the model after the [preferences]' idle minutes
  * without requests, unloads an idle model as soon as Android says OOPBoT went to the background, and saves a GPU or
@@ -48,7 +48,7 @@ internal class LocalModelRuntime(
   /** What the `:inference` process is doing. */
   val state: StateFlow<RuntimeState> = process.state
 
-  /** Each Pi session's request in flight, keyed by Pi's session id. */
+  /** Each engine session's request in flight, keyed by the engine's session id. */
   val sessions: StateFlow<Map<String, SessionActivity>> =
     combine(scheduler.queue, process.state, live, ::activities).stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
@@ -77,7 +77,7 @@ internal class LocalModelRuntime(
     scope.launch { scheduler.endLease(session) }
   }
 
-  /** Opens the endpoint for Pi, or closes it and unloads the model. */
+  /** Opens the endpoint for the engine, or closes it and unloads the model. */
   fun serve(enabled: Boolean) {
     if (!enabled) {
       server?.close()

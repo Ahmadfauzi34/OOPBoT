@@ -6,9 +6,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * What extensions showed in chats whose Pi OOPBoT stopped (parked, reloaded, closed), by session file, such as the
- * title or statuses they set. OOPBoT restarts Pi far more often than someone running it in a terminal would, so these
- * outlive those restarts as they would in a Pi that kept running. Kept in memory only: like Pi itself, a restarted app
+ * What extensions showed in chats whose engine OOPBoT stopped (parked, reloaded, closed), by session file, such as the
+ * title or statuses they set. OOPBoT restarts the engine far more often than someone running it in a terminal would, so these
+ * outlive those restarts as they would in an engine that kept running. Kept in memory only: like the engine itself, a restarted app
  * starts without them.
  */
 internal class KeptBySession<T : Any> {

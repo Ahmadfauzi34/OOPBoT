@@ -184,7 +184,7 @@ private fun ContextDetails(usage: ContextUsage?, percent: Int?) {
       Detail(stringResource(R.string.context_window_tokens, formatTokens(tokens), formatTokens(window)))
     } else {
       Detail(stringResource(R.string.context_window_no_data))
-      // Right after a compaction Pi knows the window but not the count until the next reply.
+      // Right after a compaction the engine knows the window but not the count until the next reply.
       window?.let { Detail(stringResource(R.string.session_context_unknown, formatTokens(it))) }
     }
     usage?.cost?.takeIf { it > 0 }?.let { Detail(stringResource(R.string.context_window_session_cost, formatCost(it))) }

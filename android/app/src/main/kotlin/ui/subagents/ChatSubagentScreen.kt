@@ -82,7 +82,7 @@ private val SEND_ICON_SIZE = 18.dp
  * The subagent the chat's `subagent` tool call [toolCallId] started, in place of the chat in its pane: live while it
  * runs, read only once it's done. The chat's question card shows under the transcript, answered through the chat's
  * [controller], since the subagent's questions are the chat's. While it is active, a box steers it and Stop ends it,
- * with the steers it hasn't read yet over it, as the chat's composer has Pi's queue. [chatTitle] is the chat's title,
+ * with the steers it hasn't read yet over it, as the chat's composer has the engine's queue. [chatTitle] is the chat's title,
  * [controls] the pane's.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -138,7 +138,7 @@ internal fun ChatSubagentScreen(
         PendingSubagentSteering(
           run = run,
           compact = compact,
-          // As in the chat, not while Pi may be taking the steers for the subagent's next turn.
+          // As in the chat, not while the engine may be taking the steers for the subagent's next turn.
           canEdit = live?.state?.queueInFlight == false,
           onEdit = { controller.scope.launch { draft.putBack(process.liveSubagents.takeSteers(run.id)) } },
           modifier = Modifier.weight(1f, fill = false),

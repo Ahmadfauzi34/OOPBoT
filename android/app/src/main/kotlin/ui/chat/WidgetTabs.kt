@@ -170,7 +170,7 @@ internal class SubagentsTab(val running: Int, val queued: Int, val waiting: Bool
 }
 
 /**
- * The widgets Pi draws on one edge of the editor as tabs hanging from that edge of the composer: its top border for
+ * The widgets the engine draws on one edge of the editor as tabs hanging from that edge of the composer: its top border for
  * widgets above the editor, its bottom border for those below. The strip unfolds out of the border with its first
  * widget and folds back with its last, a tab added later rises out of the border, and one removed fades. A label
  * stops at 150 dp, and a strip with more tabs than fit scrolls sideways, fading at an edge it continues past. A tab
@@ -434,8 +434,8 @@ internal fun WidgetPanelSlot(
 }
 
 /**
- * A widget's lines as Pi sent them, in monospace and wrapped like Pi's terminal UI, up to [PANEL_MAX_HEIGHT], or
- * [PANEL_TIGHT_MAX_HEIGHT] when [tight], and then scrolling. Unlike Pi's terminal UI, which shows the first 10 lines,
+ * A widget's lines as the engine sent them, in monospace and wrapped like the engine's terminal UI, up to [PANEL_MAX_HEIGHT], or
+ * [PANEL_TIGHT_MAX_HEIGHT] when [tight], and then scrolling. Unlike the engine's terminal UI, which shows the first 10 lines,
  * every line is here. Beside them at the top, a button opens the widget in a sheet.
  */
 @Composable
@@ -526,7 +526,7 @@ internal fun WidgetSheet(item: KeyedWidget, tabs: WidgetTabs, onDismiss: () -> U
 
 /**
  * A tab's label: the widget's key with dashes and underscores as spaces and its first letter capitalized, so
- * `plan-todos` reads "Plan todos". Pi gives a widget no title of its own, only the key its extension chose.
+ * `plan-todos` reads "Plan todos". The engine gives a widget no title of its own, only the key its extension chose.
  */
 internal fun widgetLabel(key: String): String =
   key.replace('-', ' ').replace('_', ' ').trim().replaceFirstChar { it.titlecase() }.ifEmpty { key }

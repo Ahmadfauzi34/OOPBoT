@@ -24,7 +24,7 @@ internal data class ModelArtifact(
 )
 
 /**
- * A model OOPBoT offers, with every build of it; [id] is its model id under the `oopbot-local` provider in Pi.
+ * A model OOPBoT offers, with every build of it; [id] is its model id under the `oopbot-local` provider in the engine.
  * [cacheBytesPerToken] is what its attention cache takes per token of context at 16 bits, which decides whether a phone
  * has the memory for a longer context.
  */
@@ -38,7 +38,7 @@ internal data class CatalogModel(
 
 /**
  * A model whose chosen [artifact] is downloaded and verified at [file], run with [contextSize] tokens of context, which
- * Pi is told as the model's context window.
+ * The engine is told as the model's context window.
  */
 internal data class InstalledModel(
   val model: CatalogModel,
@@ -60,7 +60,7 @@ internal sealed interface RuntimeState {
   data class Failed(val modelId: String, val message: String) : RuntimeState
 }
 
-/** Where one Pi session's request to a local model stands, for the chat to show while it waits. */
+/** Where one engine session's request to a local model stands, for the chat to show while it waits. */
 internal sealed interface SessionActivity {
   /** Behind [position] other requests; [waitingFor] is the model another chat holds, when that's what it waits on. */
   data class Queued(val modelId: String, val waitingFor: String?, val position: Int) : SessionActivity

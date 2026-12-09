@@ -34,7 +34,7 @@ private sealed interface TermuxVersion {
   data class Loaded(val version: String?) : TermuxVersion
 }
 
-/** Outcome of the last "Reinstall Pi runtime" run on this screen. */
+/** Outcome of the last "Reinstall OOPBoT engine" run on this screen. */
 private sealed interface ReinstallOutcome {
   data class Installed(val version: String) : ReinstallOutcome
 
@@ -43,7 +43,7 @@ private sealed interface ReinstallOutcome {
 
 /**
  * The agent and the Termux it runs in: their versions, the running agents page, the permissions page, and reinstalling
- * the pinned Pi runtime.
+ * the pinned engine runtime.
  */
 @Composable
 internal fun AgentSection(
@@ -64,7 +64,7 @@ internal fun AgentSection(
     // App scope: leaving Settings must not abort a half-finished npm install.
     graph.scope.launch {
       outcome = try {
-        val keepAlive = graph.keepAlive.acquire("Pi install")
+        val keepAlive = graph.keepAlive.acquire("engine install")
         val version = keepAlive.use { hostClient.ensure(reinstall = true) { line -> progressLine = line } }
         ReinstallOutcome.Installed(version)
       } catch (failure: IOException) {
@@ -140,7 +140,7 @@ private fun rememberAgentStatus(hostClient: HostClient): String {
     },
     hello?.let { current ->
       current.oopbotVersion?.let { stringResource(R.string.settings_oopbot_version, it) }
-        ?: stringResource(R.string.settings_pi_missing)
+        ?: stringResource(R.string.settings_engine_missing)
     },
   ).joinToString(stringResource(R.string.separator_dot))
 }
@@ -160,7 +160,7 @@ private fun ReinstallRow(
       else -> null
     }
   SettingsRow(
-    title = stringResource(R.string.settings_reinstall_pi),
+    title = stringResource(R.string.settings_reinstall_engine),
     subtitle = subtitle,
     enabled = !installing,
     onClick = onReinstall,

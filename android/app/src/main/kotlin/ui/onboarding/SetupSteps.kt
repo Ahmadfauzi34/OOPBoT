@@ -98,7 +98,7 @@ internal fun stepSpec(step: SetupStep, state: OnboardingState, onAction: (SetupA
       )
     }
 
-    SetupStep.InstallPi -> installPiSpec(state, onAction)
+    SetupStep.InstallEngine -> installEngineSpec(state, onAction)
 
     SetupStep.SignIn -> signInSpec(state, onAction)
   }
@@ -275,16 +275,16 @@ private fun termuxSetupSpec(state: OnboardingState, onAction: (SetupAction) -> U
 }
 
 @Composable
-private fun installPiSpec(state: OnboardingState, onAction: (SetupAction) -> Unit): StepSpec {
-  val status = state.status(SetupStep.InstallPi)
+private fun installEngineSpec(state: OnboardingState, onAction: (SetupAction) -> Unit): StepSpec {
+  val status = state.status(SetupStep.InstallEngine)
   val version = state.expectedOopbotVersion
   val install = StepButton(stringResource(R.string.onboarding_install_action), state.canLaunchHost) {
-    onAction(SetupAction.InstallPi)
+    onAction(SetupAction.InstallEngine)
   }
   val retry =
-    StepButton(stringResource(R.string.onboarding_retry), state.canLaunchHost) { onAction(SetupAction.InstallPi) }
+    StepButton(stringResource(R.string.onboarding_retry), state.canLaunchHost) { onAction(SetupAction.InstallEngine) }
   return StepSpec(
-    step = SetupStep.InstallPi,
+    step = SetupStep.InstallEngine,
     icon = R.drawable.ic_lucide_bot,
     title = stringResource(R.string.onboarding_install_title),
     body = when (status) {
@@ -297,7 +297,7 @@ private fun installPiSpec(state: OnboardingState, onAction: (SetupAction) -> Uni
       StepStatus.Failed -> listOf(retry)
       else -> emptyList()
     },
-    error = state.errorFor(SetupStep.InstallPi)?.let {
+    error = state.errorFor(SetupStep.InstallEngine)?.let {
       it.message ?: stringResource(R.string.onboarding_install_failed)
     },
     // `ensure` reports progress only when it installs, starting with `npm ci`; until then it's checking the agent.
@@ -317,7 +317,7 @@ private fun signInSpec(state: OnboardingState, onAction: (SetupAction) -> Unit):
     step = SetupStep.SignIn,
     icon = R.drawable.ic_lucide_key_round,
     title = stringResource(R.string.onboarding_signin_title),
-    body = stringResource(if (enabled) R.string.onboarding_signin_body else R.string.onboarding_signin_needs_pi),
+    body = stringResource(if (enabled) R.string.onboarding_signin_body else R.string.onboarding_signin_needs_engine),
     status = state.status(SetupStep.SignIn),
     extra = { SignInChoices(state.authStatus, enabled, onAction) },
   )

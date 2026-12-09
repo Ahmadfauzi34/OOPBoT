@@ -303,7 +303,7 @@ private fun StreamArea(
 }
 
 /**
- * The first extension dialog Pi waits on, between the stream and the composer, naming the subagent that asked it
+ * The first extension dialog the engine waits on, between the stream and the composer, naming the subagent that asked it
  * when OOPBoT can tell; the label follows the chat's subagents and tool calls as they change.
  */
 @Composable
@@ -326,7 +326,7 @@ private fun SlashMenuHost(controller: ChatController, ready: Boolean, modifier: 
   val query = controller.slash.query
   val keyboard = LocalSoftwareKeyboardController.current
   val focus = LocalFocusManager.current
-  // Pi's commands are read each time the menu opens, and again once a starting Pi is ready.
+  // The engine's commands are read each time the menu opens, and again once a starting engine is ready.
   LaunchedEffect(query != null, ready) { if (query != null && ready) controller.slash.refresh() }
   if (query == null) return
   SlashCommandMenu(
@@ -366,7 +366,7 @@ private fun PlaceholderChat(controls: PaneControls) {
 
 /**
  * What the chat can do, for the session sheet's actions: start a chat or a terminal in its folder, rename
- * it, reload its agent, copy its session file's path, and archive it. Reloading or archiving asks first while Pi works
+ * it, reload its agent, copy its session file's path, and archive it. Reloading or archiving asks first while the engine works
  * or runs background tasks; copying and archiving wait for the session file.
  */
 @Composable
@@ -379,8 +379,8 @@ private fun PublishChatActions(
   onArchive: (AgentProcess) -> Unit,
 ) {
   val process = controller.process
-  // Reloading or archiving ends Pi, and with it a run or background tasks.
-  val holdsPi by process.holdsPi.collectAsStateWithLifecycle()
+  // Reloading or archiving ends the engine, and with it a run or background tasks.
+  val holdsEngine by process.holdsEngine.collectAsStateWithLifecycle()
   val sessionFile by process.sessionFile.collectAsStateWithLifecycle()
   val copy = rememberCopyText()
   val file = sessionFile
@@ -391,13 +391,13 @@ private fun PublishChatActions(
     TabAction(
       R.string.chat_action_reload,
       R.drawable.ic_lucide_refresh_cw,
-      { if (holdsPi) onSheet(ChatSheet.ConfirmReload) else controller.reload() },
+      { if (holdsEngine) onSheet(ChatSheet.ConfirmReload) else controller.reload() },
     ),
     TabAction(R.string.chat_action_copy_path, R.drawable.ic_lucide_copy, file?.let { { copy(it) } }),
     TabAction(
       R.string.chat_action_archive,
       R.drawable.ic_lucide_archive,
-      file?.let { { if (holdsPi) onSheet(ChatSheet.ConfirmArchive) else onArchive(process) } },
+      file?.let { { if (holdsEngine) onSheet(ChatSheet.ConfirmArchive) else onArchive(process) } },
       destructive = true,
     ),
   )

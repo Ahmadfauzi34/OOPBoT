@@ -39,7 +39,7 @@ import java.io.IOException
 import kotlinx.coroutines.launch
 
 /**
- * One provider Pi ships: its sign-in state, which of its models show and their settings, and
+ * One provider the engine ships: its sign-in state, which of its models show and their settings, and
  * sign-out (or, for an API key, removing the key). Model edits stay a draft until Save; [onBack]
  * asks first when there are unsaved edits.
  */
@@ -63,7 +63,7 @@ internal fun SubscriptionScreen(
   val subscription = subscriptions.firstOrNull { it.id == id }
   val name = subscription?.let { stringResource(it.title) } ?: id
   val signedIn = status?.isSignedIn(id)
-  // Reads Pi's files afresh, so changes made outside OOPBoT (for example by the agent) show here.
+  // Reads the engine's files afresh, so changes made outside OOPBoT (for example by the agent) show here.
   LaunchedEffect(form) { accounts.refresh() }
   LaunchedEffect(status) { status?.builtin?.firstOrNull { it.id == id }?.let(form::prefill) }
   BackHandler(enabled = form.dirty) { confirmDiscard = true }

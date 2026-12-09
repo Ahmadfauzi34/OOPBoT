@@ -289,7 +289,7 @@ private fun MainPage(
   )
 }
 
-/** Opens the models to add for the provider Pi ships [providerId], over its page so Save there keeps them. */
+/** Opens the models to add for the provider the engine ships [providerId], over its page so Save there keeps them. */
 private fun AppNavigator.pickModels(providerId: String) {
   push(Destination.Subscription(providerId))
   push(Destination.AddModels)

@@ -209,7 +209,7 @@ class ExtensionNoticeTimelineTest {
     }
     assertEquals(emptyList<TimelineItem>(), items)
 
-    // After a compaction Pi's history opens with the summary, newer than the messages it kept.
+    // After a compaction the engine's history opens with the summary, newer than the messages it kept.
     timeline.seed(
       JSONArray(
         """[{"role":"compactionSummary","summary":"s","tokensBefore":1,"timestamp":40},
@@ -228,7 +228,7 @@ class ExtensionNoticeTimelineTest {
   }
 
   @Test
-  fun aNoticePiSendsWhileStartingFollowsTheHistoryItLoads() {
+  fun aNoticeEngineSendsWhileStartingFollowsTheHistoryItLoads() {
     val before = SavedNotice(NoticeLevel.Info, "Before any message", after = null, afterRun = true)
     val afterUser = SavedNotice(NoticeLevel.Warning, "After the question", after = 10, afterRun = false)
     timeline.restoreNotices { listOf(before, afterUser) }
@@ -254,7 +254,7 @@ class ExtensionNoticeTimelineTest {
   }
 
   @Test
-  fun noticesFromASessionPiMovesToWaitForItsHistory() {
+  fun noticesFromASessionEngineMovesToWaitForItsHistory() {
     timeline.seed(JSONArray("""[{"role":"user","content":"old","timestamp":10}]"""))
     notify("In the old session", "info")
     timeline.awaitHistory()

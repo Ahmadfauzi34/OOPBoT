@@ -51,9 +51,9 @@ import app.oopbot.ui.theme.oopbotColors
 import kotlinx.coroutines.launch
 
 /**
- * The process banner at the top of the stream: starting, installing Pi, or failed with Retry. [onOpenOnboarding] opens
+ * The process banner at the top of the stream: starting, installing the engine, or failed with Retry. [onOpenOnboarding] opens
  * setup at the step a failure needs. It is the chat's only content then, so it is a note no wider than a phone,
- * centred on a wide screen; Pi's exit banner, among the chat's messages, keeps their width.
+ * centred on a wide screen; the engine's exit banner, among the chat's messages, keeps their width.
  */
 @Composable
 internal fun StatusBanner(
@@ -120,7 +120,7 @@ private fun StartingBanner(modifier: Modifier) {
 }
 
 /**
- * Pi could not start. A Termux setup failure offers setup, which opens at the step that fixes it; an unreachable Play
+ * The engine could not start. A Termux setup failure offers setup, which opens at the step that fixes it; an unreachable Play
  * helper offers Open Termux, which starts the helper there and switches back to OOPBoT before retrying, and setup for
  * when Termux says the helper can't start. A remote host only the user can sign in to, or whose key they must check,
  * offers Connect, which retries once connected. The first action, the likeliest fix, is filled.
@@ -176,7 +176,7 @@ private fun FailedBanner(
   }
 }
 
-/** Pi exited unasked: the exit code, an expandable stderr tail and Restart. */
+/** The engine exited unasked: the exit code, an expandable stderr tail and Restart. */
 @Composable
 internal fun ExitBannerCard(item: TimelineItem.ExitBanner, onRestart: () -> Unit, modifier: Modifier = Modifier) {
   var expanded by rememberSaveable(item.key) { mutableStateOf(false) }

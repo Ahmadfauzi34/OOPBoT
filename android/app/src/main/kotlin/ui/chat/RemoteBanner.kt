@@ -182,7 +182,7 @@ private fun KeyChangedDialog(host: RemoteHost, onDismiss: () -> Unit, onForgotte
 }
 
 /**
- * While a remote chat's Pi runs and OOPBoT is in front, asks its `oopbot-remote` every [CHECK_INTERVAL] whether the
+ * While a remote chat's engine runs and OOPBoT is in front, asks its `oopbot-remote` every [CHECK_INTERVAL] whether the
  * host still answers: once at once, then on and on. A tool call alone finds the host lost only once someone sent a
  * message and the agent reached for it.
  */

@@ -116,7 +116,7 @@ internal sealed interface SubagentTranscript {
   /** Its call was cut off, as when Android stopped Termux, before the subagent saved anything. */
   data object CutOff : SubagentTranscript
 
-  /** It never began, for [reason]: Pi or an extension refused its call, or the call failed first. */
+  /** It never began, for [reason]: the engine or an extension refused its call, or the call failed first. */
   data class StartFailed(val reason: String) : SubagentTranscript
 
   /** It couldn't be read, for [message]; [retry] reads it again. */
@@ -126,7 +126,7 @@ internal sealed interface SubagentTranscript {
 /**
  * The transcript at [source], read again whenever the run's [messages] count changes, at most once a [RELOAD_MILLIS],
  * and when a failed read is retried. A null [source] isn't known yet, so the transcript stays loading. While the
- * subagent is [live], a file that isn't there yet means it is starting: Pi writes a session's file with its first
+ * subagent is [live], a file that isn't there yet means it is starting: the engine writes a session's file with its first
  * reply.
  */
 @Composable

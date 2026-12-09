@@ -65,7 +65,7 @@ private val NOTICE_LINE_HEIGHT = 20.sp
 private val CardShape = RoundedCornerShape(16.dp)
 
 /**
- * A message an extension posted, as Pi's terminal shows it: the extension's message type in plum over its content, on
+ * A message an extension posted, as the engine's terminal shows it: the extension's message type in plum over its content, on
  * a raised card. Long text folds behind Show more; images always show whole.
  */
 @Composable

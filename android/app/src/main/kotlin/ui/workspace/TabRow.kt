@@ -50,7 +50,7 @@ import app.oopbot.workspace.FileTab
 import app.oopbot.workspace.TerminalSession
 
 /**
- * One chat in the tab menu: what Pi is doing in it, its title, and the statuses its extensions set, else its age;
+ * One chat in the tab menu: what the engine is doing in it, its title, and the statuses its extensions set, else its age;
  * highlighted while it is the one shown, with an actions button that long-press also opens.
  */
 @Composable
@@ -236,7 +236,7 @@ internal fun sessionTitle(session: SessionInfo): String = session.name?.takeIf {
   ?: session.firstMessage.takeIf { it.isNotBlank() }?.let(ScheduledPromptEnvelope::displayTitle)
   ?: stringResource(R.string.shell_session_untitled)
 
-/** The simmering pot while the chat works, a danger dot after Pi exited with a failure, otherwise [IdleMark]. */
+/** The simmering pot while the chat works, a danger dot after the engine exited with a failure, otherwise [IdleMark]. */
 @Composable
 private fun ActivityMark(process: AgentProcess) {
   val working by process.working.collectAsStateWithLifecycle()

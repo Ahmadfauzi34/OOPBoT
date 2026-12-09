@@ -106,7 +106,7 @@ class StepStreamTest {
     apply("""{"type":"message_end","message":$message}""")
     assertEquals(StepsOutcome.Working, timeline.state.value.stream.foldAt(0).outcome)
 
-    // Stopping a running tool makes Pi end the run with an error that only says it was aborted.
+    // Stopping a running tool makes the engine end the run with an error that only says it was aborted.
     val abort = """{"role":"assistant","stopReason":"error","errorMessage":"This operation was aborted","content":[]}"""
     apply("""{"type":"message_end","message":$abort}""")
     apply("""{"type":"agent_settled","aborted":true}""")

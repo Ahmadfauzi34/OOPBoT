@@ -333,7 +333,7 @@ impl RpcRuntime {
                     .and_then(|s| s.to_str())
                     .filter(|s| !s.is_empty())
                     .unwrap_or(&session_id);
-                self.cwd.join(format!("pi-session-{}.html", stem))
+                self.cwd.join(format!("engine-session-{}.html", stem))
             }
         };
 

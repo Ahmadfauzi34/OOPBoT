@@ -80,7 +80,7 @@ class ExtensionStatusTest {
 
   @Test
   fun dimTextIsMutedAndEndsWithItsReset() {
-    // Pi's status-line example: an accent dot, then dim text closed by 22;39.
+    // The engine's status-line example: an accent dot, then dim text closed by 22;39.
     val line = line("s" to "\u001B[38;5;5m●\u001B[39m\u001B[2m Turn 3...\u001B[22;39m after")!!
 
     assertEquals("● Turn 3... after", line.text)

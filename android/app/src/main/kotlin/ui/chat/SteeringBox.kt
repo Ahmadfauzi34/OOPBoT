@@ -46,8 +46,8 @@ private val LINE_SIZE = 13.5.sp
 private val LINE_HEIGHT = 19.5.sp
 
 /**
- * The messages Pi queued, between the dialog card and the composer, while there are any. Edit and Send now are off
- * while Pi may be taking the queue for its next turn, since it then delivers the messages regardless.
+ * The messages the engine queued, between the dialog card and the composer, while there are any. Edit and Send now are off
+ * while the engine may be taking the queue for its next turn, since it then delivers the messages regardless.
  */
 @Composable
 internal fun PendingSteeringBox(controller: ChatController, timeline: TimelineState, compact: Boolean) {
@@ -68,7 +68,7 @@ internal fun PendingSteeringBox(controller: ChatController, timeline: TimelineSt
 }
 
 /**
- * The messages Pi has queued but not taken yet, one per line as typed, under a cobalt "Steering" label, so the user
+ * The messages the engine has queued but not taken yet, one per line as typed, under a cobalt "Steering" label, so the user
  * sees what is about to steer the run; attachments show only as a count. [actions] end the label's line: the chat's
  * Edit takes them back into the composer and Send now stops the run and sends them at once, each as its own message;
  * a subagent's box has only Edit. A [compact] box leaves room for the keyboard or a dialog: one line with the first

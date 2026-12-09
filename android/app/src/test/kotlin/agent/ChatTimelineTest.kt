@@ -81,7 +81,7 @@ class ChatTimelineTest {
   }
 
   @Test
-  fun seededHistoryEndsEachRunWithTheDurationPiTimed() {
+  fun seededHistoryEndsEachRunWithTheDurationEngineTimed() {
     timeline.seed(
       JSONArray(
         """
@@ -129,7 +129,7 @@ class ChatTimelineTest {
   }
 
   @Test
-  fun aReplyPiDidNotTimeGetsNoFooter() {
+  fun aReplyEngineDidNotTimeGetsNoFooter() {
     timeline.seed(
       JSONArray(
         """[{"role":"user","content":"go","timestamp":1000},
@@ -305,7 +305,7 @@ class ChatTimelineTest {
     val tools = items.filterIsInstance<ToolCall>()
     assertEquals(listOf("s1"), tools.map { it.id })
     assertEquals(ToolStatus.Running, tools.single().status)
-    // An empty parent id is a top-level call, as Pi's own events give none.
+    // An empty parent id is a top-level call, as the engine's own events give none.
     apply("""{"type":"tool_execution_start","toolCallId":"c2","toolName":"bash","parentToolCallId":""}""")
     assertEquals(listOf("s1", "c2"), items.filterIsInstance<ToolCall>().map { it.id })
   }
@@ -450,7 +450,7 @@ class ChatTimelineTest {
     assertFalse(inFlight())
     apply("""{"type":"turn_end"}""")
     assertTrue(inFlight())
-    // The steers Pi took arrive as user messages before the reply.
+    // The steers the engine took arrive as user messages before the reply.
     apply("""{"type":"turn_start"}""")
     apply("""{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"steer"}]}}""")
     assertTrue(inFlight())
@@ -508,7 +508,7 @@ class ChatTimelineTest {
     // A stop reads the queue from a state taken earlier; a dialog asked after that isn't in it.
     val beforeD = timeline.state.value
 
-    // Pi can stop waiting on a later dialog first, as when its timeout runs out; the shown one stays.
+    // The engine can stop waiting on a later dialog first, as when its timeout runs out; the shown one stays.
     timeline.dismissDialog("b")
     assertEquals("a", timeline.state.value.pendingUi?.id)
     assertEquals(listOf("a", "c"), timeline.state.value.pendingUiIds)
@@ -531,7 +531,7 @@ class ChatTimelineTest {
     apply("""{"type":"extension_ui_request","id":"a","method":"confirm","title":"First?"}""")
     apply("""{"type":"extension_ui_request","id":"b","method":"confirm","title":"Second?"}""")
     assertEquals("a", timeline.state.value.pendingUi?.id)
-    // M1: Pi stopped waiting on the front dialog (timeout/abort) and sent a cancel.
+    // M1: the engine stopped waiting on the front dialog (timeout/abort) and sent a cancel.
     apply("""{"type":"extension_ui_request","id":"a","method":"cancel"}""")
     assertEquals("b", timeline.state.value.pendingUi?.id)
     assertEquals(listOf("b"), timeline.state.value.pendingUiIds)
@@ -557,7 +557,7 @@ class ChatTimelineTest {
     // A dialog asked while the user answers adds to the count.
     ask("d")
     assertEquals("b 2 of 4", counter())
-    // One Pi stops waiting on before it showed was never seen, so it leaves the count.
+    // One engine stops waiting on before it showed was never seen, so it leaves the count.
     timeline.dismissDialog("c")
     assertEquals("b 2 of 3", counter())
     timeline.dismissDialog("b")
@@ -565,12 +565,12 @@ class ChatTimelineTest {
     timeline.dismissDialog("d")
     assertEquals("null 0 of 0", counter())
 
-    // Once none wait, the next dialog starts a new count, as it does after Pi stopped.
+    // Once none wait, the next dialog starts a new count, as it does after the engine stopped.
     ask("e")
     ask("f")
     assertEquals("e 1 of 2", counter())
     timeline.clearDialogs()
-    // Pi answers a negative timeout before the user could see it, so it neither shows nor counts.
+    // The engine answers a negative timeout before the user could see it, so it neither shows nor counts.
     apply("""{"type":"extension_ui_request","id":"x","method":"confirm","title":"?","timeout":-1}""")
     ask("g")
     assertEquals("g 1 of 1", counter())
@@ -585,10 +585,10 @@ class ChatTimelineTest {
   }
 
   @Test
-  fun dialogTimeoutFollowsPi() {
+  fun dialogTimeoutFollowsEngine() {
     fun timeout(json: String) = dialogTimeoutMillis(JSONObject(json))
     assertEquals(5_000L, timeout("""{"timeout":5000}"""))
-    // Pi only arms a timer for a truthy timeout, and a negative one fires at once.
+    // The engine only arms a timer for a truthy timeout, and a negative one fires at once.
     assertNull(timeout("""{"timeout":0}"""))
     assertNull(timeout("""{}"""))
     assertEquals(0L, timeout("""{"timeout":-5}"""))
@@ -669,7 +669,7 @@ class ChatTimelineTest {
     val user = """{"role":"user","content":"do it","timestamp":7}"""
     apply("""{"type":"message_start","message":$user}""")
     apply("""{"type":"message_end","message":$user}""")
-    // Pi stamps a message as it starts; a final copy without a timestamp keeps that time.
+    // The engine stamps a message as it starts; a final copy without a timestamp keeps that time.
     val pending = """{"role":"assistant","content":[],"stopReason":"pending","timestamp":9}"""
     apply("""{"type":"message_start","message":$pending}""")
     update("""{"type":"thinking_start","contentIndex":0}""")
