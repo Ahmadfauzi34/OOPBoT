@@ -33,7 +33,9 @@ const UNANSWERED_ASK_COOLDOWN_SECS: u64 = 300;
 /// tidak pernah dieviksi. Bila semua kunci sedang ter-rem, kunci baru tetap
 /// disisipkan (R-N1): kelebihan di atas cap bersifat sementara dan membatasi
 /// diri — entri ter-rem kedaluwarsa sesudah 300 dtk dan `prune_expired`
-/// berjalan di tiap akses, jadi peta tidak bisa tumbuh tanpa batas.
+/// berjalan di tiap akses, jadi peta tidak bisa tumbuh tanpa batas lewat
+/// jalur timeout yang digerakkan model (R-N4; jalur cancel lebih cepat
+/// hanya lewat respons host).
 const MAX_THROTTLE_KEYS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

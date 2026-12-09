@@ -39,13 +39,33 @@ pub(super) type ResumeTx = tokio::sync::mpsc::UnboundedSender<(
 /// sink mati tidak membanjiri log. Jam monotonik (bukan wall clock) agar
 /// lompatan jam mundur tidak menunda log.
 static SEND_LINE_FAIL_ANCHOR: OnceLock<Instant> = OnceLock::new();
-static SEND_LINE_FAIL_LAST_LOG_MS: AtomicU64 = AtomicU64::new(SEND_LINE_FAIL_NEVER_LOGGED);
+/// R-N3: rate limit log per alasan, bukan global — satu alasan yang gagal
+/// tidak menekan log alasan lain dalam jendela 60 dtk yang sama.
+static SEND_LINE_FAIL_LAST_LOG_SINK_MS: AtomicU64 = AtomicU64::new(SEND_LINE_FAIL_INITIAL_LOG_MS);
+static SEND_LINE_FAIL_LAST_LOG_STDOUT_MS: AtomicU64 = AtomicU64::new(SEND_LINE_FAIL_INITIAL_LOG_MS);
+static SEND_LINE_FAIL_LAST_LOG_POISONED_MS: AtomicU64 =
+    AtomicU64::new(SEND_LINE_FAIL_INITIAL_LOG_MS);
+static SEND_LINE_FAIL_LAST_LOG_OTHER_MS: AtomicU64 = AtomicU64::new(SEND_LINE_FAIL_INITIAL_LOG_MS);
 static SEND_LINE_FAIL_TOTAL: AtomicU64 = AtomicU64::new(0);
 /// Jeda minimum antar baris log kegagalan `send_line` (R-L2).
 const SEND_LINE_FAIL_LOG_MIN_INTERVAL_MS: u64 = 60_000;
-/// Penanda "belum pernah dilog" untuk `SEND_LINE_FAIL_LAST_LOG_MS` (R-L2):
+/// Penanda "belum pernah dilog" untuk bucket log kegagalan (R-L2):
 /// kegagalan pertama selalu dilog, berapa pun uptime prosesnya.
 const SEND_LINE_FAIL_NEVER_LOGGED: u64 = u64::MAX;
+/// Nilai awal tiap bucket log kegagalan (R-T3): sentinel "belum pernah dilog".
+/// Tes `send_line_failure_sentinel_wiring_is_locked` mengunci nilai ini —
+/// bila diubah ke `0`, kegagalan pertama kembali tertunda sampai uptime 60 dtk.
+const SEND_LINE_FAIL_INITIAL_LOG_MS: u64 = SEND_LINE_FAIL_NEVER_LOGGED;
+
+/// Bucket rate-limit log untuk satu alasan kegagalan (R-N3).
+fn send_line_failure_last_log(reason: &'static str) -> &'static AtomicU64 {
+    match reason {
+        "sink" => &SEND_LINE_FAIL_LAST_LOG_SINK_MS,
+        "stdout" => &SEND_LINE_FAIL_LAST_LOG_STDOUT_MS,
+        "sink-poisoned" => &SEND_LINE_FAIL_LAST_LOG_POISONED_MS,
+        _ => &SEND_LINE_FAIL_LAST_LOG_OTHER_MS,
+    }
+}
 
 /// Apakah kegagalan tulis `send_line` saat ini layak dilog (murni, untuk tes).
 fn send_line_failure_should_log(now_ms: u64, last_log_ms: u64) -> bool {
@@ -60,9 +80,10 @@ fn report_send_line_failure(reason: &'static str) -> bool {
         .get_or_init(Instant::now)
         .elapsed()
         .as_millis() as u64;
-    let last = SEND_LINE_FAIL_LAST_LOG_MS.load(Ordering::Relaxed);
+    let last_log = send_line_failure_last_log(reason);
+    let last = last_log.load(Ordering::Relaxed);
     if send_line_failure_should_log(now_ms, last)
-        && SEND_LINE_FAIL_LAST_LOG_MS
+        && last_log
             .compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
     {
@@ -999,10 +1020,50 @@ mod tests {
     fn send_line_failure_log_is_rate_limited() {
         // Kegagalan pertama selalu dilog, berapa pun uptime prosesnya (R-L2).
         assert!(send_line_failure_should_log(0, SEND_LINE_FAIL_NEVER_LOGGED));
-        assert!(send_line_failure_should_log(1_000_000, SEND_LINE_FAIL_NEVER_LOGGED));
+        assert!(send_line_failure_should_log(
+            1_000_000,
+            SEND_LINE_FAIL_NEVER_LOGGED
+        ));
         // Yang kedua dalam 60 dtk ditekan — anti banjir log.
         assert!(!send_line_failure_should_log(1_000_000 + 59_999, 1_000_000));
         // Sesudah 60 dtk boleh lagi.
         assert!(send_line_failure_should_log(1_000_000 + 60_000, 1_000_000));
+    }
+
+    #[test]
+    fn send_line_failure_sentinel_wiring_is_locked() {
+        // (R-T3) Kunci kabel sentinel: nilai awal tiap bucket adalah
+        // "belum pernah dilog". Assert atas konstanta bernama — bukan atas
+        // static yang bisa berubah — supaya tes ini deterministik meski tes
+        // failing-sink/poison di proses yang sama sudah memanggil report.
+        assert_eq!(SEND_LINE_FAIL_INITIAL_LOG_MS, SEND_LINE_FAIL_NEVER_LOGGED);
+        // Kabel report: reset satu bucket ke nilai awal, panggil report,
+        // pastikan mengembalikan false DAN bucket kini berisi timestamp
+        // nyata (bukan sentinel) — artinya predikat + CAS jalan.
+        let bucket = send_line_failure_last_log("sink");
+        bucket.store(SEND_LINE_FAIL_INITIAL_LOG_MS, Ordering::Relaxed);
+        assert!(!report_send_line_failure("sink"));
+        assert_ne!(bucket.load(Ordering::Relaxed), SEND_LINE_FAIL_NEVER_LOGGED);
+    }
+
+    #[test]
+    fn send_line_failure_buckets_are_per_reason() {
+        // (R-N3) Tiap alasan punya bucket sendiri.
+        assert!(std::ptr::eq(
+            send_line_failure_last_log("sink"),
+            send_line_failure_last_log("sink")
+        ));
+        assert!(!std::ptr::eq(
+            send_line_failure_last_log("sink"),
+            send_line_failure_last_log("stdout")
+        ));
+        assert!(!std::ptr::eq(
+            send_line_failure_last_log("sink"),
+            send_line_failure_last_log("sink-poisoned")
+        ));
+        assert!(!std::ptr::eq(
+            send_line_failure_last_log("stdout"),
+            send_line_failure_last_log("serialize")
+        ));
     }
 }
