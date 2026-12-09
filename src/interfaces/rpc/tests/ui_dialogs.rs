@@ -1083,3 +1083,112 @@ async fn test_rpc_schedule_proposal_timeout_and_abort_emit_cancel_once() {
     assert_eq!(cancel_ids.len(), 2);
     assert!(cancel_ids.contains(&aborted_req_id));
 }
+
+#[tokio::test]
+async fn test_rpc_ui_dialog_timeout_and_abort_emit_cancel_once() {
+    let _sink_guard = output_sink_test_mutex().lock().await;
+    let tmp = TempConfigGuard::new("oopbot_ui_cancel");
+    let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let _reset = OutputSinkGuard::capture(Arc::clone(&raw));
+
+    let server = RpcServer::new_in_dir_with_cwd(
+        tmp.path().to_path_buf(),
+        tmp.path().to_path_buf(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+
+    // 1. Timeout -> TimedOut AND Drop emits exactly one cancel frame (M1).
+    let res = server
+        .runtime
+        .request_ui_dialog(crate::plugins::UiDialogRequest {
+            title: "Timeout test".into(),
+            kind: crate::plugins::UiDialogKind::Confirm { message: None },
+            timeout_secs: 1,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(res, crate::plugins::UiDialogAnswer::TimedOut));
+    assert!(server.pending_ui_requests.lock().unwrap().is_empty());
+
+    // 2. External abort (drop future) -> Drop removes pending entry AND emits cancel frame.
+    let rt_clone = Arc::clone(&server.runtime);
+    let handle = tokio::spawn(async move {
+        let _ = rt_clone
+            .request_ui_dialog(crate::plugins::UiDialogRequest {
+                title: "Abort test".into(),
+                kind: crate::plugins::UiDialogKind::Confirm { message: None },
+                timeout_secs: 600,
+            })
+            .await;
+    });
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        if !server.pending_ui_requests.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    let aborted_req_id = server
+        .pending_ui_requests
+        .lock()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    handle.abort();
+    let _ = handle.await;
+    assert!(server.pending_ui_requests.lock().unwrap().is_empty());
+
+    // 3. Normal answer -> NO cancel frame (guard disarmed by the answer).
+    let rt_clone = Arc::clone(&server.runtime);
+    let handle = tokio::spawn(async move {
+        rt_clone
+            .request_ui_dialog(crate::plugins::UiDialogRequest {
+                title: "Answer test".into(),
+                kind: crate::plugins::UiDialogKind::Confirm { message: None },
+                timeout_secs: 600,
+            })
+            .await
+    });
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        if !server.pending_ui_requests.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    let answered_req_id = server
+        .pending_ui_requests
+        .lock()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    if let Some(tx) = server
+        .pending_ui_requests
+        .lock()
+        .unwrap()
+        .remove(&answered_req_id)
+    {
+        let _ = tx.send(crate::plugins::UiDialogAnswer::Confirmed(true));
+    }
+    let answered = handle.await.unwrap().unwrap();
+    assert!(matches!(
+        answered,
+        crate::plugins::UiDialogAnswer::Confirmed(true)
+    ));
+    assert!(server.pending_ui_requests.lock().unwrap().is_empty());
+
+    let output_str = String::from_utf8_lossy(&raw.lock().unwrap()).to_string();
+    let cancel_ids: Vec<String> = output_str
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|f| f["type"] == "extension_ui_request" && f["method"] == "cancel")
+        .filter_map(|f| f["id"].as_str().map(String::from))
+        .collect();
+    assert_eq!(cancel_ids.len(), 2);
+    assert!(cancel_ids.contains(&aborted_req_id));
+}
