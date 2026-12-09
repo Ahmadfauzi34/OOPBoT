@@ -44,19 +44,16 @@ internal object TermuxSetup {
   /**
    * F-Droid: OOPBoT native binary, CLI toolkit (aria2c, wget, jq, dnsutils/dig, netcat, openssh, git, ripgrep/rg),
    * allow-external-apps, then back to OOPBoT, the build with [packageName]: the debug build has its own package
-   * beside the release. `dpkg --configure -a` finishes an upgrade an earlier paste left half done. `yes` answers
-   * dpkg's conffile prompts. Storage access is its own setup step.
+   * beside the release. `dpkg --configure -a` finishes an install an earlier paste left half done, and `pkg update`
+   * refreshes repo metadata without upgrading unrelated user-installed packages (e.g., golang, rust). Storage access
+   * is its own setup step.
    */
   fun fdroidCommand(packageName: String, expectedVersion: String = DEFAULT_OOPBOT_VERSION): String {
     val version = sanitizeVersion(expectedVersion)
     val tagUrl = "$RELEASE_BASE/download/v$version/$RELEASE_ASSET"
     val latestUrl = "$RELEASE_BASE/latest/download/$RELEASE_ASSET"
     val rootBin = "${'$'}HOME/.local/share/${TermuxBuild.NAME}/bin/oopbot"
-    val netPkgs = INTERNET_PACKAGES.joinToString(" ")
     val netSpecs = INTERNET_TOOL_SPECS.joinToString(" ")
-    val netReadyCheck = INTERNET_TOOL_SPECS.joinToString(" && ") { spec ->
-      "command -v ${spec.substringAfter(':')} >/dev/null 2>&1"
-    }
     val ariaArgs = "-x 8 -s 8 -k 1M --connect-timeout=15 --timeout=60 --max-tries=2 " +
       "--allow-overwrite=true --auto-file-renaming=false --summary-interval=0"
     val ariaTag = "command -v aria2c >/dev/null 2>&1 && " +
@@ -67,12 +64,12 @@ internal object TermuxSetup {
     val curlLatest = "rm -f \"${'$'}t\" \"${'$'}t.aria2\" && curl -fsSL -m 120 \"$latestUrl\" -o \"${'$'}t\""
     return inBash(
       "u=0 && { command -v curl >/dev/null 2>&1 || " +
-        "{ dpkg --configure -a; yes | pkg upgrade -y && u=1 && " +
-        "{ pkg install -y curl $netPkgs || pkg install -y curl; }; }; } && " +
-        "{ { $netReadyCheck; } || " +
-        "{ { [ \"${'$'}u\" = 1 ] || { dpkg --configure -a || true; yes | pkg upgrade -y || true; }; } && " +
-        "{ pkg install -y $netPkgs || for p in $netSpecs; do " +
-        "command -v \"${'$'}{p#*:}\" >/dev/null 2>&1 || pkg install -y \"${'$'}{p%:*}\" || true; done; }; }; } && " +
+        "{ dpkg --configure -a; pkg update && u=1 && pkg install -y curl; }; } && " +
+        "m=\"\" && for p in $netSpecs; do command -v \"${'$'}{p#*:}\" >/dev/null 2>&1 || " +
+        "m=\"${'$'}m ${'$'}{p%:*}\"; done && { [ -z \"${'$'}m\" ] || " +
+        "{ { [ \"${'$'}u\" = 1 ] || { dpkg --configure -a || true; pkg update || true; }; } && " +
+        "{ pkg install -y ${'$'}m || for p in ${'$'}m; do " +
+        "pkg install -y \"${'$'}p\" || true; done; }; }; } && " +
         "{ { command -v oopbot >/dev/null 2>&1 && case \"${'$'}(oopbot --version 2>/dev/null)\" in " +
         "\"oopbot $version\"|\"oopbot $version \"*) true;; *) false;; esac; } || " +
         "{ mkdir -p \"${'$'}PREFIX/bin\" && t=\"${'$'}PREFIX/bin/oopbot.tmp\" && t_name=\"${'$'}{t##*/}\" && " +
