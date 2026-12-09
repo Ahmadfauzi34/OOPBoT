@@ -562,7 +562,7 @@ impl RpcRuntime {
                         "method": "notify",
                         "notifyType": level,
                         "message": message,
-                    }));
+                    }))
                 }));
 
                 let weak_rt = Arc::downgrade(self);
@@ -836,21 +836,22 @@ impl RpcRuntime {
         }));
     }
 
-    pub fn send_line(value: &Value) {
+    /// Tulis satu baris JSON ke channel host. Mengembalikan `true` bila bytes
+    /// tertulis + ter-flush (R5) — sebelumnya kegagalan tulis ditelan
+    /// (`let _ =`), sehingga `notify_user` mengklaim terkirim padahal tidak.
+    pub fn send_line(value: &Value) -> bool {
         if let Ok(line) = serde_json::to_string(value) {
             if let Ok(lock) = OUTPUT_SINK.read() {
                 if let Some(sink) = lock.as_ref() {
                     if let Ok(mut writer) = sink.lock() {
-                        let _ = writeln!(writer, "{}", line);
-                        let _ = writer.flush();
-                        return;
+                        return writeln!(writer, "{}", line).is_ok() && writer.flush().is_ok();
                     }
                 }
             }
             let mut out = io::stdout().lock();
-            let _ = writeln!(out, "{}", line);
-            let _ = out.flush();
+            return writeln!(out, "{}", line).is_ok() && out.flush().is_ok();
         }
+        false
     }
 
     pub(super) fn send_response(id: &str, command: &str, data: Value) {
