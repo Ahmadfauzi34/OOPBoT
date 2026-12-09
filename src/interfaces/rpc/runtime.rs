@@ -1065,5 +1065,19 @@ mod tests {
             send_line_failure_last_log("stdout"),
             send_line_failure_last_log("serialize")
         ));
+        // (R-T4) Tiga pasangan yang hilang — melengkapi keenam pasangan
+        // untuk 4 alasan, supaya salah petak satu arm langsung ketahuan.
+        assert!(!std::ptr::eq(
+            send_line_failure_last_log("sink"),
+            send_line_failure_last_log("serialize")
+        ));
+        assert!(!std::ptr::eq(
+            send_line_failure_last_log("sink-poisoned"),
+            send_line_failure_last_log("serialize")
+        ));
+        assert!(!std::ptr::eq(
+            send_line_failure_last_log("stdout"),
+            send_line_failure_last_log("sink-poisoned")
+        ));
     }
 }
