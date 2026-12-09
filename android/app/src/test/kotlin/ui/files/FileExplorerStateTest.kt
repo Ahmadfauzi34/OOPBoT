@@ -25,18 +25,23 @@ class FileExplorerStateTest {
     FileEntry(path.substringAfterLast('/'), path, isDirectory = false, size = 0, modified = 0)
 
   /**
-   * A workspace whose folders are [folders]; listing any other path fails as the host does for a missing one, and
-   * listing a [stalled] one never finishes.
+   * A workspace whose folders are [folders]; listing any other path fails as the host does for a missing one, with
+   * the host's `files_gone` code, as the real `FileHost` sends it — a codeless failure would take a different path
+   * through the state. [createFailure] fails creating a folder the same way.
    */
   private class Folders(val folders: Map<String, List<FileEntry>>) : WorkspaceFolders {
     var stalled = emptySet<String>()
+    var createFailure: FileError? = null
 
     override suspend fun list(root: String, path: String): List<FileEntry> {
       if (path in stalled) awaitCancellation()
-      return folders[path] ?: throw FileError(HostText("This file or folder no longer exists."))
+      return folders[path] ?: throw FileError(HostText("This file or folder no longer exists."), "files_gone")
     }
 
-    override suspend fun createFolder(root: String, parent: String, name: String) = error("unused")
+    override suspend fun createFolder(root: String, parent: String, name: String): String {
+      val failure = createFailure ?: error("unused")
+      throw failure
+    }
   }
 
   private val workspace = mapOf(
@@ -99,6 +104,38 @@ class FileExplorerStateTest {
 
     assertEquals(setOf("src"), state.expanded)
     assertEquals(ListPosition(rows.indexOf("src"), 0), state.position())
+    // The deleted folder's `files_gone` must not lose the tree: the top folder still lists, with no failure.
+    assertNull(state.failure)
+    assertTrue(ROOT_FOLDER in state.directories)
+  }
+
+  @Test
+  fun expandingAGoneFolderWithAHostErrorCodeReportsItAndKeepsTheTree() {
+    val state = restored(Folders(workspace), setOf("src"), anchor = null)
+    reopen(state)
+
+    val reported = runBlocking { state.toggle(folder("old")) }
+
+    assertEquals("This file or folder no longer exists.", reported)
+    assertNull(state.failure)
+    assertEquals(setOf("src"), state.expanded)
+    assertEquals(setOf(ROOT_FOLDER, "src"), state.directories.keys)
+  }
+
+  @Test
+  fun aCreateFolderRefusedWithAHostErrorCodeReportsItAndKeepsTheTree() {
+    val folders = Folders(workspace).apply {
+      createFailure = FileError(HostText("A file or folder named x already exists."), "files_name_taken")
+    }
+    val state = restored(folders, setOf("src"), anchor = null)
+    reopen(state)
+
+    val reported = runBlocking { state.createFolder("x") }
+
+    assertEquals("A file or folder named x already exists.", reported)
+    assertNull(state.failure)
+    assertEquals(setOf("src"), state.expanded)
+    assertEquals(setOf(ROOT_FOLDER, "src"), state.directories.keys)
   }
 
   @Test

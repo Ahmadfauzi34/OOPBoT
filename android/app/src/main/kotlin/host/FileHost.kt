@@ -29,7 +29,8 @@ internal sealed interface FileContent {
 
 /**
  * The `files` host ran the request and couldn't do it; [message] says why, for the user, in the app's language.
- * [code] names the failure when it was the connection to a remote workspace's host, such as `remote_not_connected`.
+ * [code] is the files host's machine code for the failure (`files_gone`, ...); it is null when no code came back
+ * with the failure.
  */
 internal class FileError(private val reason: HostText, val code: String? = null) : IOException() {
   override val message: String get() = reason.resolve()

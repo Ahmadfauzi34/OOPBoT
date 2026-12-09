@@ -223,8 +223,11 @@ internal class FileExplorerState(
   /**
    * Lists the top folder and every expanded one again, together, since the engine may have changed any of them. An expanded
    * folder that can't be listed any more (deleted or renamed) collapses; when the top folder itself can't be, the
-   * whole tree goes, so its failure shows instead of files that may no longer be there. A lost connection to a remote
-   * workspace's host shows as [lose] does.
+   * whole tree goes, so its failure shows instead of files that may no longer be there. Only a `remote_*` code loses
+   * the tree — and the files host never emits one: its codes (`files_gone`, `files_no_access`, ...) name a folder
+   * problem, so a folder failure collapses instead. A connection that is gone arrives without a code, so it shows as
+   * a root failure, or collapses the folder, like any other codeless failure; [lose] is kept for a `remote_*` code
+   * should one ever arrive.
    */
   suspend fun refresh(force: Boolean = true) {
     if (refreshing) return
@@ -234,7 +237,7 @@ internal class FileExplorerState(
     try {
       val paths = listOf(ROOT_FOLDER) + expanded
       val failures = coroutineScope { paths.map { async { it to fetch(it) } }.awaitAll() }.toMap()
-      val lost = failures.values.firstOrNull { it?.code != null }
+      val lost = failures.values.firstOrNull { it != null && isConnectionLoss(it) }
       if (lost != null) {
         lose(lost)
         return
@@ -270,7 +273,7 @@ internal class FileExplorerState(
       persistSnapshot()
       return null
     }
-    if (failed.code != null) {
+    if (isConnectionLoss(failed)) {
       lose(failed)
       return null
     }
@@ -300,12 +303,20 @@ internal class FileExplorerState(
       persistSnapshot()
       return null
     }
-    if (failed.code != null) {
+    if (isConnectionLoss(failed)) {
       lose(failed)
       return null
     }
     return failed.message
   }
+
+  /**
+   * Whether [failed] means the connection to a remote workspace's host is gone, rather than something wrong with a
+   * folder: only a `remote_*` code says so, the same prefix `GitHost` uses for a remote workspace's connection
+   * failures. The files host's own codes (`files_gone`, `files_no_access`, ...) name a folder problem, and the
+   * answer there is to collapse that folder, not to lose the tree.
+   */
+  private fun isConnectionLoss(failed: Failure): Boolean = failed.code?.startsWith(REMOTE_CODE_PREFIX) == true
 
   /**
    * The connection to a remote workspace's host is gone: the tree gives way to [failed], which offers Connect, until
@@ -367,11 +378,15 @@ internal class FileExplorerState(
     Failure(error.message.orEmpty(), code = null)
   }
 
-  /** Why a request failed, and the connection failure's code for a remote workspace's host. */
+  /** Why a request failed: the host's message, and its machine code — a `remote_*` code when the connection to a
+   * remote workspace's host is gone, one of the files host's codes (`files_gone`, ...) when a folder is at fault. */
   private class Failure(val message: String, val code: String?)
 
   private companion object {
     const val AUTO_REFRESH_COOLDOWN_MS = 3_000L
+
+    /** The prefix of a remote workspace's connection-failure codes, as in `GitHost`. */
+    const val REMOTE_CODE_PREFIX = "remote_"
   }
 }
 
