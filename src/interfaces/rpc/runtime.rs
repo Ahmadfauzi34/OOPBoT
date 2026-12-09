@@ -903,20 +903,27 @@ impl RpcRuntime {
     /// (`let _ =`), sehingga `notify_user` mengklaim terkirim padahal tidak.
     /// Kegagalan tulis dilog satu baris rate-limited (R-L2). Sink yang
     /// terkonfigurasi tapi lock-nya poisoned mengembalikan `false` (R-I1),
-    /// bukan jatuh ke stdout — host membaca sink, bukan stdout.
+    /// bukan jatuh ke stdout — host membaca sink, bukan stdout. Begitu juga
+    /// bila baca `OUTPUT_SINK` sendiri gagal (RwLock poisoned, R-I3).
     pub fn send_line(value: &Value) -> bool {
         if let Ok(line) = serde_json::to_string(value) {
-            if let Ok(lock) = OUTPUT_SINK.read() {
-                if let Some(sink) = lock.as_ref() {
-                    if let Ok(mut writer) = sink.lock() {
-                        if writeln!(writer, "{}", line).is_ok() && writer.flush().is_ok() {
-                            return true;
-                        }
-                        return report_send_line_failure("sink");
+            let Ok(lock) = OUTPUT_SINK.read() else {
+                // R-I3: baca OUTPUT_SINK gagal (RwLock poisoned) — jangan
+                // jatuh ke stdout; laporkan dan kembalikan `false` seperti
+                // R-I1. Jalur ini teoretis (`set_output_sink` praktis tidak
+                // bisa panic), tapi invarian "gagal baca sink = gagal tulis"
+                // kini tertutup, bukan utang.
+                return report_send_line_failure("sink-read-poisoned");
+            };
+            if let Some(sink) = lock.as_ref() {
+                if let Ok(mut writer) = sink.lock() {
+                    if writeln!(writer, "{}", line).is_ok() && writer.flush().is_ok() {
+                        return true;
                     }
-                    // R-I1: sink terkonfigurasi tapi lock-nya poisoned.
-                    return report_send_line_failure("sink-poisoned");
+                    return report_send_line_failure("sink");
                 }
+                // R-I1: sink terkonfigurasi tapi lock-nya poisoned.
+                return report_send_line_failure("sink-poisoned");
             }
             let mut out = io::stdout().lock();
             if writeln!(out, "{}", line).is_ok() && out.flush().is_ok() {
@@ -1079,5 +1086,37 @@ mod tests {
             send_line_failure_last_log("stdout"),
             send_line_failure_last_log("sink-poisoned")
         ));
+        // (R-I3) Alasan baru "sink-read-poisoned" masuk bucket OTHER.
+        assert!(std::ptr::eq(
+            send_line_failure_last_log("sink-read-poisoned"),
+            send_line_failure_last_log("serialize")
+        ));
+    }
+
+    #[test]
+    fn send_line_returns_false_when_output_sink_read_is_poisoned() {
+        // (R-I3) Racuni OUTPUT_SINK lalu pastikan send_line false, bukan
+        // jatuh ke stdout. Pegang output_sink_test_mutex selama racun aktif
+        // supaya tidak ada tes lain yang memakai OUTPUT_SINK bersamaan.
+        // Guard di bawah membersihkan racun (clear_poison) bahkan bila tes
+        // ini gagal di tengah jalan — racun yang tertinggal di static
+        // global akan merusak semua tes lain dalam proses yang sama.
+        struct ClearPoisonOnDrop;
+        impl Drop for ClearPoisonOnDrop {
+            fn drop(&mut self) {
+                OUTPUT_SINK.clear_poison();
+            }
+        }
+        let _sink_guard = crate::interfaces::rpc::output_sink_test_mutex().blocking_lock();
+        let _cleanup = ClearPoisonOnDrop;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _write_guard = OUTPUT_SINK.write().unwrap();
+            panic!("poison OUTPUT_SINK for R-I3 test");
+        }));
+        assert!(OUTPUT_SINK.read().is_err());
+        assert!(!RpcRuntime::send_line(&json!({"type": "ping"})));
+        OUTPUT_SINK.clear_poison();
+        assert!(OUTPUT_SINK.read().is_ok());
+        crate::interfaces::rpc::set_output_sink(None);
     }
 }
