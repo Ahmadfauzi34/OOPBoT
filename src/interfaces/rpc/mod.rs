@@ -123,8 +123,8 @@ impl RpcServer {
         RpcRuntime::send_channel(topic, data);
     }
 
-    pub fn send_line(value: &Value) {
-        RpcRuntime::send_line(value);
+    pub fn send_line(value: &Value) -> bool {
+        RpcRuntime::send_line(value)
     }
 
     pub async fn run_loop(&mut self) -> Result<(), BoxError> {

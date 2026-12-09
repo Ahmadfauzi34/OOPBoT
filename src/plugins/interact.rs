@@ -12,6 +12,7 @@ use super::Plugin;
 use crate::tools::{truncate, Tool, ToolRegistry};
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -26,6 +27,11 @@ const MAX_ASK_OPTIONS: usize = 20;
 const MAX_CONSECUTIVE_UNANSWERED_ASKS: u32 = 3;
 /// Jeda pendinginan (detik) setelah rem aktif sebelum dialog baru diizinkan (L5).
 const UNANSWERED_ASK_COOLDOWN_SECS: u64 = 300;
+/// Batas kunci rem L5 yang disimpan (R2): judul bebas dari model, jadi peta
+/// per-(judul, kind) tidak boleh tumbuh tanpa batas. Saat penuh, eviksi
+/// membuang entri berhitungan terkecil (R-L1) — kunci yang sedang ter-rem
+/// tidak pernah dieviksi; bila semua ter-rem, kunci baru tidak dicatat.
+const MAX_THROTTLE_KEYS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiDialogKind {
@@ -50,7 +56,19 @@ pub enum UiDialogAnswer {
     TimedOut,
 }
 
-pub type NotifyCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
+/// Callback notifikasi ke host. Mengembalikan `true` bila bytes benar-benar
+/// tertulis ke channel host (R5) — `false` bila tulis/flush gagal, supaya
+/// `emit_notify` bisa membedakan "tidak ada handler" dari "tulis gagal".
+pub type NotifyCallback = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+
+/// Hasil pengiriman notifikasi (R5): `bool` mentah tidak cukup — "tidak ada
+/// handler" dan "tulis gagal" adalah dua kegagalan yang berbeda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyOutcome {
+    Sent,
+    NoHandler,
+    WriteFailed,
+}
 pub type AskCallback = Arc<
     dyn Fn(UiDialogRequest) -> Pin<Box<dyn Future<Output = Result<UiDialogAnswer, String>> + Send>>
         + Send
@@ -63,7 +81,9 @@ struct InteractState {
     ask_cb: Mutex<Option<AskCallback>>,
     /// Hitungan dialog `ask_user` berturut-turut yang berakhir tanpa jawaban
     /// (`timeout` / `cancelled`) + waktu tanpa-jawaban terakhir — rem L5.
-    consecutive_unanswered: Mutex<(u32, Option<Instant>)>,
+    /// Kunci per (judul, kind) (R2): rem satu pertanyaan tidak boleh
+    /// memblokir pertanyaan lain yang belum pernah ditanyakan.
+    consecutive_unanswered: Mutex<HashMap<(String, &'static str), (u32, Option<Instant>)>>,
 }
 
 impl InteractState {
@@ -77,17 +97,21 @@ impl InteractState {
         *lock = Some(cb);
     }
 
-    fn emit_notify(&self, level: &str, message: &str) -> bool {
+    fn emit_notify(&self, level: &str, message: &str) -> NotifyOutcome {
         let cb = self
             .notify_cb
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        if let Some(f) = cb {
-            f(level, message);
-            true
-        } else {
-            false
+        match cb {
+            Some(f) => {
+                if f(level, message) {
+                    NotifyOutcome::Sent
+                } else {
+                    NotifyOutcome::WriteFailed
+                }
+            }
+            None => NotifyOutcome::NoHandler,
         }
     }
 
@@ -98,15 +122,26 @@ impl InteractState {
             .clone()
     }
 
-    /// Sisa detik pendinginan bila rem pengulangan aktif (`None` bila tidak).
-    /// Rem aktif setelah `MAX_CONSECUTIVE_UNANSWERED_ASKS` dialog berturut-turut
-    /// tanpa jawaban; hitungan kedaluwarsa sendiri setelah masa pendinginan.
-    fn ask_throttle_remaining_secs(&self) -> Option<u64> {
-        let (count, last) = *self
+    /// Buang entri rem yang sudah lewat masa pendinginan; dipanggil di setiap
+    /// akses agar peta tidak menahan kunci usang selamanya (R2).
+    fn prune_expired(map: &mut HashMap<(String, &'static str), (u32, Option<Instant>)>) {
+        let cooldown = Duration::from_secs(UNANSWERED_ASK_COOLDOWN_SECS);
+        map.retain(|_, (_, last)| last.map(|at| at.elapsed() < cooldown).unwrap_or(false));
+    }
+
+    /// Sisa detik pendinginan bila rem pengulangan aktif untuk kunci ini
+    /// (`None` bila tidak). Rem aktif setelah
+    /// `MAX_CONSECUTIVE_UNANSWERED_ASKS` dialog berturut-turut dengan judul
+    /// dan kind yang sama tanpa jawaban; hitungan kedaluwarsa sendiri setelah
+    /// masa pendinginan.
+    fn ask_throttle_remaining_secs(&self, key: &(String, &'static str)) -> Option<u64> {
+        let mut map = self
             .consecutive_unanswered
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if count < MAX_CONSECUTIVE_UNANSWERED_ASKS {
+        Self::prune_expired(&mut map);
+        let (count, last) = map.get(key)?;
+        if *count < MAX_CONSECUTIVE_UNANSWERED_ASKS {
             return None;
         }
         let elapsed = last.map(|at| at.elapsed()).unwrap_or(Duration::MAX);
@@ -117,24 +152,43 @@ impl InteractState {
         Some(cooldown.saturating_sub(elapsed).as_secs().max(1))
     }
 
-    /// Catat hasil satu dialog: jawaban me-reset hitungan, `timeout` /
-    /// `cancelled` menaikkan. Hitungan yang sudah lewat masa pendinginan
-    /// kedaluwarsa dulu sebelum dihitung.
-    fn record_ask_outcome(&self, answered: bool) {
-        let mut guard = self
+    /// Catat hasil satu dialog untuk kunci ini: jawaban menghapus kunci,
+    /// `timeout` / `cancelled` menaikkan. Kunci baru yang masuk saat peta
+    /// penuh membuang entri berhitungan terkecil (R-L1); bila semua kunci
+    /// sedang ter-rem, kunci baru tidak dicatat.
+    fn record_ask_outcome(&self, key: &(String, &'static str), answered: bool) {
+        let mut map = self
             .consecutive_unanswered
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        Self::prune_expired(&mut map);
         if answered {
-            *guard = (0, None);
+            map.remove(key);
             return;
         }
-        let cooldown = Duration::from_secs(UNANSWERED_ASK_COOLDOWN_SECS);
-        if guard.1.map(|at| at.elapsed() >= cooldown).unwrap_or(false) {
-            guard.0 = 0;
+        if !map.contains_key(key) && map.len() >= MAX_THROTTLE_KEYS {
+            // Eviksi (R-L1): buang entri dengan hitungan terkecil (ties: yang
+            // terlama) — JANGAN PERNAH membuang kunci yang sedang ter-rem
+            // (count >= MAX): itu melepas rem aktif sebelum cooldown habis.
+            // Bila semua kunci sedang ter-rem, jangan sisipkan kunci baru
+            // sama sekali: catatannya hilang, tapi tidak ada rem yang lepas.
+            // Sesudah cooldown lewat, prune membebaskan ruang dan kunci baru
+            // bisa dicatat lagi.
+            let victim = map
+                .iter()
+                .min_by_key(|(_, (count, last))| (*count, *last))
+                .map(|(k, (count, _))| (k.clone(), *count));
+            match victim {
+                Some((oldest, count)) if count < MAX_CONSECUTIVE_UNANSWERED_ASKS => {
+                    map.remove(&oldest);
+                }
+                Some(_) => return,
+                None => {}
+            }
         }
-        guard.0 = guard.0.saturating_add(1);
-        guard.1 = Some(Instant::now());
+        let entry = map.entry(key.clone()).or_insert((0, None));
+        entry.0 = entry.0.saturating_add(1);
+        entry.1 = Some(Instant::now());
     }
 }
 
@@ -387,14 +441,17 @@ impl Tool for NotifyUserTool {
         };
 
         let message = truncate(raw_msg, MAX_NOTIFY_MESSAGE_BYTES);
-        // `emit_notify` hanya tahu callback terdaftar atau tidak — callback
-        // tidak mengembalikan keberhasilan tulis (L2). Nama field dibuat jujur
-        // soal itu; perbaikan penuh (callback mengembalikan hasil tulis)
-        // butuh perubahan kontrak di `runtime.rs`, di luar file ini.
-        let handler_registered = self.state.emit_notify(level, &message);
+        // `emit_notify` kini mengembalikan hasil tulis lewat kontrak callback
+        // (R5), jadi `status` jujur di tiga kasus: terkirim, tidak ada
+        // handler (R3), dan tulis gagal — bukan lagi "sent" untuk semuanya.
+        let (status, handler_registered) = match self.state.emit_notify(level, &message) {
+            NotifyOutcome::Sent => ("sent", true),
+            NotifyOutcome::NoHandler => ("no_handler", false),
+            NotifyOutcome::WriteFailed => ("write_failed", true),
+        };
 
         Ok(json!({
-            "status": "sent",
+            "status": status,
             "handler_registered": handler_registered,
             "level": level,
             "message": message
@@ -531,10 +588,13 @@ impl Tool for AskUserTool {
         })?;
 
         // Rem pengulangan (L5): dialog yang sama diulang tanpa jawaban.
-        if let Some(remaining) = self.state.ask_throttle_remaining_secs() {
+        // Kunci per (judul, kind) (R2) — rem satu pertanyaan tidak memblokir
+        // pertanyaan lain.
+        let throttle_key = (title.clone(), kind_name);
+        if let Some(remaining) = self.state.ask_throttle_remaining_secs(&throttle_key) {
             return Err(format!(
-                "Dialog 'ask_user' ditolak sementara: {} dialog berturut-turut berakhir tanpa jawaban (timeout/dibatalkan); coba lagi dalam sekitar {} detik",
-                MAX_CONSECUTIVE_UNANSWERED_ASKS, remaining
+                "Dialog 'ask_user' ('{}', kind '{}') ditolak sementara: {} dialog berturut-turut berakhir tanpa jawaban (timeout/dibatalkan); coba lagi dalam sekitar {} detik",
+                throttle_key.0, throttle_key.1, MAX_CONSECUTIVE_UNANSWERED_ASKS, remaining
             ));
         }
 
@@ -544,10 +604,10 @@ impl Tool for AskUserTool {
             timeout_secs,
         })
         .await?;
-        self.state.record_ask_outcome(!matches!(
-            answer,
-            UiDialogAnswer::TimedOut | UiDialogAnswer::Cancelled
-        ));
+        self.state.record_ask_outcome(
+            &throttle_key,
+            !matches!(answer, UiDialogAnswer::TimedOut | UiDialogAnswer::Cancelled),
+        );
 
         Ok(match answer {
             UiDialogAnswer::Confirmed(confirmed) => json!({
@@ -603,6 +663,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((lvl.to_string(), msg.to_string()));
+            true
         }));
 
         assert!(tool.execute(&json!({})).await.is_err());
@@ -713,18 +774,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn notify_user_reports_handler_registered_not_delivery() {
+    async fn notify_user_status_reflects_write_result() {
         let (plugin, reg) = setup_interact();
         let tool = reg.get("notify_user").unwrap();
 
-        // Tanpa handler: tidak ada yang bisa menerima — field jujur soal itu.
+        // Tanpa handler: status jujur "no_handler", bukan "sent" (R3).
         let res = tool.execute(&json!({ "message": "halo" })).await.unwrap();
-        assert_eq!(res["status"], "sent");
+        assert_eq!(res["status"], "no_handler");
         assert_eq!(res["handler_registered"], false);
         assert!(res.get("delivered").is_none());
 
-        plugin.set_notify_handler(Arc::new(|_, _| {}));
+        // Handler yang tulisnya berhasil: "sent".
+        plugin.set_notify_handler(Arc::new(|_, _| true));
         let res = tool.execute(&json!({ "message": "halo" })).await.unwrap();
+        assert_eq!(res["status"], "sent");
+        assert_eq!(res["handler_registered"], true);
+        assert!(res.get("delivered").is_none());
+
+        // Handler yang tulisnya gagal: "write_failed", handler tetap terdaftar (R5).
+        plugin.set_notify_handler(Arc::new(|_, _| false));
+        let res = tool.execute(&json!({ "message": "halo" })).await.unwrap();
+        assert_eq!(res["status"], "write_failed");
         assert_eq!(res["handler_registered"], true);
         assert!(res.get("delivered").is_none());
     }
@@ -883,12 +953,15 @@ mod tests {
 
         // Setelah masa pendinginan lewat, rem lepas sendiri.
         {
-            let mut guard = plugin
+            let mut map = plugin
                 .state
                 .consecutive_unanswered
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            guard.1 = Some(Instant::now() - Duration::from_secs(UNANSWERED_ASK_COOLDOWN_SECS + 1));
+            if let Some((_, last)) = map.get_mut(&("T?".to_string(), "select")) {
+                *last =
+                    Some(Instant::now() - Duration::from_secs(UNANSWERED_ASK_COOLDOWN_SECS + 1));
+            }
         }
         // Satu jawaban me-reset hitungan; timeout + batal ikut dihitung.
         *mode.lock().unwrap() = 1;
@@ -920,6 +993,170 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("ditolak sementara"), "{}", err);
+    }
+
+    #[tokio::test]
+    async fn ask_user_throttle_is_per_title_and_kind() {
+        let (plugin, reg) = setup_interact();
+        let tool = reg.get("ask_user").unwrap();
+
+        // Semua dialog berakhir timeout.
+        plugin.set_ask_handler(Arc::new(move |_| {
+            Box::pin(async move { Ok(UiDialogAnswer::TimedOut) })
+        }));
+
+        // Tiga timeout pada ("T1", select) mengaktifkan rem untuk kunci itu.
+        for _ in 0..3 {
+            let res = tool
+                .execute(&json!({ "title": "T1", "options": ["a"] }))
+                .await
+                .unwrap();
+            assert_eq!(res["status"], "timeout");
+        }
+        let err = tool
+            .execute(&json!({ "title": "T1", "options": ["a"] }))
+            .await
+            .unwrap_err();
+        assert!(err.contains("ditolak sementara"), "{}", err);
+
+        // Judul lain dengan kind yang sama tidak ikut terblokir (R2).
+        let res = tool
+            .execute(&json!({ "title": "T2", "options": ["a"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+
+        // Judul yang sama dengan kind lain juga tidak ikut terblokir (R2).
+        let res = tool
+            .execute(&json!({ "title": "T1", "kind": "confirm", "message": "yakin?" }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+
+        // Kunci yang terblokir tetap terblokir — yang lain tidak me-reset-nya.
+        let err = tool
+            .execute(&json!({ "title": "T1", "options": ["a"] }))
+            .await
+            .unwrap_err();
+        assert!(err.contains("ditolak sementara"), "{}", err);
+    }
+
+    #[tokio::test]
+    async fn ask_user_throttle_reset_and_eviction_are_per_key() {
+        let (plugin, reg) = setup_interact();
+        let tool = reg.get("ask_user").unwrap();
+
+        // 0 = timeout, 1 = dijawab.
+        let mode = Arc::new(StdMutex::new(0u8));
+        let mode_clone = Arc::clone(&mode);
+        plugin.set_ask_handler(Arc::new(move |_| {
+            let m = *mode_clone.lock().unwrap();
+            Box::pin(async move {
+                match m {
+                    1 => Ok(UiDialogAnswer::Value("ok".into())),
+                    _ => Ok(UiDialogAnswer::TimedOut),
+                }
+            })
+        }));
+
+        // (1) Jawaban pada kunci lain tidak me-reset kunci ini (R-T1).
+        for _ in 0..2 {
+            let res = tool
+                .execute(&json!({ "title": "T1", "options": ["a"] }))
+                .await
+                .unwrap();
+            assert_eq!(res["status"], "timeout");
+        }
+        *mode.lock().unwrap() = 1;
+        let res = tool
+            .execute(&json!({ "title": "T2", "options": ["a"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "answered");
+        *mode.lock().unwrap() = 0;
+        let res = tool
+            .execute(&json!({ "title": "T1", "options": ["a"] }))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "timeout");
+        // Hitungan T1 tetap 3 (2 + 1), bukan 1 — dialog keempat ditolak.
+        let err = tool
+            .execute(&json!({ "title": "T1", "options": ["a"] }))
+            .await
+            .unwrap_err();
+        assert!(err.contains("ditolak sementara"), "{}", err);
+
+        // (2) Eviksi tidak membuang kunci yang sedang ter-rem (R-L1/R-T1).
+        // Isi peta langsung: 63 kunci count=1 + 1 kunci ter-rem (count=3).
+        {
+            let mut map = plugin
+                .state
+                .consecutive_unanswered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            map.clear();
+            let now = Instant::now();
+            for i in 0..63 {
+                map.insert((format!("K{:02}", i), "select"), (1, Some(now)));
+            }
+            map.insert(("BRAKED".to_string(), "select"), (3, Some(now)));
+        }
+        // Catat timeout untuk kunci baru saat peta penuh (64 kunci).
+        plugin
+            .state
+            .record_ask_outcome(&("NEW".to_string(), "select"), false);
+        {
+            let map = plugin
+                .state
+                .consecutive_unanswered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            assert_eq!(map.len(), MAX_THROTTLE_KEYS);
+            // Kunci ter-rem dipertahankan (R-L1) ...
+            assert_eq!(
+                map.get(&("BRAKED".to_string(), "select")).map(|(c, _)| *c),
+                Some(3)
+            );
+            // ... dan kunci baru tercatat (satu kunci count=1 dieviksi).
+            assert_eq!(
+                map.get(&("NEW".to_string(), "select")).map(|(c, _)| *c),
+                Some(1)
+            );
+            assert_eq!(map.values().filter(|(c, _)| *c == 1).count(), 63);
+        }
+        // Kunci ter-rem tetap memblokir.
+        assert!(plugin
+            .state
+            .ask_throttle_remaining_secs(&("BRAKED".to_string(), "select"))
+            .is_some());
+
+        // (3) Bila semua kunci sedang ter-rem, kunci baru tidak disisipkan —
+        // tidak ada rem yang dilepas.
+        {
+            let mut map = plugin
+                .state
+                .consecutive_unanswered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for (_, (count, _)) in map.iter_mut() {
+                *count = MAX_CONSECUTIVE_UNANSWERED_ASKS;
+            }
+        }
+        plugin
+            .state
+            .record_ask_outcome(&("NEW2".to_string(), "select"), false);
+        {
+            let map = plugin
+                .state
+                .consecutive_unanswered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            assert_eq!(map.len(), MAX_THROTTLE_KEYS);
+            assert!(map.get(&("NEW2".to_string(), "select")).is_none());
+            assert!(map
+                .values()
+                .all(|(c, _)| *c == MAX_CONSECUTIVE_UNANSWERED_ASKS));
+        }
     }
 
     #[tokio::test]
