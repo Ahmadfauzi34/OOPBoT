@@ -4,8 +4,8 @@
   "exclude_paths": [],
   "entrypoints": [
     {
-      "pattern": "android/app/src/main/kotlin/io/jeph/oopbot/host/OopbotBridge.kt",
-      "reason": "Kotlin JNI bridge bound across language boundary to Rust liboopbot.so (src/interfaces/ffi/jni.rs)",
+      "pattern": "android/app/src/main/kotlin/host/OopbotBridge.kt",
+      "reason": "Kotlin JNI bridge bound across language boundary to Rust liboopbot.so (src/interfaces/ffi/jni.rs); invoked from Rust, not from Kotlin callers",
       "kind": "jni_bridge",
       "added_by": "agent"
     },
@@ -18,6 +18,12 @@
     {
       "pattern": "android/scripts/check-compose-reports.py",
       "reason": "CI verification script invoked by .github/workflows/android-test.yml to verify Compose stability metrics",
+      "kind": "tooling",
+      "added_by": "agent"
+    },
+    {
+      "pattern": "android/scripts/check-layering.py",
+      "reason": "Tooling/build config entrypoint verified by build workflow rather than unit test imports",
       "kind": "tooling",
       "added_by": "agent"
     }
@@ -33,10 +39,24 @@
   "import_aliases": [],
   "suppress_findings": [
     {
+      "analyzer": "topo.orphan",
+      "file_pattern": "android/app/src/debug/kotlin/core/platform/TermuxBuild.kt",
+      "rule_type": "unreferenced_file",
+      "reason": "Build-variant constants object; src/debug and src/release define the same app.oopbot.core.platform.TermuxBuild symbol, so the static graph leaves every import unresolved as kotlin_ambiguous and fan_in reads 0 despite 9+ live Kotlin importers. Known graph limitation, not dead code.",
+      "added_by": "agent"
+    },
+    {
+      "analyzer": "topo.orphan",
+      "file_pattern": "android/app/src/release/kotlin/core/platform/TermuxBuild.kt",
+      "rule_type": "unreferenced_file",
+      "reason": "Build-variant constants object; src/debug and src/release define the same app.oopbot.core.platform.TermuxBuild symbol, so the static graph leaves every import unresolved as kotlin_ambiguous and fan_in reads 0 despite 9+ live Kotlin importers. Known graph limitation, not dead code.",
+      "added_by": "agent"
+    },
+    {
       "analyzer": "topo.test_reachability",
-      "file_pattern": "android/app/src/main/kotlin/io/jeph/oopbot/host/OopbotBridge.kt",
+      "file_pattern": "android/app/src/main/kotlin/host/OopbotBridge.kt",
       "rule_type": "high_influence_without_test_path",
-      "reason": "Cross-language JNI bridge verified by Rust JNI unit tests in src/interfaces/ffi/tests.rs (Java_io_jeph_oopbot_host_OopbotBridge_*) outside Kotlin static import graph",
+      "reason": "Cross-language JNI bridge verified by Rust JNI unit tests in src/interfaces/ffi/tests.rs (Java_app_oopbot_host_OopbotBridge_*) outside Kotlin static import graph",
       "added_by": "agent"
     },
     {
@@ -58,5 +78,5 @@
     "simplify_ignore_patterns": [],
     "notes": ""
   },
-  "updated_at": "2026-11-24T20:40:18.667002Z"
+  "updated_at": "2026-12-10T14:55:24.574977Z"
 }
