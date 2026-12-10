@@ -139,6 +139,23 @@ class FileExplorerStateTest {
   }
 
   @Test
+  fun aCreateFolderRefusedWithAConnectionLossCodeLosesTheTree() {
+    val folders = Folders(workspace).apply {
+      createFailure = FileError(HostText("devbox isn't connected."), "remote_not_connected")
+    }
+    val state = restored(folders, setOf("src"), anchor = null)
+    reopen(state)
+
+    val reported = runBlocking { state.createFolder("x") }
+
+    assertNull(reported)
+    assertEquals("devbox isn't connected.", state.failure)
+    assertEquals("remote_not_connected", state.failureCode)
+    assertEquals(emptyMap<String, List<FileEntry>>(), state.directories)
+    assertEquals(setOf("src"), state.expanded)
+  }
+
+  @Test
   fun anExpandedFolderNowAFileCollapses() {
     val folders = Folders(workspace - "docs" + (ROOT_FOLDER to listOf(folder("src"), file("docs"))))
     val state = restored(folders, setOf("docs"), anchor = null)
@@ -213,6 +230,28 @@ class FileExplorerStateTest {
     runBlocking { state.refresh() }
     assertNull(state.failure)
     assertNull(state.failureCode)
+  }
+
+  /** [workspace] where listing [remotePath] fails with a remote code while the rest lists fine. */
+  private inner class PartialRemoteFolders(val remotePath: String) : WorkspaceFolders {
+    override suspend fun list(root: String, path: String): List<FileEntry> {
+      if (path == remotePath) throw FileError(HostText("devbox isn't connected."), "remote_not_connected")
+      return workspace.getValue(path)
+    }
+
+    override suspend fun createFolder(root: String, parent: String, name: String) = error("unused")
+  }
+
+  @Test
+  fun anExpandedFolderFailingWithAConnectionLossCodeLosesTheTree() {
+    val state = FileExplorerState("/work", PartialRemoteFolders("src"), initiallyExpanded = setOf("src"))
+
+    runBlocking { state.refresh() }
+
+    assertEquals("devbox isn't connected.", state.failure)
+    assertEquals("remote_not_connected", state.failureCode)
+    assertEquals(emptyMap<String, List<FileEntry>>(), state.directories)
+    assertEquals(setOf("src"), state.expanded)
   }
 
   @Test
