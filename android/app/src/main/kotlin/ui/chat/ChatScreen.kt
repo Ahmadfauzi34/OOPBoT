@@ -451,7 +451,8 @@ private fun ChatSheets(
       if (widget != null) {
         WidgetSheet(KeyedWidget(sheet.key, widget), controller.view.widgetTabs, onDismiss = dismiss)
       } else {
-        // The widget the tap came from is gone — reseeded under it — so close instead of a blank sheet.
+        // The widget the tap came from is gone — cleared by its extension
+        // or reseeded under it — so close instead of a blank sheet.
         LaunchedEffect(Unit) { dismiss() }
       }
     }
