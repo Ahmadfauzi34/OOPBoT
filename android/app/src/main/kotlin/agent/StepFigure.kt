@@ -21,12 +21,16 @@ sealed interface StepFigure {
   data object Stopped : StepFigure
 }
 
-/** This call finished with [output], failed or not, and the `details` [result] carries, which set its figure. */
+/**
+ * This call finished with [output], failed or not, and the `details` [result] carries, which set its figure. It
+ * also records that a result arrived ([TimelineItem.ToolCall.hadResult]).
+ */
 internal fun TimelineItem.ToolCall.withResult(output: String?, failed: Boolean, result: JSONObject?) = copy(
   output = output,
   isError = failed,
   status = ToolStatus.Done,
   figure = stepFigure(toolName, args, output, failed, result?.optJSONObject("details")),
+  hadResult = true,
 )
 
 /**

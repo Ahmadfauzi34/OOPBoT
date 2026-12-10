@@ -12,20 +12,20 @@ private val EDIT_TOOLS = setOf("edit", "write")
 
 /**
  * The files the agent changed in this chat, newest edit first, one row per path: a finished edit or write call whose
- * result arrived (`output` is not null). A call the run settled without a result — the engine died mid-call —
- * leaves no row, as do failed and unfinished calls. Other tools leave no row either: of the built-in tools, only
- * `edit` and `write` write a file; `bash` can write one too, but it is deliberately out of scope for this list, as
- * are plugin tools. A path edited twice keeps only its latest call.
+ * terminal result arrived (`hadResult`, set only when the call finished through `withResult`). A call the run settled
+ * without a result — the engine died mid-call — leaves no row, as does one that only got a partial update while it
+ * waited, for permission say, before the engine died: a partial update writes `output` but never sets `hadResult`.
+ * Other tools leave no row either: of the built-in tools, only `edit` and `write` write a file; `bash` can write one
+ * too, but it is deliberately out of scope for this list, as are plugin tools. A path edited twice keeps only its
+ * latest call.
  */
-internal fun editedFiles(items: List<TimelineItem>): List<EditedFile> {
-  return items.asReversed()
-    .filterIsInstance<TimelineItem.ToolCall>()
-    .filter { it.toolName in EDIT_TOOLS }
-    .filter { it.status == ToolStatus.Done && !it.isError && it.output != null }
-    .mapNotNull { call ->
-      call.args?.stringOrNull("path")?.takeIf { it.isNotBlank() }?.let { path ->
-        EditedFile(call.key, path, call.toolName, call.figure)
-      }
+internal fun editedFiles(items: List<TimelineItem>): List<EditedFile> = items.asReversed()
+  .filterIsInstance<TimelineItem.ToolCall>()
+  .filter { it.toolName in EDIT_TOOLS }
+  .filter { it.status == ToolStatus.Done && !it.isError && it.hadResult }
+  .mapNotNull { call ->
+    call.args?.stringOrNull("path")?.takeIf { it.isNotBlank() }?.let { path ->
+      EditedFile(call.key, path, call.toolName, call.figure)
     }
-    .distinctBy { it.path }
-}
+  }
+  .distinctBy { it.path }
