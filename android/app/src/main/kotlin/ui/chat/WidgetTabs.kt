@@ -170,11 +170,19 @@ internal class SubagentsTab(val running: Int, val queued: Int, val waiting: Bool
 }
 
 /**
+ * The Changes tab: how many files the agent edited in this chat, and what tapping it does, which opens the list of
+ * the agent's edited files rather than a panel.
+ */
+@Immutable
+internal class ChangesTab(val count: Int, val onClick: () -> Unit)
+
+/**
  * The widgets the engine draws on one edge of the editor as tabs hanging from that edge of the composer: its top border for
  * widgets above the editor, its bottom border for those below. The strip unfolds out of the border with its first
  * widget and folds back with its last, a tab added later rises out of the border, and one removed fades. A label
  * stops at 150 dp, and a strip with more tabs than fit scrolls sideways, fading at an edge it continues past. A tab
- * opens its widget's panel, or closes it when open. The [subagents] tab, while the chat has subagents, comes first.
+ * opens its widget's panel, or closes it when open. The [subagents] tab, while the chat has subagents, comes first,
+ * and the [changes] tab, while the agent edited a file in this chat, right after it.
  */
 @Composable
 internal fun WidgetTabStrip(
@@ -183,15 +191,18 @@ internal fun WidgetTabStrip(
   belowEditor: Boolean,
   modifier: Modifier = Modifier,
   subagents: SubagentsTab? = null,
+  changes: ChangesTab? = null,
 ) {
   val widgets = edge.widgets
-  val visible = widgets.isNotEmpty() || subagents != null
+  val visible = widgets.isNotEmpty() || subagents != null || changes != null
   // Kept while the strip folds away, which it does once there are no tabs left to show.
   var shown by remember { mutableStateOf(widgets) }
   var shownSubagents by remember { mutableStateOf(subagents) }
+  var shownChanges by remember { mutableStateOf(changes) }
   if (visible) {
     shown = widgets
     shownSubagents = subagents
+    shownChanges = changes
   }
   val fromBorder = if (belowEditor) -1 else 1
   AnimatedVisibility(
@@ -204,7 +215,10 @@ internal fun WidgetTabStrip(
   ) {
     // The tabs the strip showed when it unfolded rose with it; any other rises on its own when it first shows.
     val risen = remember {
-      shown.mapTo(HashSet()) { it.key }.apply { if (shownSubagents != null) add(SUBAGENTS_TAB_KEY) }
+      shown.mapTo(HashSet()) { it.key }.apply {
+        if (shownSubagents != null) add(SUBAGENTS_TAB_KEY)
+        if (shownChanges != null) add(CHANGES_TAB_KEY)
+      }
     }
     val rising = { key: String -> Animatable(if (risen.add(key)) 1f else 0f) }
     val state = rememberLazyListState()
@@ -225,6 +239,13 @@ internal fun WidgetTabStrip(
           val rise = remember { rising(SUBAGENTS_TAB_KEY) }
           LaunchedEffect(Unit) { rise.animateTo(0f, tween(TAB_RISE_MILLIS)) }
           SubagentsTabChip(tab, Modifier.animateItem().risenBy(rise, fromBorder))
+        }
+      }
+      shownChanges?.let { tab ->
+        item(key = CHANGES_TAB_KEY) {
+          val rise = remember { rising(CHANGES_TAB_KEY) }
+          LaunchedEffect(Unit) { rise.animateTo(0f, tween(TAB_RISE_MILLIS)) }
+          ChangesTabChip(tab, Modifier.animateItem().risenBy(rise, fromBorder))
         }
       }
       items(shown, key = { it.key }) { item ->
@@ -299,6 +320,53 @@ private fun SubagentsTabChip(tab: SubagentsTab, modifier: Modifier) {
 
 /** The Subagents tab's key among the widgets' in the strip; no widget key starts with OOPBoT's own prefix. */
 private const val SUBAGENTS_TAB_KEY = "oopbot:subagents"
+
+/** The Changes tab's key among the widgets' in the strip; no widget key starts with OOPBoT's own prefix. */
+private const val CHANGES_TAB_KEY = "oopbot:changes"
+
+/**
+ * The Changes tab: a pill like a widget's, with the git-commit icon, its label and how many files the agent edited.
+ * It never opens a panel; tapping it opens the list of the agent's edited files.
+ */
+@Composable
+private fun ChangesTabChip(tab: ChangesTab, modifier: Modifier) {
+  val colors = oopbotColors
+  val numbers = remember { NumberFormat.getIntegerInstance() }
+  val count = numbers.format(tab.count)
+  val label = stringResource(R.string.git_explorer_changes)
+  Row(
+    modifier = modifier
+      .height(TAB_HEIGHT)
+      .clip(CircleShape)
+      .background(colors.surface2)
+      .clickable(onClickLabel = stringResource(R.string.chat_widget_open), role = Role.Button, onClick = tab.onClick)
+      .clearAndSetSemantics { contentDescription = "$label, $count" }
+      .padding(horizontal = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(OopbotTokens.Spacing.s6),
+  ) {
+    LucideIcon(
+      icon = R.drawable.ic_lucide_git_commit_horizontal,
+      contentDescription = null,
+      size = OopbotTokens.IconSize.xs,
+      tint = colors.foregroundMuted,
+    )
+    Text(
+      text = label,
+      color = colors.foregroundMuted,
+      fontSize = 11.5.sp,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+    )
+    Text(
+      text = count,
+      color = colors.foregroundMuted,
+      fontSize = 11.5.sp,
+      style = LocalTextStyle.current.copy(fontFeatureSettings = OopbotFonts.TABULAR),
+      maxLines = 1,
+    )
+  }
+}
 
 /**
  * One tab: a pill with an icon for its edge, the label, and a chevron while it's open or a yellow dot when the widget

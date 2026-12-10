@@ -103,7 +103,8 @@ private val ICON_SIZE = 18.dp
  * the primary send/stop button. Send stays greyed out while the engine starts. The model and thinking chips open their pickers
  * through [onSheet]. Extension widgets show as tabs at the tray's top or bottom edge, and a tab opens its widget's
  * panel in the tray, which keeps to a few lines and scrolls when [tight]. The [subagents] tab, while the chat has
- * subagents, leads the tabs above the editor.
+ * subagents, leads the tabs above the editor, and the [changes] tab, while the agent edited a file in this chat,
+ * follows it.
  */
 @Composable
 internal fun Composer(
@@ -114,6 +115,7 @@ internal fun Composer(
   tight: Boolean,
   onSheet: (ChatSheet) -> Unit,
   subagents: SubagentsTab?,
+  changes: ChangesTab?,
   modifier: Modifier = Modifier,
 ) {
   val colors = oopbotColors
@@ -141,7 +143,7 @@ internal fun Composer(
     contentAlignment = Alignment.TopCenter,
   ) {
     Column(modifier = Modifier.widthIn(max = OopbotTokens.contentMaxWidth).fillMaxWidth()) {
-      WidgetTabStrip(above, tabs, belowEditor = false, subagents = subagents)
+      WidgetTabStrip(above, tabs, belowEditor = false, subagents = subagents, changes = changes)
       // Not clipped: the attachment remove buttons overhang their thumbnails. Weighted, so the tab strips keep their
       // height when the composer has to shrink.
       Column(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {

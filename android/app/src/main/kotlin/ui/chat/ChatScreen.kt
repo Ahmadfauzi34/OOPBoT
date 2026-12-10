@@ -210,6 +210,10 @@ private fun ChatContent(
   val subagentsTab = subagents.takeIf { it.runs.isNotEmpty() }?.let {
     SubagentsTab(it.running, it.queued, it.waiting, onClick = { onSheet(ChatSheet.Subagents) })
   }
+  val edited = remember(timeline.items) { editedFiles(timeline.items) }
+  val changesTab = edited.takeIf { it.isNotEmpty() }?.let {
+    ChangesTab(it.size) { onSheet(ChatSheet.Changes) }
+  }
   val keyboard = LocalSoftwareKeyboardController.current
   val focus = LocalFocusManager.current
   val dismissKeyboard = remember(keyboard, focus) {
@@ -250,6 +254,7 @@ private fun ChatContent(
           tight = tight,
           onSheet = onSheet,
           subagents = subagentsTab,
+          changes = changesTab,
         )
       },
     )
@@ -444,6 +449,12 @@ private fun ChatSheets(
       question = timeline.pendingUi?.title,
       onOpen = onOpenSubagent,
       onStopAll = { controller.scope.launch { process.stopAllSubagents() } },
+      onDismiss = dismiss,
+    )
+
+    ChatSheet.Changes -> ChangesSheet(
+      files = editedFiles(timeline.items),
+      onOpenTool = { key -> onSheet(ChatSheet.Tool(key)) },
       onDismiss = dismiss,
     )
 
