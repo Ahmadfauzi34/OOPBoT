@@ -220,46 +220,64 @@ internal fun WidgetTabStrip(
         if (shownChanges != null) add(CHANGES_TAB_KEY)
       }
     }
-    val rising = { key: String -> Animatable(if (risen.add(key)) 1f else 0f) }
-    val state = rememberLazyListState()
-    LazyRow(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(vertical = OopbotTokens.Spacing.s6)
-        .height(TAB_HEIGHT)
-        .clipToBounds()
-        .fadeScrolledEdges(state, vertical = false),
-      state = state,
-      contentPadding = PaddingValues(horizontal = OopbotTokens.Spacing.s2),
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-      // First, so the dot of a subagent waiting on the user never scrolls out of sight behind the widgets.
-      shownSubagents?.let { tab ->
-        item(key = SUBAGENTS_TAB_KEY) {
-          val rise = remember { rising(SUBAGENTS_TAB_KEY) }
-          LaunchedEffect(Unit) { rise.animateTo(0f, tween(TAB_RISE_MILLIS)) }
-          SubagentsTabChip(tab, Modifier.animateItem().risenBy(rise, fromBorder))
-        }
-      }
-      shownChanges?.let { tab ->
-        item(key = CHANGES_TAB_KEY) {
-          val rise = remember { rising(CHANGES_TAB_KEY) }
-          LaunchedEffect(Unit) { rise.animateTo(0f, tween(TAB_RISE_MILLIS)) }
-          ChangesTabChip(tab, Modifier.animateItem().risenBy(rise, fromBorder))
-        }
-      }
-      items(shown, key = { it.key }) { item ->
-        val rise = remember { rising(item.key) }
+    WidgetTabRow(shown, shownSubagents, shownChanges, tabs, edge, belowEditor, risen)
+  }
+}
+
+/**
+ * The strip's tabs in a sideways-scrolling row: the Subagents tab first, the Changes tab after it, then the engine's
+ * widget tabs. A tab added later rises out of the composer's border; [risen] holds the keys that already rose.
+ */
+@Composable
+private fun WidgetTabRow(
+  shown: List<KeyedWidget>,
+  shownSubagents: SubagentsTab?,
+  shownChanges: ChangesTab?,
+  tabs: WidgetTabs,
+  edge: WidgetEdge,
+  belowEditor: Boolean,
+  risen: MutableSet<String>,
+) {
+  val fromBorder = if (belowEditor) -1 else 1
+  val rising = { key: String -> Animatable(if (risen.add(key)) 1f else 0f) }
+  val state = rememberLazyListState()
+  LazyRow(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(vertical = OopbotTokens.Spacing.s6)
+      .height(TAB_HEIGHT)
+      .clipToBounds()
+      .fadeScrolledEdges(state, vertical = false),
+    state = state,
+    contentPadding = PaddingValues(horizontal = OopbotTokens.Spacing.s2),
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+  ) {
+    // First, so the dot of a subagent waiting on the user never scrolls out of sight behind the widgets.
+    shownSubagents?.let { tab ->
+      item(key = SUBAGENTS_TAB_KEY) {
+        val rise = remember { rising(SUBAGENTS_TAB_KEY) }
         LaunchedEffect(Unit) { rise.animateTo(0f, tween(TAB_RISE_MILLIS)) }
-        WidgetTab(
-          label = widgetLabel(item.key),
-          open = item.key == edge.shown?.key,
-          changed = tabs.changed(item.key, item.widget),
-          belowEditor = belowEditor,
-          onClick = { tabs.toggle(item.key, belowEditor) },
-          modifier = Modifier.animateItem().risenBy(rise, fromBorder),
-        )
+        SubagentsTabChip(tab, Modifier.animateItem().risenBy(rise, fromBorder))
       }
+    }
+    shownChanges?.let { tab ->
+      item(key = CHANGES_TAB_KEY) {
+        val rise = remember { rising(CHANGES_TAB_KEY) }
+        LaunchedEffect(Unit) { rise.animateTo(0f, tween(TAB_RISE_MILLIS)) }
+        ChangesTabChip(tab, Modifier.animateItem().risenBy(rise, fromBorder))
+      }
+    }
+    items(shown, key = { it.key }) { item ->
+      val rise = remember { rising(item.key) }
+      LaunchedEffect(Unit) { rise.animateTo(0f, tween(TAB_RISE_MILLIS)) }
+      WidgetTab(
+        label = widgetLabel(item.key),
+        open = item.key == edge.shown?.key,
+        changed = tabs.changed(item.key, item.widget),
+        belowEditor = belowEditor,
+        onClick = { tabs.toggle(item.key, belowEditor) },
+        modifier = Modifier.animateItem().risenBy(rise, fromBorder),
+      )
     }
   }
 }

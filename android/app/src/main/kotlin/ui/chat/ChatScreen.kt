@@ -214,6 +214,7 @@ private fun ChatContent(
   val changesTab = edited.takeIf { it.isNotEmpty() }?.let {
     ChangesTab(it.size) { onSheet(ChatSheet.Changes) }
   }
+  val composerTabs = ComposerTabs(subagentsTab, changesTab)
   val keyboard = LocalSoftwareKeyboardController.current
   val focus = LocalFocusManager.current
   val dismissKeyboard = remember(keyboard, focus) {
@@ -253,8 +254,7 @@ private fun ChatContent(
           working = working,
           tight = tight,
           onSheet = onSheet,
-          subagents = subagentsTab,
-          changes = changesTab,
+          composerTabs = composerTabs,
         )
       },
     )

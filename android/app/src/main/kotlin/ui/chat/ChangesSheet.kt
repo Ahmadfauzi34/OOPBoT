@@ -32,11 +32,7 @@ private const val SHEET_MAX_HEIGHT = 0.9f
 
 /** The files the agent edited in this chat, newest first; tapping one opens its tool call. */
 @Composable
-internal fun ChangesSheet(
-  files: List<EditedFile>,
-  onOpenTool: (key: String) -> Unit,
-  onDismiss: () -> Unit,
-) {
+internal fun ChangesSheet(files: List<EditedFile>, onOpenTool: (key: String) -> Unit, onDismiss: () -> Unit) {
   OopbotSheet(onDismissRequest = onDismiss, maxHeightFraction = SHEET_MAX_HEIGHT) { dismiss ->
     LaunchedEffect(files.isEmpty()) { if (files.isEmpty()) dismiss {} }
     SheetHeader(files.size)
