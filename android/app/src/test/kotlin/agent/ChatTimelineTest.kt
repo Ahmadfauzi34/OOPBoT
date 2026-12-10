@@ -2,7 +2,6 @@ package app.oopbot.agent
 
 import app.oopbot.agent.TimelineItem.AssistantText
 import app.oopbot.agent.TimelineItem.ExitBanner
-import app.oopbot.agent.TimelineItem.ExtensionNotice
 import app.oopbot.agent.TimelineItem.Notice
 import app.oopbot.agent.TimelineItem.Thinking
 import app.oopbot.agent.TimelineItem.ToolCall

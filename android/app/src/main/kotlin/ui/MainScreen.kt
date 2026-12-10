@@ -53,17 +53,12 @@ import app.oopbot.agent.AgentProcess
 import app.oopbot.app.appGraph
 import app.oopbot.core.model.ChatLocation
 import app.oopbot.core.model.Pane
-import app.oopbot.ui.chat.ChatScreen
 import app.oopbot.ui.components.LocalPotsSimmer
 import app.oopbot.ui.components.SnackbarStack
 import app.oopbot.ui.components.SnackbarStackState
-import app.oopbot.ui.files.ExplorerPanel
-import app.oopbot.ui.files.FileScreen
 import app.oopbot.ui.files.LocalSpinnersAnimate
-import app.oopbot.ui.git.CommitScreen
 import app.oopbot.ui.sidebar.Sidebar
 import app.oopbot.ui.sidebar.SidebarLinks
-import app.oopbot.ui.terminal.TerminalScreen
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
 import app.oopbot.ui.workspace.PaneControls

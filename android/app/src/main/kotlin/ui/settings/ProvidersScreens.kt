@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -18,13 +17,10 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -38,7 +34,6 @@ import app.oopbot.R
 import app.oopbot.app.appGraph
 import app.oopbot.host.AuthStatus
 import app.oopbot.host.ExternalEngineInfo
-import app.oopbot.host.HostRejected
 import app.oopbot.ui.LocalTransitionSettled
 import app.oopbot.ui.auth.LoginSheet
 import app.oopbot.ui.auth.ProviderLogo
@@ -48,13 +43,10 @@ import app.oopbot.ui.components.LucideIcon
 import app.oopbot.ui.components.SimmeringPot
 import app.oopbot.ui.components.SnackbarStack
 import app.oopbot.ui.components.SnackbarStackState
-import app.oopbot.ui.components.StatusDot
 import app.oopbot.ui.components.scrollFades
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
-import java.io.IOException
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 /**
  * The added providers: signed-in providers the engine ships, installed external ACP CLI engines, then custom
