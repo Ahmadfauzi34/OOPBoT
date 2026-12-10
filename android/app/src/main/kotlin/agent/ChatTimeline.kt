@@ -561,7 +561,6 @@ class ChatTimeline(
             status = old.status,
             figure = old.figure,
             details = old.details,
-            hadResult = old.hadResult,
           )
         } else {
           item
