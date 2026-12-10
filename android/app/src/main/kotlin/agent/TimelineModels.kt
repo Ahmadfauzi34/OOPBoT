@@ -75,7 +75,9 @@ sealed interface TimelineItem {
    * `bash`) is final; [ChatTimeline.streamingArguments] has the raw text that has arrived so far. A call [byUser] is
    * a `!command` the user ran, not a step of the agent's. [figure] is what its row notes about the result. [details]
    * are the result's `details`, kept only for a `subagent` call ([SUBAGENT_TOOL]), whose row leads to the run's
-   * transcript through them once the run is gone; see [SubagentResult].
+   * transcript through them once the run is gone; see [SubagentResult]. [hadResult] is whether a terminal result
+   * arrived: only [withResult] sets it, so a call the run settled without one — or one that only got a partial
+   * update while it ran — has none.
    */
   @Immutable
   data class ToolCall(
@@ -90,6 +92,7 @@ sealed interface TimelineItem {
     val byUser: Boolean = false,
     val figure: StepFigure? = null,
     val details: JSONObject? = null,
+    val hadResult: Boolean = false,
   ) : TimelineItem
 
   @Immutable

@@ -45,6 +45,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -98,12 +99,20 @@ private val PRIMARY_SIZE = 40.dp
 private val ICON_SIZE = 18.dp
 
 /**
+ * The native tabs the composer shows above the editor: the chat's subagents, and the files the agent edited. One
+ * holder so a future native tab does not grow [Composer]'s parameter list again.
+ */
+@Immutable
+internal data class ComposerTabs(val subagents: SubagentsTab?, val changes: ChangesTab?)
+
+/**
  * The composer: a tray docked to the bottom of the chat, under the keyboard's top edge when it's up, holding the
  * attachment row, a growing text field and a toolbar with attach, the model and thinking chips, the context meter and
  * the primary send/stop button. Send stays greyed out while the engine starts. The model and thinking chips open their pickers
  * through [onSheet]. Extension widgets show as tabs at the tray's top or bottom edge, and a tab opens its widget's
- * panel in the tray, which keeps to a few lines and scrolls when [tight]. The [subagents] tab, while the chat has
- * subagents, leads the tabs above the editor.
+ * panel in the tray, which keeps to a few lines and scrolls when [tight]. The native tabs in [composerTabs] hang
+ * above the editor: the Subagents tab, while the chat has subagents, leads them, and the Changes tab, while the agent
+ * edited a file in this chat, follows it.
  */
 @Composable
 internal fun Composer(
@@ -113,7 +122,7 @@ internal fun Composer(
   working: Boolean,
   tight: Boolean,
   onSheet: (ChatSheet) -> Unit,
-  subagents: SubagentsTab?,
+  composerTabs: ComposerTabs,
   modifier: Modifier = Modifier,
 ) {
   val colors = oopbotColors
@@ -141,7 +150,13 @@ internal fun Composer(
     contentAlignment = Alignment.TopCenter,
   ) {
     Column(modifier = Modifier.widthIn(max = OopbotTokens.contentMaxWidth).fillMaxWidth()) {
-      WidgetTabStrip(above, tabs, belowEditor = false, subagents = subagents)
+      WidgetTabStrip(
+        above,
+        tabs,
+        belowEditor = false,
+        subagents = composerTabs.subagents,
+        changes = composerTabs.changes,
+      )
       // Not clipped: the attachment remove buttons overhang their thumbnails. Weighted, so the tab strips keep their
       // height when the composer has to shrink.
       Column(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {

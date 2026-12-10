@@ -26,6 +26,9 @@ internal sealed interface ChatSheet {
   /** The chat's subagents, from the Subagents tab. */
   data object Subagents : ChatSheet
 
+  /** The files the agent edited in this chat, from the Changes tab. */
+  data object Changes : ChatSheet
+
   /** `/fork`: the user messages (`entryId`, `text`) a fork can start from. */
   data class Fork(val messages: List<JSONObject>) : ChatSheet
 }
