@@ -420,6 +420,8 @@ private fun ChatSheets(
   val timeline by process.screenTimeline.collectAsStateWithLifecycle()
   val sessionName by process.sessionName.collectAsStateWithLifecycle()
   val dismiss = { onSheet(null) }
+  // The same list the composer tab counts, memoized the same way, so the sheet never recomputes it per frame.
+  val edited = remember(timeline.items) { editedFiles(timeline.items) }
   when (sheet) {
     is ChatSheet.Model -> ModelSheet(
       controller,
@@ -431,7 +433,12 @@ private fun ChatSheets(
 
     is ChatSheet.Tool -> {
       val item = timeline.items.firstOrNull { it.key == sheet.key }
-      if (item != null) ToolCallSheet(item, process.timeline::streamingArguments, onDismiss = dismiss)
+      if (item != null) {
+        ToolCallSheet(item, process.timeline::streamingArguments, onDismiss = dismiss)
+      } else {
+        // The row the tap came from is gone — reseeded under it — so close instead of a blank sheet.
+        LaunchedEffect(Unit) { dismiss() }
+      }
     }
 
     is ChatSheet.SessionInfo -> SessionInfoSheet(sheet.stats, sessionName, controller.home, onDismiss = dismiss)
@@ -453,7 +460,7 @@ private fun ChatSheets(
     )
 
     ChatSheet.Changes -> ChangesSheet(
-      files = editedFiles(timeline.items),
+      files = edited,
       onOpenTool = { key -> onSheet(ChatSheet.Tool(key)) },
       onDismiss = dismiss,
     )

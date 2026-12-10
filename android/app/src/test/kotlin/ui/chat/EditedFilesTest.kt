@@ -144,6 +144,74 @@ class EditedFilesTest {
     assertEquals("m0", files[0].key)
   }
 
+  @Test
+  fun messageEndRebuildKeepsFinishedEditListed() {
+    // The D1 pin: a finished edit is rebuilt by message_end for the same assistant message, and replaceMessage
+    // must carry its hadResult across, or the file drops from the list. The last step's order is synthetic: the
+    // engine emits message_end before tool_execution_end. This pins the merge contract, not a live sequence.
+    val timeline = ChatTimeline { 1_000L }
+    timeline.apply(JSONObject("""{"type":"agent_start"}"""))
+    timeline.apply(
+      JSONObject("""{"type":"message_start","message":{"role":"assistant","timestamp":5}}"""),
+    )
+    timeline.apply(
+      JSONObject(
+        """{"type":"message_update","assistantMessageEvent":
+          {"type":"toolcall_start","contentIndex":0,"id":"c1","toolName":"edit"}}""",
+      ),
+    )
+    timeline.apply(
+      JSONObject(
+        """{"type":"message_update","assistantMessageEvent":
+          {"type":"toolcall_end","contentIndex":0,
+           "toolCall":{"id":"c1","name":"edit","arguments":{"path":"a.kt"}}}}""",
+      ),
+    )
+    timeline.apply(
+      JSONObject(
+        """{"type":"tool_execution_start","toolCallId":"c1","toolName":"edit","args":{"path":"a.kt"}}""",
+      ),
+    )
+    timeline.apply(
+      JSONObject(
+        """{"type":"tool_execution_end","toolCallId":"c1","toolName":"edit","isError":false,
+          "result":{"content":[{"type":"text","text":"ok"}]}}""",
+      ),
+    )
+    timeline.apply(
+      JSONObject(
+        """{"type":"message_end","message":{"role":"assistant","timestamp":6,
+          "content":[{"type":"toolCall","id":"c1","name":"edit","arguments":{"path":"a.kt"}}]}}""",
+      ),
+    )
+    assertEquals(listOf("a.kt"), editedFiles(timeline.state.value.items).map { it.path })
+  }
+
+  @Test
+  fun sameFileSpelledDifferentlyListsTwoRows() {
+    // Known limit (L3): dedup compares the raw path string, so the same file spelled two ways lists twice.
+    val items = listOf(tool("edit", "a.kt"), tool("edit", "./a.kt"))
+    assertEquals(listOf("./a.kt", "a.kt"), editedFiles(items).map { it.path })
+  }
+
+  @Test
+  fun compactClearsTheList() {
+    // A compaction replaces the history: reseeding with what came back clears the list, by design (L4).
+    val timeline = ChatTimeline { 1_000L }
+    timeline.seed(
+      JSONArray(
+        """[{"role":"user","content":"go","timestamp":5},
+          {"role":"assistant","stopReason":"toolUse","timestamp":6,"durationMs":3,
+            "content":[{"type":"toolCall","id":"c1","name":"edit","arguments":{"path":"a.kt"}}]},
+          {"role":"toolResult","toolCallId":"c1","toolName":"edit","isError":false,
+            "content":[{"type":"text","text":"ok"}],"timestamp":7}]""",
+      ),
+    )
+    assertEquals(listOf("a.kt"), editedFiles(timeline.state.value.items).map { it.path })
+    timeline.seed(JSONArray("""[{"role":"user","content":"lanjut","timestamp":9}]"""))
+    assertEquals(emptyList<EditedFile>(), editedFiles(timeline.state.value.items))
+  }
+
   // The default fixture is a finished call, so hadResult defaults to true: only withResult sets it, and a finished
   // call went through withResult.
   private fun tool(

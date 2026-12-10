@@ -1,11 +1,13 @@
 package app.oopbot.ui.chat
 
+import androidx.compose.runtime.Immutable
 import app.oopbot.agent.StepFigure
 import app.oopbot.agent.TimelineItem
 import app.oopbot.agent.ToolStatus
 
 /** One file the agent changed, as its latest finished edit or write call in this chat shows it. */
-internal data class EditedFile(val key: String, val path: String, val toolName: String, val figure: StepFigure?)
+@Immutable
+internal data class EditedFile(val key: String, val path: String, val figure: StepFigure?)
 
 /** The tools that change a file, by the UI name the engine's RPC layer sends the app. */
 private val EDIT_TOOLS = setOf("edit", "write")
@@ -18,6 +20,11 @@ private val EDIT_TOOLS = setOf("edit", "write")
  * Other tools leave no row either: of the built-in tools, only `edit` and `write` write a file; `bash` can write one
  * too, but it is deliberately out of scope for this list, as are plugin tools. A path edited twice keeps only its
  * latest call.
+ *
+ * Two limits, both by design for this version. Dedup compares the path string as the agent typed it: the engine's
+ * `expand_path` only expands `~` at execution time, so the same file spelled two ways lists twice. And a compaction
+ * clears the list: reseeding replaces the history, and the list follows the reseeded history, so a file edited before
+ * the compaction does not come back.
  */
 internal fun editedFiles(items: List<TimelineItem>): List<EditedFile> = items.asReversed()
   .filterIsInstance<TimelineItem.ToolCall>()
@@ -25,7 +32,7 @@ internal fun editedFiles(items: List<TimelineItem>): List<EditedFile> = items.as
   .filter { it.status == ToolStatus.Done && !it.isError && it.hadResult }
   .mapNotNull { call ->
     call.args?.stringOrNull("path")?.takeIf { it.isNotBlank() }?.let { path ->
-      EditedFile(call.key, path, call.toolName, call.figure)
+      EditedFile(call.key, path, call.figure)
     }
   }
   .distinctBy { it.path }

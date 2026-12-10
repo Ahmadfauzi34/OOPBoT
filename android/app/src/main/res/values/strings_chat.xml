@@ -206,6 +206,10 @@
     <string name="chat_widget_changed">%1$s, changed</string>
     <string name="chat_widget_expand">Show the whole widget</string>
 
+    <!-- Changes tab -->
+    <string name="changes_open_list">Show changed files</string>
+    <string name="changes_sheet_subtitle">Files the agent edited in this chat</string>
+
     <!-- Context window meter -->
     <string name="context_window_title">Context window</string>
     <string name="context_window_used">%1$d%% used</string>
