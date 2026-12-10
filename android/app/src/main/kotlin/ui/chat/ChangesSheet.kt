@@ -2,6 +2,7 @@ package app.oopbot.ui.chat
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -30,21 +31,25 @@ import java.text.NumberFormat
 
 private const val SHEET_MAX_HEIGHT = 0.9f
 
-/** The files the agent edited in this chat, newest first; tapping one opens its tool call. */
+/** The files the agent edited in this chat, newest first — not the git status the Explorer's Changes tab shows;
+ * tapping one opens its tool call. */
 @Composable
 internal fun ChangesSheet(files: List<EditedFile>, onOpenTool: (key: String) -> Unit, onDismiss: () -> Unit) {
   OopbotSheet(onDismissRequest = onDismiss, maxHeightFraction = SHEET_MAX_HEIGHT) { dismiss ->
     LaunchedEffect(files.isEmpty()) { if (files.isEmpty()) dismiss {} }
     SheetHeader(files.size)
     LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
-      items(files, key = { it.key }) { file ->
+      items(files, key = { it.key }, contentType = { "editedFile" }) { file ->
         EditedFileRow(file, onClick = { dismiss { onOpenTool(file.key) } })
       }
     }
   }
 }
 
-/** The git-commit icon beside "Changes", over how many files the agent edited. */
+/**
+ * The git-commit icon beside "Changes", over how many files the agent edited — and what this list is: the files the
+ * agent edited in this chat, not the git status the Explorer's Changes tab shows.
+ */
 @Composable
 private fun SheetHeader(count: Int) {
   val colors = oopbotColors
@@ -64,14 +69,22 @@ private fun SheetHeader(count: Int) {
       size = OopbotTokens.IconSize.md,
       tint = colors.accent,
     )
-    Text(
-      text = stringResource(R.string.git_explorer_changes),
-      modifier = Modifier.weight(1f),
-      color = colors.foreground,
-      fontSize = OopbotTokens.FontSize.lg,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = stringResource(R.string.git_explorer_changes),
+        color = colors.foreground,
+        fontSize = OopbotTokens.FontSize.lg,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = stringResource(R.string.changes_sheet_subtitle),
+        color = colors.foregroundMuted,
+        fontSize = OopbotTokens.FontSize.sm,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
     Text(
       text = numbers.format(count),
       color = colors.foregroundMuted,

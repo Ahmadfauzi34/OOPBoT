@@ -177,7 +177,7 @@ private fun ChangesTabChip(tab: ChangesTab, modifier: Modifier) {
       .height(TAB_HEIGHT)
       .clip(CircleShape)
       .background(colors.surface2)
-      .clickable(onClickLabel = stringResource(R.string.chat_widget_open), role = Role.Button, onClick = tab.onClick)
+      .clickable(onClickLabel = stringResource(R.string.changes_open_list), role = Role.Button, onClick = tab.onClick)
       .clearAndSetSemantics { contentDescription = "$label, $count" }
       .padding(horizontal = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
