@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.oopbot.R
-import app.oopbot.agent.AgentProcess
 import app.oopbot.app.appGraph
 import app.oopbot.host.GitDiff
 import app.oopbot.ui.components.OopbotSheet

@@ -1,9 +1,7 @@
 package app.oopbot.ui.settings
 
-import android.content.Context
 import android.icu.text.NumberFormat
 import android.text.format.Formatter
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,15 +29,11 @@ import app.oopbot.data.Preferences
 import app.oopbot.localmodel.CatalogModel
 import app.oopbot.localmodel.LocalModelRuntime
 import app.oopbot.localmodel.LocalModels
-import app.oopbot.localmodel.ModelArtifact
 import app.oopbot.localmodel.RuntimeState
 import app.oopbot.localmodel.catalog.DeviceProfile
-import app.oopbot.localmodel.catalog.DownloadFailure
 import app.oopbot.localmodel.catalog.DownloadState
 import app.oopbot.localmodel.catalog.EngineChoice
 import app.oopbot.localmodel.catalog.LocalModelCatalog
-import app.oopbot.localmodel.engine.Backend
-import app.oopbot.localmodel.engine.EngineKind
 import app.oopbot.localmodel.engine.label
 import app.oopbot.ui.chat.ConfirmDialog
 import app.oopbot.ui.components.LucideIcon

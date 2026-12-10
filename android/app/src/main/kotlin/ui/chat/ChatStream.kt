@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +56,6 @@ import app.oopbot.agent.TimelineItem
 import app.oopbot.agent.TimelineState
 import app.oopbot.agent.text
 import app.oopbot.ui.components.LoadingPill
-import app.oopbot.ui.components.LucideIcon
 import app.oopbot.ui.components.MarkdownCache
 import app.oopbot.ui.components.PillButton
 import app.oopbot.ui.components.RoundIconButton
