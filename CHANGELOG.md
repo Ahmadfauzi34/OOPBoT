@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.27] - 2026-12-10
+
+### Added
+- **Changes tab in the composer strip (#91, #92):** native tab beside Subagents showing the files the agent edited in this chat (from timeline history, not git), with a sheet listing the files and their tool calls; round-2 follow-ups pin the `hadResult` invariant with a test proven by a negative control, document the three patterns, and close small UI findings.
+
+### Changed
+- **Pi is now engine (#88):** renamed the legacy "Pi" name to "engine" across comments, strings, and identifiers (the agent engine is native Rust, not the old Pi agent).
+
+### Fixed
+- **interact.rs review closure (#81–#85):** closed review findings on the `ask_user`/`notify_user` dialog path, including payload truncation, poisoned `OUTPUT_SINK` handling, and remaining review notes.
+- **Extension UI dialog lifecycle (#86, #87):** anchor extension notices by message key so reload keeps them above the turn's later messages; cancel the dialog when the engine stops waiting on it.
+- **Files panel `lose()` classification (#89, #90):** only `remote_*` codes lose the file tree; remote `lose()` branches covered by tests.
+
 ## [0.5.26] - 2026-12-02
 
 ### Changed
