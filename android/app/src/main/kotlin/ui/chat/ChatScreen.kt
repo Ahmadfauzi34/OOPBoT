@@ -448,7 +448,12 @@ private fun ChatSheets(
     is ChatSheet.Widget -> {
       val widgets by process.extensionWidgets.collectAsStateWithLifecycle()
       val widget = widgets[sheet.key]
-      if (widget != null) WidgetSheet(KeyedWidget(sheet.key, widget), controller.view.widgetTabs, onDismiss = dismiss)
+      if (widget != null) {
+        WidgetSheet(KeyedWidget(sheet.key, widget), controller.view.widgetTabs, onDismiss = dismiss)
+      } else {
+        // The widget the tap came from is gone — reseeded under it — so close instead of a blank sheet.
+        LaunchedEffect(Unit) { dismiss() }
+      }
     }
 
     ChatSheet.Subagents -> SubagentsSheet(
