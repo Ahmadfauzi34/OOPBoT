@@ -147,7 +147,8 @@ class EditedFilesTest {
   @Test
   fun messageEndRebuildKeepsFinishedEditListed() {
     // The D1 pin: a finished edit is rebuilt by message_end for the same assistant message, and replaceMessage
-    // must carry its hadResult across, or the file drops from the list. Driven through the live events.
+    // must carry its hadResult across, or the file drops from the list. The last step's order is synthetic: the
+    // engine emits message_end before tool_execution_end. This pins the merge contract, not a live sequence.
     val timeline = ChatTimeline { 1_000L }
     timeline.apply(JSONObject("""{"type":"agent_start"}"""))
     timeline.apply(
