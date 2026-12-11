@@ -81,6 +81,7 @@ internal class AppGraph(
 ) {
   /** Lives as long as the process; main-thread confined. */
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
   val keepAlive = KeepAlive(application)
   val hostClient = HostClient(
     application,
@@ -264,7 +265,7 @@ internal class AppGraph(
 
   /** Keeps [chatInbox] following the setting, the archived chats, and the chats on screen. */
   private fun feedChatInbox() {
-    scope.launch { preferences.inAppNotifications.collect { chatInbox.enabled = it } }
+    scope.launch { preferences.inAppNotifications.collect { chatInbox.setEnabled(it) } }
     scope.launch { preferences.archivedSessions.collect { chatInbox.setArchived(it.keys) } }
     scope.launch { sessionFilesOnScreen.collect(chatInbox::setOnScreen) }
   }

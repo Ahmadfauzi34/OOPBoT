@@ -42,7 +42,13 @@ class ChatInboxPersistenceTest {
       val remaining = ChatInbox(OopbotDatabase(sqlDb, syncExecutor)).entries.value.map { it.location.sessionPath }
       assertEquals(listOf("/s/2.jsonl"), remaining)
 
-      reopened.enabled = false
+      reopened.setEnabled(false)
+      assertEquals(
+        listOf("/s/2.jsonl"),
+        ChatInbox(OopbotDatabase(sqlDb, syncExecutor)).entries.value.map { it.location.sessionPath },
+      )
+
+      reopened.clear()
       assertEquals(emptyList<InboxEntry>(), ChatInbox(OopbotDatabase(sqlDb, syncExecutor)).entries.value)
     }
   }

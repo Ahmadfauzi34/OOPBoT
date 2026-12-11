@@ -11,26 +11,28 @@ import kotlinx.coroutines.flow.update
 /**
  * Chats whose work ended or that wait on a dialog while they were off screen, newest first, one entry per chat. An
  * entry stays until its chat comes on screen in any pane or is archived, the user opens or clears it, or, for a dialog,
- * the dialog goes away. Takes nothing in while [enabled] is off, and drops what it holds when switched off. Main thread
- * only.
+ * the dialog goes away. Takes nothing in while [enabled] is off and its pill stays hidden then, but what it holds
+ * survives being switched off and on again; only [clear] empties it. Main thread only.
  */
 internal class ChatInbox(private val db: OopbotDatabase? = null) {
   private val entriesState = MutableStateFlow(db?.inbox?.loadAll().orEmpty())
+  private val enabledState = MutableStateFlow(true)
   private var onScreen: Set<String> = emptySet()
   private var archived: Set<String> = emptySet()
 
   val entries: StateFlow<List<InboxEntry>> = entriesState.asStateFlow()
 
-  var enabled: Boolean = true
-    set(value) {
-      field = value
-      if (!value) clear()
-    }
+  /** Whether the inbox takes entries in and shows its pill; off keeps what it holds, hidden. */
+  val enabled: StateFlow<Boolean> = enabledState.asStateFlow()
+
+  fun setEnabled(value: Boolean) {
+    enabledState.value = value
+  }
 
   /** Adds [entry] in place of its chat's earlier one, unless the chat is on screen or archived. */
   fun add(entry: InboxEntry) {
     val path = entry.location.sessionPath
-    if (!enabled || path in onScreen || path in archived) return
+    if (!enabledState.value || path in onScreen || path in archived) return
     entriesState.update { entries -> listOf(entry) + entries.filterNot { it.location.sessionPath == path } }
     db?.inbox?.upsert(entry)
   }

@@ -86,8 +86,9 @@ import kotlinx.coroutines.delay
 internal fun ChatInboxOverlay(shown: Boolean, onOpen: (ChatLocation) -> Unit, above: @Composable () -> Unit) {
   val inbox = LocalContext.current.appGraph.chatInbox
   val entries by inbox.entries.collectAsStateWithLifecycle()
+  val enabled by inbox.enabled.collectAsStateWithLifecycle()
   var expanded by rememberSaveable { mutableStateOf(false) }
-  val pillShown = shown && entries.isNotEmpty()
+  val pillShown = shown && enabled && entries.isNotEmpty()
   val trayShown = pillShown && expanded
   LaunchedEffect(pillShown) { if (!pillShown) expanded = false }
   // Composed only while open, so it registers after the screens' own Back handlers and takes Back first.

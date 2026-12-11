@@ -118,18 +118,19 @@ class ChatInboxTest {
   }
 
   @Test
-  fun switchedOffItDropsWhatItHeldAndTakesNothingIn() {
+  fun switchedOffItKeepsWhatItHeldHiddenAndTakesNothingIn() {
     inbox.add(entry("a", InboxReason.Finished))
 
-    inbox.enabled = false
+    inbox.setEnabled(false)
     inbox.add(entry("b", InboxReason.Waiting))
 
-    assertEquals(emptyList<String>(), paths())
+    assertEquals(false, inbox.enabled.value)
+    assertEquals(listOf("a"), paths())
 
-    inbox.enabled = true
+    inbox.setEnabled(true)
     inbox.add(entry("c", InboxReason.Exited))
 
-    assertEquals(listOf("c"), paths())
+    assertEquals(listOf("c", "a"), paths())
   }
 
   @Test
