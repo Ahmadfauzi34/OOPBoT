@@ -57,6 +57,15 @@ class StepFigureTest {
     assertEquals(StepFigure.Stopped, figure("bash", output = "Command aborted", failed = true))
     // Only the engine's own last line counts, not the same words earlier in the output.
     assertNull(figure("bash", output = "Command exited with code 2\nok"))
+    // The same words as a successful command's own output are just output.
+    assertNull(figure("bash", output = "Command exited with code 1"))
+    assertNull(figure("bash", output = "Command aborted"))
+  }
+
+  @Test
+  fun anEditDiffsFileHeadersAreNotCounted() {
+    val diff = "--- a/x\n+++ b/x\n- old\n+ new"
+    assertEquals(StepFigure.Lines(1, 1), figure("edit", details = JSONObject().put("diff", diff)))
   }
 
   @Test

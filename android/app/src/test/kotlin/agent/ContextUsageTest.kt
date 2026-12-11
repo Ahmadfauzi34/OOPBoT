@@ -25,4 +25,9 @@ class ContextUsageTest {
   fun noModelMeansNoContextData() {
     assertEquals(ContextUsage(null, null, null, 0.0), ContextUsage.from(JSONObject("""{"cost":0}""")))
   }
+
+  @Test
+  fun aMissingCostIsNotZeroSpend() {
+    assertEquals(ContextUsage(null, null, null, null), ContextUsage.from(JSONObject("{}")))
+  }
 }
