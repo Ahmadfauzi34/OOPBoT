@@ -5,17 +5,16 @@ import app.oopbot.host.objects
 import app.oopbot.host.strings
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -54,13 +53,14 @@ internal class LiveSubagent {
 internal class LiveSubagents(private val scope: CoroutineScope, private val send: suspend (JSONObject) -> Unit) {
   private val runs = MutableStateFlow<Map<String, LiveSubagent?>>(emptyMap())
 
-  /** The extension's answers to [takeSteers]: a run's id and the steers it took back. */
-  private val unsteered = MutableSharedFlow<JSONObject>(extraBufferCapacity = UNSTEERED_BUFFER)
+  /**
+   * The [takeSteers] waiting on each run's answer, registered before its request goes out so the answer can't be
+   * missed. Answers carry only the run's id, so a second wait would take the first's answer too; an answer with no
+   * waiter registered is dropped and counted, never queued for the next wait.
+   */
+  private val waiters = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
 
-  /** Runs a [takeSteers] waits on: answers carry only the run's id, so a second wait would take the first's answer too. */
-  private val taking = ConcurrentHashMap.newKeySet<String>()
-
-  /** Answers [unsteered] had no room for; each one left its [takeSteers] to time out empty. */
+  /** Answers that arrived with no [takeSteers] waiting for their run: late, duplicate, or never asked for. */
   val unsteeredDropped: Int get() = droppedUnsteered.get()
 
   private val droppedUnsteered = AtomicInteger(0)
@@ -88,21 +88,19 @@ internal class LiveSubagents(private val scope: CoroutineScope, private val send
    */
   suspend fun takeSteers(runId: String): List<String> {
     val timeline = runs.value[runId]?.timeline ?: return emptyList()
-    if (!taking.add(runId)) return emptyList()
+    val waiter = CompletableDeferred<JSONObject>()
+    if (waiters.putIfAbsent(runId, waiter) != null) return emptyList()
     try {
       val mark = timeline.startedUserMessages.mark()
-      val answer = withTimeoutOrNull(ANSWER_TIMEOUT_MILLIS) {
-        unsteered
-          .onSubscription { send(JSONObject().put("action", "unsteer").put("id", runId)) }
-          .first { it.optString("id") == runId }
-      } ?: return emptyList()
+      send(JSONObject().put("action", "unsteer").put("id", runId))
+      val answer = withTimeoutOrNull(ANSWER_TIMEOUT_MILLIS) { waiter.await() } ?: return emptyList()
       // A screen closing meanwhile stops the events that end the wait; what started by then is still left out.
       withTimeoutOrNull(ANSWER_TIMEOUT_MILLIS) { timeline.state.first { !it.queueInFlight } }
       val kept = answer.optJSONArray("steering").strings().toMutableList()
       timeline.startedUserMessages.textsSince(mark).forEach(kept::remove)
       return kept
     } finally {
-      taking.remove(runId)
+      waiters.remove(runId, waiter)
     }
   }
 
@@ -112,9 +110,10 @@ internal class LiveSubagents(private val scope: CoroutineScope, private val send
    */
   fun onMessage(data: JSONObject) {
     data.optJSONObject("unsteered")?.let { answer ->
-      if (!unsteered.tryEmit(answer)) {
+      val waiter = waiters.remove(answer.optString("id"))
+      if (waiter == null || !waiter.complete(answer)) {
         droppedUnsteered.incrementAndGet()
-        Log.w(TAG, "unsteered answer for ${answer.optString("id")} dropped: buffer full")
+        Log.w(TAG, "unsteered answer for ${answer.optString("id")} dropped: no waiter")
       }
     }
     data.optJSONObject("event")?.let { entry -> runs.value[entry.optString("id")]?.apply(entry) }
@@ -136,9 +135,6 @@ private const val TAG = "LiveSubagents"
 
 /** How long [LiveSubagents.takeSteers] waits for the extension's answer, and for a turn the engine started meanwhile. */
 private const val ANSWER_TIMEOUT_MILLIS = 10_000L
-
-/** Answers to [LiveSubagents.takeSteers] kept until their caller reads them; a few at most are ever in flight. */
-private const val UNSTEERED_BUFFER = 8
 
 /**
  * Timeline states for a screen, at most once per [STREAM_UPDATE_MILLIS] and always ending on the latest state. A change

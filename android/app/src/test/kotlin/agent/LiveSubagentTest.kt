@@ -178,12 +178,64 @@ class LiveSubagentTest {
   }
 
   @Test
-  fun unsteeredAnswersBeyondTheBufferAreCountedAsDropped() = runBlocking {
+  fun unsteeredAnswersWithNoWaiterAreCountedAsDropped() = runBlocking {
     val subagents = LiveSubagents(this) {}
-    // The buffer holds 8 answers nobody is waiting for; the ninth has nowhere to go.
-    repeat(9) { subagents.onMessage(JSONObject("""{"unsteered":{"id":"r$it","steering":[]}}""")) }
+    repeat(3) { subagents.onMessage(JSONObject("""{"unsteered":{"id":"r$it","steering":[]}}""")) }
 
+    assertEquals(3, subagents.unsteeredDropped)
+  }
+
+  @Test
+  fun aStaleAnswerIsNotConsumedByTheNextWait() = runBlocking {
+    val tool = """{"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{}}"""
+    val subagents = followedAnswering(this, """["fresh"]""", tool)
+    // An answer nobody asked for arrives first; the wait that follows must not take it.
+    subagents.onMessage(JSONObject("""{"unsteered":{"id":"r1","steering":["stale"]}}"""))
+
+    assertEquals(listOf("fresh"), subagents.takeSteers("r1"))
     assertEquals(1, subagents.unsteeredDropped)
+  }
+
+  @Test
+  fun aDuplicateAnswerIsCountedAsDropped() = runBlocking {
+    val tool = """{"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{}}"""
+    lateinit var subagents: LiveSubagents
+    subagents = LiveSubagents(this) { message ->
+      if (message.optString("action") == "unsteer") {
+        subagents.onMessage(JSONObject("""{"unsteered":{"id":"r1","steering":["one"]}}"""))
+        subagents.onMessage(JSONObject("""{"unsteered":{"id":"r1","steering":["one"]}}"""))
+      }
+    }
+    subagents.follow("r1")
+    val log = """[{"at":1,"event":{"type":"agent_start"}},{"at":2,"event":$tool}]"""
+    subagents.onMessage(JSONObject("""{"live":{"id":"r1","entries":$log}}"""))
+
+    assertEquals(listOf("one"), subagents.takeSteers("r1"))
+    assertEquals(1, subagents.unsteeredDropped)
+  }
+
+  @Test
+  fun twoRunsDoNotTakeEachOthersAnswers() = runBlocking {
+    val tool = """{"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{}}"""
+    lateinit var subagents: LiveSubagents
+    subagents = LiveSubagents(this) { message ->
+      if (message.optString("action") == "unsteer" && message.optString("id") == "r2") {
+        // Both answers arrive only once both waits are registered, the second run's first.
+        subagents.onMessage(JSONObject("""{"unsteered":{"id":"r2","steering":["two"]}}"""))
+        subagents.onMessage(JSONObject("""{"unsteered":{"id":"r1","steering":["one"]}}"""))
+      }
+    }
+    for (runId in listOf("r1", "r2")) {
+      subagents.follow(runId)
+      val log = """[{"at":1,"event":{"type":"agent_start"}},{"at":2,"event":$tool}]"""
+      subagents.onMessage(JSONObject("""{"live":{"id":"$runId","entries":$log}}"""))
+    }
+
+    val first = async { subagents.takeSteers("r1") }
+    val second = async { subagents.takeSteers("r2") }
+    assertEquals(listOf("one"), first.await())
+    assertEquals(listOf("two"), second.await())
+    assertEquals(0, subagents.unsteeredDropped)
   }
 
   @Test
