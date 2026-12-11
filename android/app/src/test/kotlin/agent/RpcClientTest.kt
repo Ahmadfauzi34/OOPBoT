@@ -3,7 +3,9 @@ package app.oopbot.agent
 import app.oopbot.host.HostRejected
 import java.io.IOException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -91,6 +93,32 @@ class RpcClientTest {
 
     assertEquals(RpcError.Reason.NotRunning, error.reason)
     assertTrue(error.cause is IOException)
+  }
+
+  @Test
+  fun hangingSendTimesOutInsteadOfWaitingForever() = runBlocking {
+    val hanging = RpcClient(send = { awaitCancellation() }, timeoutMillis = 200)
+
+    val error = rpcError { hanging.call("get_state") }
+
+    assertEquals("get_state", error.command)
+    assertEquals(RpcError.Reason.TimedOut, error.reason)
+  }
+
+  @Test
+  fun slowSendWithinTimeoutStillSucceeds() = runBlocking {
+    val slow = RpcClient(
+      send = {
+        delay(50)
+        sent.send(it)
+      },
+      timeoutMillis = 500,
+    )
+    val call = async { slow.call("get_state") }
+    val sentMessage = sent.receive()
+    slow.onResponse(response(sentMessage.getString("id"), "get_state", JSONObject().put("messages", JSONArray())))
+
+    assertTrue(call.await().has("messages"))
   }
 
   private fun response(id: String, command: String, data: JSONObject) = JSONObject()

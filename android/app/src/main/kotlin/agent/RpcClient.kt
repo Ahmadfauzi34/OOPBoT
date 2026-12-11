@@ -72,15 +72,16 @@ internal class RpcClient(
     try {
       // Checked after registering, so a concurrent close either sees this call or this call sees it.
       closed.get()?.let { throw it.error(command) }
-      try {
-        send(params.put("type", command).put("id", id))
-      } catch (error: IOException) {
-        throw RpcError(command, RpcError.Reason.NotRunning, cause = error)
-      }
       val response = if (timeoutMillis == null) {
+        sendOrThrow(command, params, id)
         reply.await()
       } else {
-        withTimeoutOrNull(timeoutMillis) { reply.await() } ?: throw RpcError(command, RpcError.Reason.TimedOut)
+        // The timeout covers sending and waiting alike, so a stuck send cannot outlive the deadline:
+        // withTimeoutOrNull cancels the send, and the null result becomes TimedOut.
+        withTimeoutOrNull(timeoutMillis) {
+          sendOrThrow(command, params, id)
+          reply.await()
+        } ?: throw RpcError(command, RpcError.Reason.TimedOut)
       }
       if (!response.optBoolean("success")) {
         throw RpcError(command, RpcError.Reason.Rejected, piError = response.optString("error"))
@@ -88,6 +89,15 @@ internal class RpcClient(
       return response.optJSONObject("data") ?: JSONObject()
     } finally {
       pending.remove(id)
+    }
+  }
+
+  /** Sends one command; a broken transport is NotRunning, never a bare [IOException]. */
+  private suspend fun sendOrThrow(command: String, params: JSONObject, id: String) {
+    try {
+      send(params.put("type", command).put("id", id))
+    } catch (error: IOException) {
+      throw RpcError(command, RpcError.Reason.NotRunning, cause = error)
     }
   }
 
