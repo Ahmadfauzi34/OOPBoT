@@ -12,5 +12,6 @@ import android.util.Log
 internal fun checkMainThread(owner: String, strict: Boolean) {
   if (Looper.myLooper() == Looper.getMainLooper()) return
   val message = "$owner must run on the main thread, was ${Thread.currentThread().name}"
-  if (strict) error(message) else Log.w("OOPBoT", message)
+  Log.w("OOPBoT", message)
+  if (strict) error(message)
 }
