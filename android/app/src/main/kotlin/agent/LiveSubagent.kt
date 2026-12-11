@@ -1,8 +1,10 @@
 package app.oopbot.agent
 
+import android.util.Log
 import app.oopbot.host.objects
 import app.oopbot.host.strings
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -27,7 +29,7 @@ import org.json.JSONObject
  * times the run as it went rather than from when the screen opened.
  */
 internal class LiveSubagent {
-  /** The time of the event being applied; only the channel's reader applies events. */
+  /** The time of the event being applied; set and read under [apply]'s lock, so the pair stays atomic. */
   private var eventAt = 0L
 
   val timeline = ChatTimeline(clock = { eventAt })
@@ -36,6 +38,7 @@ internal class LiveSubagent {
   val screenStates: Flow<TimelineState> = timeline.state.forScreen().flowOn(Dispatchers.Default)
 
   /** Applies one log entry, `{"at": …, "event": {…}}`. */
+  @Synchronized
   fun apply(entry: JSONObject) {
     val event = entry.optJSONObject("event") ?: return
     eventAt = entry.optLong("at")
@@ -56,6 +59,11 @@ internal class LiveSubagents(private val scope: CoroutineScope, private val send
 
   /** Runs a [takeSteers] waits on: answers carry only the run's id, so a second wait would take the first's answer too. */
   private val taking = ConcurrentHashMap.newKeySet<String>()
+
+  /** Answers [unsteered] had no room for; each one left its [takeSteers] to time out empty. */
+  val unsteeredDropped: Int get() = droppedUnsteered.get()
+
+  private val droppedUnsteered = AtomicInteger(0)
 
   /** Run [runId]'s transcript once the extension sent its log after [follow]; null until then, and after [clear]. */
   fun of(runId: String): Flow<LiveSubagent?> = runs.map { it[runId] }.distinctUntilChanged()
@@ -103,7 +111,12 @@ internal class LiveSubagents(private val scope: CoroutineScope, private val send
    * `event`s, or the steers `unsteered` from a run. A run no screen follows any more is left alone.
    */
   fun onMessage(data: JSONObject) {
-    data.optJSONObject("unsteered")?.let(unsteered::tryEmit)
+    data.optJSONObject("unsteered")?.let { answer ->
+      if (!unsteered.tryEmit(answer)) {
+        droppedUnsteered.incrementAndGet()
+        Log.w(TAG, "unsteered answer for ${answer.optString("id")} dropped: buffer full")
+      }
+    }
     data.optJSONObject("event")?.let { entry -> runs.value[entry.optString("id")]?.apply(entry) }
     val log = data.optJSONObject("live") ?: return
     val runId = log.optString("id")
@@ -118,6 +131,8 @@ internal class LiveSubagents(private val scope: CoroutineScope, private val send
     runs.value = emptyMap()
   }
 }
+
+private const val TAG = "LiveSubagents"
 
 /** How long [LiveSubagents.takeSteers] waits for the extension's answer, and for a turn the engine started meanwhile. */
 private const val ANSWER_TIMEOUT_MILLIS = 10_000L

@@ -178,6 +178,15 @@ class LiveSubagentTest {
   }
 
   @Test
+  fun unsteeredAnswersBeyondTheBufferAreCountedAsDropped() = runBlocking {
+    val subagents = LiveSubagents(this) {}
+    // The buffer holds 8 answers nobody is waiting for; the ninth has nowhere to go.
+    repeat(9) { subagents.onMessage(JSONObject("""{"unsteered":{"id":"r$it","steering":[]}}""")) }
+
+    assertEquals(1, subagents.unsteeredDropped)
+  }
+
+  @Test
   fun aSecondEditWhileTheFirstWaitsTakesNothing() = runBlocking {
     val requests = mutableListOf<String>()
     val subagents = LiveSubagents(this) { if (it.optString("action") == "unsteer") requests += it.optString("id") }
