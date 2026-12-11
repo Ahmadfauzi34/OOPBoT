@@ -332,6 +332,51 @@ class ChatTimelineTest {
   }
 
   @Test
+  fun mutatingModelSourceAfterSetModelDoesNotChangeTimeline() {
+    val model = JSONObject().put("provider", "p").put("id", "m")
+    timeline.setModel(model)
+    model.put("id", "changed")
+
+    assertEquals("m", timeline.state.value.model?.optString("id"))
+  }
+
+  @Test
+  fun mutatingArgsSourceAfterToolExecutionStartDoesNotChangeTimeline() {
+    val args = JSONObject().put("path", "a.txt")
+    timeline.apply(
+      JSONObject()
+        .put("type", "tool_execution_start")
+        .put("toolCallId", "c1")
+        .put("toolName", "read")
+        .put("args", args),
+    )
+    args.put("path", "b.txt")
+
+    assertEquals("a.txt", items.filterIsInstance<ToolCall>().single().args?.optString("path"))
+  }
+
+  @Test
+  fun mutatingDetailsSourceAfterToolExecutionEndDoesNotChangeTimeline() {
+    val details = JSONObject().put("id", "r1").put("status", "done")
+    val result = JSONObject()
+      .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "found it")))
+      .put("details", details)
+    apply("""{"type":"agent_start"}""")
+    apply("""{"type":"tool_execution_start","toolCallId":"s1","toolName":"subagent","args":{"agent":"Explore"}}""")
+    timeline.apply(
+      JSONObject()
+        .put("type", "tool_execution_end")
+        .put("toolCallId", "s1")
+        .put("toolName", "subagent")
+        .put("isError", false)
+        .put("result", result),
+    )
+    details.put("id", "r2")
+
+    assertEquals("r1", items.filterIsInstance<ToolCall>().single().details?.optString("id"))
+  }
+
+  @Test
   fun aSeededSubagentCallTakesItsDetailsFromTheToolResult() {
     timeline.seed(
       JSONArray(

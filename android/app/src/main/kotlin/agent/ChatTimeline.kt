@@ -312,7 +312,7 @@ class ChatTimeline(
 
   fun setModel(model: JSONObject?) {
     synchronized(lock) {
-      this.model = model
+      this.model = model.deepCopy()
       publish()
     }
   }
@@ -522,7 +522,7 @@ class ChatTimeline(
         streamingArgs.remove(key)
         val call = update.optJSONObject("toolCall") ?: return
         upsert(key, { pendingTool(key, call.optString("id"), call.optString("name")) }) {
-          it.copy(args = call.optJSONObject("arguments"), argsStreaming = false)
+          it.copy(args = call.optJSONObject("arguments").deepCopy(), argsStreaming = false)
         }
       }
     }
@@ -579,7 +579,7 @@ class ChatTimeline(
   private fun toolExecution(event: JSONObject) {
     if (!event.optStringOrNull("parentToolCallId").isNullOrEmpty()) return
     val id = event.optString("toolCallId")
-    val args = event.optJSONObject("args")
+    val args = event.optJSONObject("args").deepCopy()
     val index =
       findTool(id) ?: items.size.also {
         items += ToolCall("tool:$id", id, event.optString("toolName"), args, null, false, ToolStatus.Pending)
@@ -618,7 +618,7 @@ class ChatTimeline(
   private fun ToolCall.finished(output: String?, failed: Boolean, result: JSONObject?): ToolCall {
     val done = withResult(output, failed, result)
     if (toolName != SUBAGENT_TOOL) return done
-    return done.copy(details = result?.optJSONObject("details"))
+    return done.copy(details = result?.optJSONObject("details").deepCopy())
   }
 
   private fun compactionEnd(event: JSONObject) {
@@ -886,7 +886,7 @@ private fun assistantItems(message: JSONObject, prefix: String, settled: Boolean
 
         "toolCall" -> {
           val status = if (settled) ToolStatus.Done else ToolStatus.Pending
-          val args = block.optJSONObject("arguments")
+          val args = block.optJSONObject("arguments").deepCopy()
           add(ToolCall(key, block.optString("id"), block.optString("name"), args, null, false, status))
         }
       }
