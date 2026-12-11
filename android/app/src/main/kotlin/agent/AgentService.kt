@@ -52,15 +52,29 @@ class AgentService : Service() {
 
       ACTION_STOP -> handleStopIntent(startId)
 
+      ACTION_IDLE -> reconcileOrRelease(startId)
+
       else -> {
-        if (runtime.keepAlive.mode != KeepAliveMode.Off && foreground) {
-          reconcileMode(startId)
-        } else {
-          release(startId)
-          START_NOT_STICKY
-        }
+        // Nothing sends an unknown action; reconcile rather than release, so a stray intent can't kill a
+        // foreground service a live hold still needs.
+        Log.w(TAG, "AgentService unknown action ${intent.action}; reconciling")
+        reconcileOrRelease(startId)
       }
     }
+  }
+
+  /**
+   * [ACTION_IDLE] says the last hold let go, but a new hold may have taken over since it was queued: reconcile with
+   * the mode as it stands now, releasing only when it is Off. Reconciling without [enterForeground] is sound only
+   * while already [foreground] — the foreground-service contract was satisfied when the service entered it — so a
+   * mode that needs the service while it isn't foreground releases here instead of claiming foreground state it
+   * never entered; keep-alive's next sync, on a hold change or its retry, starts it again properly.
+   */
+  private fun reconcileOrRelease(startId: Int): Int = if (runtime.keepAlive.mode != KeepAliveMode.Off && foreground) {
+    reconcileMode(startId)
+  } else {
+    release(startId)
+    START_NOT_STICKY
   }
 
   private fun handleStickyRestart(startId: Int): Int {
@@ -78,6 +92,11 @@ class AgentService : Service() {
     return reconcileMode(startId)
   }
 
+  /**
+   * The notification's Stop: aborts every chat's work. It does not release keep-alive holds — a Standby hold, say,
+   * is readiness the user asked for, not work — so while a hold lives the service stays foreground in that hold's
+   * tier, re-entering the foreground if it somehow wasn't. Only with no hold at all does Stop stop the service.
+   */
   private fun handleStopIntent(startId: Int): Int {
     runtime.abortAllChats()
     if (runtime.keepAlive.mode == KeepAliveMode.Off) {

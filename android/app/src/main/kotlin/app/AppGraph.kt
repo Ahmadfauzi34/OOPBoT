@@ -113,7 +113,7 @@ internal class AppGraph(
   /** The chats the user sees: those the panes show while OOPBoT is on screen and nothing covers them. */
   val chatsOnScreen = MutableStateFlow<Set<AgentProcess>>(emptySet())
   val chatInbox = ChatInbox(database)
-  private val turnNotifications = TurnNotifications(application, visibility, chatInbox) { folderDisplay(this) }
+  private val turnNotifications = TurnNotifications(application, visibility, chatInbox, scope) { folderDisplay(this) }
   val alarmScheduler = AlarmScheduler(application)
   val scheduleRepository = ScheduleRepository(
     store = database.schedules,
