@@ -612,7 +612,13 @@ class ChatTimelineTest {
     val model = JSONObject("""{"provider":"anthropic","id":"claude","input":["text","image"]}""")
     timeline.setModel(model)
     timeline.setThinkingLevel("high")
-    assertEquals(model, timeline.state.value.model)
+    // Content, not identity: setModel stores a defensive copy, so the stored model is a different
+    // instance with the same content. (JSONObject.equals is reference identity here.)
+    val stored = timeline.state.value.model
+    assertEquals("anthropic", stored?.optString("provider"))
+    assertEquals("claude", stored?.optString("id"))
+    assertEquals("text", stored?.optJSONArray("input")?.optString(0))
+    assertEquals("image", stored?.optJSONArray("input")?.optString(1))
     apply("""{"type":"thinking_level_changed","level":"low"}""")
     assertEquals("low", timeline.state.value.thinkingLevel)
 

@@ -6,6 +6,14 @@ import app.oopbot.core.model.NoticeLevel
 import app.oopbot.core.model.ScheduleProposalUi
 import org.json.JSONObject
 
+/**
+ * A deep copy of this JSON object, independent of the source: nested objects and arrays are re-parsed into new
+ * instances, so mutating the source afterwards cannot change the copy. [TimelineState.model] and
+ * [TimelineItem.ToolCall.args]/[TimelineItem.ToolCall.details] are stored through this because their
+ * `@Immutable` models must never share mutable state with the engine event they came from.
+ */
+internal fun JSONObject?.deepCopy(): JSONObject? = this?.let { JSONObject(it.toString()) }
+
 /** Everything the chat screen renders for one engine process. [model] is the engine's model JSON (`provider`, `id`, `input`). */
 @Immutable
 data class TimelineState(

@@ -355,4 +355,91 @@ class KeepAliveTest {
       pool.shutdownNow()
     }
   }
+
+  @Test
+  fun `failed update schedules one delayed retry and converges when it runs`() {
+    val scheduler = FakeScheduler()
+    val transitions = mutableListOf<KeepAliveMode>()
+    var allow = false
+    val keepAlive = KeepAlive(
+      updater = { mode, _ ->
+        transitions += mode
+        allow
+      },
+      retryScheduler = scheduler.schedule,
+    )
+
+    val standby = keepAlive.acquireStandby("background standby")
+    assertEquals(KeepAliveMode.Standby, keepAlive.mode)
+    assertEquals(KeepAliveMode.Off, keepAlive.appliedMode)
+    // One attempt, no spinning: the retry waits for its delay instead of looping inside drain().
+    assertEquals(listOf(KeepAliveMode.Standby), transitions)
+    assertEquals(1, scheduler.scheduled.size)
+
+    allow = true
+    scheduler.runAll()
+    assertEquals(KeepAliveMode.Standby, keepAlive.appliedMode)
+    assertEquals(listOf(KeepAliveMode.Standby, KeepAliveMode.Standby), transitions)
+    assertTrue(scheduler.scheduled.isEmpty())
+
+    standby.close()
+    assertEquals(KeepAliveMode.Off, keepAlive.appliedMode)
+  }
+
+  @Test
+  fun `successful update schedules no retry`() {
+    val scheduler = FakeScheduler()
+    val keepAlive = KeepAlive(
+      updater = { _, _ -> true },
+      retryScheduler = scheduler.schedule,
+    )
+
+    val standby = keepAlive.acquireStandby("background standby")
+    assertTrue(scheduler.scheduled.isEmpty())
+    standby.close()
+    assertTrue(scheduler.scheduled.isEmpty())
+  }
+
+  @Test
+  fun `repeated failures keep only one retry pending at a time`() {
+    val scheduler = FakeScheduler()
+    val transitions = mutableListOf<KeepAliveMode>()
+    val keepAlive = KeepAlive(
+      updater = { mode, _ ->
+        transitions += mode
+        false
+      },
+      retryScheduler = scheduler.schedule,
+    )
+
+    val standby = keepAlive.acquireStandby("background standby")
+    assertEquals(listOf(KeepAliveMode.Standby), transitions)
+    assertEquals(1, scheduler.scheduled.size)
+
+    // A manual sync retries once more but schedules no second retry while one is pending.
+    keepAlive.sync("BOOT_COMPLETED")
+    assertEquals(2, transitions.size)
+    assertEquals(1, scheduler.scheduled.size)
+
+    // Firing the pending retry retries once and schedules the next one, still just one.
+    scheduler.runAll()
+    assertEquals(3, transitions.size)
+    assertEquals(1, scheduler.scheduled.size)
+
+    standby.close()
+    assertEquals(KeepAliveMode.Off, keepAlive.mode)
+    assertEquals(KeepAliveMode.Off, keepAlive.appliedMode)
+  }
+
+  /** A [KeepAlive] retry scheduler the test runs by hand, so no clock or Looper is involved. */
+  private class FakeScheduler {
+    val scheduled = mutableListOf<Pair<Long, () -> Unit>>()
+    val schedule: (Long, () -> Unit) -> Unit = { delayMillis, block -> scheduled += delayMillis to block }
+
+    fun runAll() {
+      val pending = scheduled.toList()
+      scheduled.clear()
+      pending.forEach { it.second() }
+    }
+  }
 }

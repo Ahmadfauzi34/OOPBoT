@@ -1,6 +1,8 @@
 package app.oopbot.agent
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import app.oopbot.core.platform.KeepAliveHandle
 import java.util.concurrent.atomic.AtomicBoolean
@@ -25,9 +27,15 @@ internal enum class KeepAliveMode {
  * - [acquireStandby] ([KeepAliveMode.Standby]): foreground service WITHOUT a wake lock so OOPBoT stays ready
  *   in the background (waiting on background tasks, schedules, or external wakeups) with minimal battery impact.
  */
-internal class KeepAlive internal constructor(private val updater: (KeepAliveMode, String) -> Boolean) :
-  KeepAliveHandle {
+internal class KeepAlive internal constructor(
+  // First so the updater stays the trailing lambda at every call site.
+  private val retryScheduler: ((Long, () -> Unit) -> Unit)? = null,
+  private val updater: (KeepAliveMode, String) -> Boolean,
+) : KeepAliveHandle {
   constructor(context: Context) : this(
+    retryScheduler = { delayMillis, block ->
+      Handler(Looper.getMainLooper()).postDelayed(block, delayMillis)
+    },
     updater = { mode, _ -> AgentService.update(context.applicationContext, mode) },
   )
 
@@ -40,6 +48,9 @@ internal class KeepAlive internal constructor(private val updater: (KeepAliveMod
   private var pendingForce = false
   private var pendingReason = ""
   private var appliedGeneration = 0L
+
+  /** A delayed [sync] retry is already waiting to run, so a further failure schedules no second one. */
+  private var retryScheduled = false
 
   /** Desired mode derived from current holds; updated synchronously before service IPC completes. */
   @Volatile
@@ -177,16 +188,28 @@ internal class KeepAlive internal constructor(private val updater: (KeepAliveMod
           break
         }
         val ok = updater(step.mode, step.reason)
+        var retryReason: String? = null
         synchronized(lock) {
           if (ok) {
             if (appliedGeneration == step.generation) {
               appliedMode = step.mode
-              if (mode != appliedMode) pendingSync = true
+              if (mode != appliedMode) {
+                pendingSync = true
+              } else {
+                retryScheduled = false
+              }
             }
           } else {
             Log.w(TAG, "Keep-alive (${step.reason}, mode=${step.mode}) not applied; Android may stop OOPBoT")
+            // A refused transition is retried once, after a delay, instead of spinning inside this drain:
+            // the refusal (a background foreground-service start) only lifts with time or a foreground return.
+            if (!retryScheduled && retryScheduler != null) {
+              retryScheduled = true
+              retryReason = step.reason
+            }
           }
         }
+        retryReason?.let { reason -> retryScheduler?.invoke(RETRY_DELAY_MILLIS) { onRetryDue(reason) } }
       }
       completed = true
     } finally {
@@ -198,6 +221,20 @@ internal class KeepAlive internal constructor(private val updater: (KeepAliveMod
         toComplete?.complete(Unit)
       }
     }
+  }
+
+  /**
+   * Runs a scheduled [sync] retry after [updater] refused a transition. Skips the retry when the mode
+   * already converged meanwhile (a later drain, `noteRunning`, or `noteStopped` applied it), so a stale
+   * retry never re-applies a mode nobody wants anymore.
+   */
+  private fun onRetryDue(reason: String) {
+    val due = synchronized(lock) {
+      val due = retryScheduled && mode != appliedMode
+      retryScheduled = false
+      due
+    }
+    if (due) sync(reason)
   }
 
   private fun nextStepLocked(): DrainStep? {
@@ -215,5 +252,8 @@ internal class KeepAlive internal constructor(private val updater: (KeepAliveMod
 
   private companion object {
     const val TAG = "OOPBoT"
+
+    /** Delay before retrying a refused keep-alive transition (see the failure branch in [drain]). */
+    const val RETRY_DELAY_MILLIS = 5_000L
   }
 }
