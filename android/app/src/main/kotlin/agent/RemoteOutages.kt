@@ -1,5 +1,6 @@
 package app.oopbot.agent
 
+import android.util.Log
 import app.oopbot.core.model.folderKey
 import app.oopbot.data.Reconnect
 import app.oopbot.data.RemoteHosts
@@ -55,6 +56,8 @@ internal class RemoteOutages(
     }
     val failure = RemoteFailure.from(data.optJSONObject("error"))
     stateFlow.value = RemoteOutage(hostId, failure)
+    if (failure == null) Log.w(TAG, "remote outage for $cwd without a failure; oopbot-remote didn't say why")
+    if (hostId == null) Log.w(TAG, "remote outage for $cwd before its host is known; not learned by the host list")
     if (hostId == null || failure == null) return
     remoteHosts.noteFailure(hostId, failure.code)
     if (failure.code != RemoteFailure.NOT_CONNECTED) return
@@ -66,7 +69,11 @@ internal class RemoteOutages(
   /** The chat's host, when [rejection] says the engine couldn't start because it can't be reached; [remoteHosts] learns so. */
   fun refused(rejection: HostRejected): RemoteOutage? {
     if (!RemoteFailure.isDisconnect(rejection.code)) return null
-    val hostId = hostId() ?: return null
+    val hostId = hostId()
+    if (hostId == null) {
+      Log.w(TAG, "remote host refused for $cwd before its host is known; outage not shown")
+      return null
+    }
     remoteHosts.noteFailure(hostId, rejection.code)
     return RemoteOutage(hostId, RemoteFailure.of(rejection))
   }
@@ -101,5 +108,7 @@ internal class RemoteOutages(
      * ([AgentProcess.checkRemote]) and `{ action: "reconnected", connected }`, the answer to a reconnect.
      */
     const val TOPIC = "remote"
+
+    private const val TAG = "RemoteOutages"
   }
 }

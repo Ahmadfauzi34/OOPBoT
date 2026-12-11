@@ -94,13 +94,18 @@ class SubagentCallsTest {
     val queued = run("r3", "c3", SubagentStatus.Queued)
     val done = run("r4", "c4", SubagentStatus.Done)
     val failed = run("r5", "c5", SubagentStatus.Failed)
-    val subagents = ChatSubagents(listOf(done, asking, queued, running, failed), SubagentAsker.One(asking), true)
+    val unknown = run("r6", "c6", SubagentStatus.Unknown)
+    val subagents =
+      ChatSubagents(listOf(done, asking, queued, running, failed, unknown), SubagentAsker.One(asking), true)
 
     val groups = subagents.groups()
 
     assertEquals(listOf(asking), groups.waiting)
     assertEquals(listOf(queued, running), groups.running)
+    // An unknown status is its own group: neither counted running nor filed as finished.
+    assertEquals(listOf(unknown), groups.unknown)
     assertEquals(listOf(done, failed), groups.finished)
+    assertEquals(SubagentPhase.Unknown, subagents.phase(unknown))
     assertEquals(3, subagents.active)
     // "Running" counts the one asking but not the queued one.
     assertEquals(2, subagents.running)

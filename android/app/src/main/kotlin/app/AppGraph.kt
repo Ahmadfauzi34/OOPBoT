@@ -2,6 +2,7 @@ package app.oopbot.app
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
@@ -81,6 +82,9 @@ internal class AppGraph(
 ) {
   /** Lives as long as the process; main-thread confined. */
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+  /** A debuggable build fails loudly on main-thread contract violations; release only logs them. */
+  private val debuggable = application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
   val keepAlive = KeepAlive(application)
   val hostClient = HostClient(
     application,
@@ -112,7 +116,7 @@ internal class AppGraph(
 
   /** The chats the user sees: those the panes show while OOPBoT is on screen and nothing covers them. */
   val chatsOnScreen = MutableStateFlow<Set<AgentProcess>>(emptySet())
-  val chatInbox = ChatInbox(database)
+  val chatInbox = ChatInbox(database, strictMainThread = debuggable)
   private val turnNotifications = TurnNotifications(application, visibility, chatInbox, scope) { folderDisplay(this) }
   val alarmScheduler = AlarmScheduler(application)
   val scheduleRepository = ScheduleRepository(
@@ -264,7 +268,7 @@ internal class AppGraph(
 
   /** Keeps [chatInbox] following the setting, the archived chats, and the chats on screen. */
   private fun feedChatInbox() {
-    scope.launch { preferences.inAppNotifications.collect { chatInbox.enabled = it } }
+    scope.launch { preferences.inAppNotifications.collect { chatInbox.setEnabled(it) } }
     scope.launch { preferences.archivedSessions.collect { chatInbox.setArchived(it.keys) } }
     scope.launch { sessionFilesOnScreen.collect(chatInbox::setOnScreen) }
   }

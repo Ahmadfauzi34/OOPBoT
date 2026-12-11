@@ -385,7 +385,9 @@ internal class AgentProcess(
   /**
    * Returns the engine's `disposition`: `started`, `queued` or `handled`. The engine answers only after the extensions' `input` and
    * `before_agent_start` handlers, a slash command's whole run, and any compaction due first; handlers can wait on the
-   * user's answers, so this waits without a deadline. An engine that stops answering is caught by [resync].
+   * user's answers, so this waits without a deadline and with no watchdog behind it — one would kill a handler
+   * legitimately waiting on the user. An engine that stops answering is caught by [resync], and a closed connection
+   * ends the wait.
    */
   suspend fun prompt(message: String, images: List<ImagePart> = emptyList()): String {
     val params = messageParams(message, images)
@@ -398,7 +400,8 @@ internal class AgentProcess(
   /**
    * Queues [message] as a steer, even while the engine is idle, since the next run the engine starts takes the queued steers into
    * its first turn. Returns the engine's `disposition`: `queued`, or `handled` when an extension consumed it. The engine answers after
-   * the extensions' `input` handlers, which can wait on the user, so this waits without a deadline.
+   * the extensions' `input` handlers, which can wait on the user, so this waits without a deadline and with no
+   * watchdog behind it, as [prompt] does.
    */
   suspend fun steer(message: String, images: List<ImagePart> = emptyList()): String =
     call("steer", messageParams(message, images), timeoutMillis = null).optString("disposition")
@@ -644,8 +647,9 @@ internal class AgentProcess(
 
   /**
    * Sends [command], which moves this process to another session file (fork, clone) unless an extension cancels it,
-   * then re-reads state and history. Returns the engine's answer, or null when cancelled. Waits without a deadline: the engine answers
-   * after the extensions' `session_before_fork` handlers, which can wait on the user.
+   * then re-reads state and history. Returns the engine's answer, or null when cancelled. Waits without a deadline
+   * and with no watchdog behind it, as [prompt] does: the engine answers after the extensions'
+   * `session_before_fork` handlers, which can wait on the user.
    *
    * The old session's extension title, statuses and widgets go first, since the engine starts the new session's extensions,
    * which may set their own, before it answers; [SessionRepository] keeps them for the session left behind. A move that

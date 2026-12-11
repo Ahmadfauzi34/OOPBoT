@@ -1,5 +1,6 @@
 package app.oopbot.agent
 
+import android.util.Log
 import app.oopbot.host.objects
 import app.oopbot.host.strings
 import org.json.JSONObject
@@ -14,12 +15,20 @@ internal enum class SubagentStatus {
 
   /** Stopped by the user, or by the parent's run ending. */
   Stopped,
+
+  /**
+   * A status this app doesn't know, as from a newer extension: the run stays listed and shown as unknown, neither
+   * claimed running nor filed as finished.
+   */
+  Unknown,
   ;
 
   val active: Boolean get() = this == Queued || this == Running
 
   companion object {
-    fun from(value: String): SubagentStatus? = entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+    /** The status [value] names, or [Unknown] for one this app doesn't know, logged so the gap is visible. */
+    fun from(value: String): SubagentStatus = entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+      ?: Unknown.also { Log.w(TAG, "unknown subagent status '$value'") }
   }
 }
 
@@ -50,13 +59,17 @@ internal data class SubagentRun(
   val steering: List<String> = emptyList(),
 ) {
   companion object {
-    /** The runs in a `runs` message's data; a run missing its ids or status is left out. */
+    /** The runs in a `runs` message's data; a run missing its ids is left out and logged. */
     fun listFrom(data: JSONObject): List<SubagentRun> = data.optJSONArray("runs").objects().mapNotNull(::from)
 
     private fun from(json: JSONObject): SubagentRun? {
-      val id = json.optString("id").ifEmpty { return null }
-      val toolCallId = json.optString("toolCallId").ifEmpty { return null }
-      val status = SubagentStatus.from(json.optString("status")) ?: return null
+      val id = json.optString("id")
+      val toolCallId = json.optString("toolCallId")
+      if (id.isEmpty() || toolCallId.isEmpty()) {
+        Log.w(TAG, "subagent run left out: id '$id', toolCallId '$toolCallId'")
+        return null
+      }
+      val status = SubagentStatus.from(json.optString("status"))
       return SubagentRun(
         id = id,
         toolCallId = toolCallId,
@@ -186,3 +199,5 @@ internal data class SubagentResult(
 
 private fun JSONObject.textOrNull(name: String): String? =
   if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
+
+private const val TAG = "SubagentRuns"
