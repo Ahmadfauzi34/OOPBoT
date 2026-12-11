@@ -60,6 +60,8 @@ internal class RpcClient(
   /**
    * Sends `{type: command, id, ...params}` and returns the response's `data` (empty when absent).
    * A null [timeoutMillis] waits until the engine answers or the connection closes.
+   * A set timeout bounds the send and the wait together, but only while the transport suspends
+   * cooperatively — a write already blocked in the socket is ended by [close], surfacing as NotRunning.
    */
   suspend fun call(
     command: String,
@@ -76,8 +78,9 @@ internal class RpcClient(
         sendOrThrow(command, params, id)
         reply.await()
       } else {
-        // The timeout covers sending and waiting alike, so a stuck send cannot outlive the deadline:
-        // withTimeoutOrNull cancels the send, and the null result becomes TimedOut.
+        // The timeout covers sending and waiting alike, so a send that suspends cooperatively cannot
+        // outlive the deadline; the null result becomes TimedOut. (A write already blocked in the
+        // socket is ended by close(), not by this timeout.)
         withTimeoutOrNull(timeoutMillis) {
           sendOrThrow(command, params, id)
           reply.await()

@@ -377,6 +377,43 @@ class ChatTimelineTest {
   }
 
   @Test
+  fun mutatingToolCallSourceAfterToolcallEndDoesNotChangeTimeline() {
+    val call = JSONObject()
+      .put("id", "c1")
+      .put("name", "bash")
+      .put("arguments", JSONObject().put("command", "ls"))
+    val event = JSONObject()
+      .put("type", "toolcall_end")
+      .put("contentIndex", 0)
+      .put("toolCall", call)
+    timeline.apply(
+      JSONObject().put("type", "message_update").put("assistantMessageEvent", event),
+    )
+    call.optJSONObject("arguments")?.put("command", "rm")
+
+    assertEquals("ls", items.filterIsInstance<ToolCall>().single().args?.optString("command"))
+  }
+
+  @Test
+  fun mutatingHistorySourceAfterMessageEndDoesNotChangeTimeline() {
+    val args = JSONObject().put("path", "a.txt")
+    val message = JSONObject()
+      .put("role", "assistant")
+      .put(
+        "content",
+        JSONArray().put(
+          JSONObject().put("type", "toolCall").put("id", "c1").put("name", "read").put("arguments", args),
+        ),
+      )
+    apply("""{"type":"agent_start"}""")
+    apply("""{"type":"message_start","message":{"role":"assistant","content":[]}}""")
+    timeline.apply(JSONObject().put("type", "message_end").put("message", message))
+    args.put("path", "b.txt")
+
+    assertEquals("a.txt", items.filterIsInstance<ToolCall>().single().args?.optString("path"))
+  }
+
+  @Test
   fun aSeededSubagentCallTakesItsDetailsFromTheToolResult() {
     timeline.seed(
       JSONArray(
@@ -657,7 +694,13 @@ class ChatTimelineTest {
     val model = JSONObject("""{"provider":"anthropic","id":"claude","input":["text","image"]}""")
     timeline.setModel(model)
     timeline.setThinkingLevel("high")
-    assertEquals(model, timeline.state.value.model)
+    // Content, not identity: setModel stores a defensive copy, so the stored model is a different
+    // instance with the same content. (JSONObject.equals is reference identity here.)
+    val stored = timeline.state.value.model
+    assertEquals("anthropic", stored?.optString("provider"))
+    assertEquals("claude", stored?.optString("id"))
+    assertEquals("text", stored?.optJSONArray("input")?.optString(0))
+    assertEquals("image", stored?.optJSONArray("input")?.optString(1))
     apply("""{"type":"thinking_level_changed","level":"low"}""")
     assertEquals("low", timeline.state.value.thinkingLevel)
 
