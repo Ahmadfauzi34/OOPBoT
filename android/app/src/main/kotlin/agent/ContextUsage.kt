@@ -5,14 +5,15 @@ import org.json.JSONObject
 /**
  * How full the chat's context window is, from the engine's `get_session_stats`.
  * [tokens] and [percent] are null when the engine can't tell: no model with a known window, or right after a
- * compaction until the next reply reports usage. [contextWindow] is null when no window is known.
+ * compaction until the next reply reports usage. [contextWindow] is null when no window is known, and [cost]
+ * when the engine didn't report one, which is not the same as a session that spent nothing.
  */
 internal data class ContextUsage(
   val tokens: Long?,
   val contextWindow: Long?,
   val percent: Double?,
   /** The whole session's spend in USD, across every model used. */
-  val cost: Double,
+  val cost: Double?,
 ) {
   companion object {
     fun from(stats: JSONObject): ContextUsage {
@@ -21,7 +22,7 @@ internal data class ContextUsage(
         tokens = usage?.number("tokens")?.toLong(),
         contextWindow = usage?.number("contextWindow")?.toLong(),
         percent = usage?.number("percent")?.toDouble(),
-        cost = stats.number("cost")?.toDouble() ?: 0.0,
+        cost = stats.number("cost")?.toDouble(),
       )
     }
 

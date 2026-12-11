@@ -43,6 +43,27 @@ class PartialJsonTest {
   }
 
   @Test
+  fun aCompleteLiteralAtTheEndIsReadButANumberThereIsNot() {
+    assertEquals("""{"a":true}""", parsePartialJsonObject("""{"a": true""").toString())
+    assertEquals("""{"a":false}""", parsePartialJsonObject("""{"a": false""").toString())
+    assertEquals("""{"a":null}""", parsePartialJsonObject("""{"a": null""").toString())
+    assertEquals("""{"a":[true]}""", parsePartialJsonObject("""{"a": [true""").toString())
+    // A partial literal, a longer word and a number may all still grow into something else.
+    assertEquals("{}", parsePartialJsonObject("""{"a": tru""").toString())
+    assertEquals("{}", parsePartialJsonObject("""{"a": truex""").toString())
+    assertEquals("{}", parsePartialJsonObject("""{"a": 12""").toString())
+  }
+
+  @Test
+  fun numbersOutsideJsonGrammarAreLeftOut() {
+    assertEquals("{}", parsePartialJsonObject("""{"a": .5,}""").toString())
+    assertEquals("{}", parsePartialJsonObject("""{"a": +1,}""").toString())
+    assertEquals("{}", parsePartialJsonObject("""{"a": 01,}""").toString())
+    assertEquals("""{"a":0}""", parsePartialJsonObject("""{"a": 0,}""").toString())
+    assertEquals("""{"a":-0.5}""", parsePartialJsonObject("""{"a": -0.5,}""").toString())
+  }
+
+  @Test
   fun textThatIsNotAnObjectGivesNull() {
     assertNull(parsePartialJsonObject(""))
     assertNull(parsePartialJsonObject("  "))

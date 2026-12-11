@@ -36,8 +36,9 @@ internal fun TimelineItem.ToolCall.withResult(output: String?, failed: Boolean, 
 /**
  * The figure for a [toolName] call with [args] whose result came: [output], whether it [failed], and the result's
  * [details]. Edits count the `+` and `-` lines of the diff the engine's edit tool returns, so an edit from before the engine returned
- * one, or one that failed, has none. A write counts the lines it wrote. A shell command reads its status from the last
- * line the engine appends to the output.
+ * one, or one that failed, has none. A write counts the lines it wrote. A shell command that failed reads its
+ * status from the last line the engine appends to the output; one that didn't fail has no status to read, and
+ * the same words in its own output are just output.
  */
 internal fun stepFigure(
   toolName: String,
@@ -48,7 +49,7 @@ internal fun stepFigure(
 ): StepFigure? = when (toolName) {
   "edit" -> editFigure(failed, details)
   "write" -> args?.optString("content")?.takeUnless { failed }?.let { StepFigure.Lines(lineCount(it), 0) }
-  "bash" -> output?.let(::shellStatus)
+  "bash" -> if (failed) output?.let(::shellStatus) else null
   else -> null
 }
 
@@ -64,10 +65,14 @@ private fun editFigure(failed: Boolean, details: JSONObject?): StepFigure.Lines?
 private fun diffLines(diff: String): StepFigure.Lines {
   var added = 0
   var removed = 0
-  for (line in diff.lineSequence()) {
-    when (line.firstOrNull()) {
-      '+' -> added++
-      '-' -> removed++
+  for ((index, line) in diff.lineSequence().withIndex()) {
+    when {
+      // A plain unified diff's file headers, its first two lines, are not changed lines.
+      index < 2 && (line.startsWith("+++") || line.startsWith("---")) -> Unit
+
+      line.firstOrNull() == '+' -> added++
+
+      line.firstOrNull() == '-' -> removed++
     }
   }
   return StepFigure.Lines(added, removed)
@@ -80,7 +85,10 @@ private fun lineCount(text: String): Int {
   return if (text.endsWith('\n')) breaks else breaks + 1
 }
 
-/** The status the engine's shell tool appends as the output's last line, or null when the command exited with 0. */
+/**
+ * The status the engine's shell tool appends as a failed command's last output line, or null when it says none.
+ * The timeout and abort wordings are the engine's older forms, kept for results that still carry them.
+ */
 private fun shellStatus(output: String): StepFigure? {
   val last = output.trimEnd().substringAfterLast('\n')
   if (last == "Command aborted") return StepFigure.Stopped

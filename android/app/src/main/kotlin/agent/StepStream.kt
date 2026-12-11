@@ -43,7 +43,11 @@ class StepStream private constructor(val entries: List<TimelineItem>, private va
     entries.firstOrNull { entry -> entry is Steps && entry.steps.any { it.key == key } }?.key
 
   companion object {
-    /** Folds [items], a timeline snapshot that is never changed afterwards, since the folds share it. */
+    /**
+     * Folds [items], a timeline snapshot that is never changed afterwards, since the folds share it. A published
+     * snapshot ends with the run's open footer while it works; a trailing fold without one still says
+     * [StepsOutcome.Working] while a step runs.
+     */
     fun of(items: List<TimelineItem>): StepStream {
       val entries = ArrayList<TimelineItem>(items.size)
       val groupAt = HashMap<String, Int>()
@@ -65,12 +69,15 @@ class StepStream private constructor(val entries: List<TimelineItem>, private va
       return StepStream(entries, groupAt)
     }
 
-    /** The fold of [steps], which [next] follows: the run's footer while it works or once it ended, if nothing else. */
+    /**
+     * The fold of [steps], which [next] follows: the run's footer while it works or once it ended, another item the
+     * timeline went on to, or null when the fold ends the snapshot.
+     */
     private fun fold(steps: List<TimelineItem>, next: TimelineItem?): Steps {
       val outcome = when {
-        next !is TimelineItem.TurnFooter -> StepsOutcome.Done
-        next.durationMillis == null -> StepsOutcome.Working
-        next.stopped -> StepsOutcome.Stopped
+        next is TimelineItem.TurnFooter && next.durationMillis == null -> StepsOutcome.Working
+        next is TimelineItem.TurnFooter && next.stopped -> StepsOutcome.Stopped
+        next == null && steps.any { it.running } -> StepsOutcome.Working
         else -> StepsOutcome.Done
       }
       return Steps(

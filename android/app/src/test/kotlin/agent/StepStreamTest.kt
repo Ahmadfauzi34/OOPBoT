@@ -66,6 +66,12 @@ class StepStreamTest {
     assertEquals(StepsOutcome.Stopped, fold(steps + TurnFooter("t0", 0, 5, stopped = true)).outcome)
     // A reply after the steps means the run went on past them.
     assertEquals(StepsOutcome.Done, fold(steps + text("r") + TurnFooter("t0", 0, 5, stopped = true)).outcome)
+    // No footer after the steps: the fold ends the snapshot, so a step still running says the run works.
+    val running = listOf(tool("a"), tool("b", status = ToolStatus.Running))
+    assertEquals(StepsOutcome.Working, fold(running).outcome)
+    assertEquals(StepsOutcome.Done, fold(steps).outcome)
+    // The timeline went on past these steps, so the fold is done whatever their running flags say.
+    assertEquals(StepsOutcome.Done, fold(running + text("r")).outcome)
   }
 
   @Test
