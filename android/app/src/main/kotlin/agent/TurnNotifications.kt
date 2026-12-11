@@ -8,21 +8,32 @@ import android.content.Context
 import app.oopbot.R
 import app.oopbot.core.model.FolderDisplay
 import app.oopbot.core.model.InboxReason
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Tells the user a chat's work ended while the chat was off screen: in the [inbox] always, and while OOPBoT is in the
  * background also as a heads-up notification naming the chat, its project and model, and the last run's reply. Work
  * ends once the run and the background tasks it waits on are over, so a run that leaves tasks running isn't announced.
- * Tapping the notification opens that chat. Main thread only.
+ * Tapping the notification opens that chat. A chat whose session file engine hasn't named yet still alerts, under
+ * the process's own tag; once the file is named, its inbox entry is added and a heads-up still showing is posted
+ * again under the session file's tag, without alerting again, so its tap opens the chat. Main thread only; [scope]
+ * is the main-thread scope the naming wait runs on.
  */
 internal class TurnNotifications(
   application: Application,
   private val visibility: AppVisibility,
   private val inbox: ChatInbox,
+  private val scope: CoroutineScope,
   private val names: () -> FolderDisplay,
 ) {
   private val context: Context = application
   private val manager = context.getSystemService(NotificationManager::class.java)
+
+  /** By chat, work that ended before engine named its session file, and the wait for that naming. */
+  private val unnamed = HashMap<AgentProcess, UnnamedTurn>()
 
   init {
     // A channel's importance is fixed once created, so the high-importance channel has a new id.
@@ -46,7 +57,47 @@ internal class TurnNotifications(
       else -> InboxReason.Finished
     }
     ChatNotification.inboxEntry(process, reason, text)?.let(inbox::add)
-    if (visibility.onScreen.value) return
+    val postedTag = if (visibility.onScreen.value) {
+      null
+    } else {
+      ChatNotification.tag(process).also { tag ->
+        manager.notify(tag, NOTIFICATION_ID, notification(process, reason, text, alertAgain = true))
+      }
+    }
+    if (process.sessionFile.value == null) holdUntilNamed(process, reason, text, postedTag)
+  }
+
+  /**
+   * Holds [process]'s ended work until engine names its session file, then adds the inbox entry it couldn't have
+   * and reposts a heads-up still showing under [postedTag] — null when none was posted — under the file's tag.
+   * A chat engine never names keeps its entry here; its heads-up stays under the process's tag, opening the app.
+   */
+  private fun holdUntilNamed(process: AgentProcess, reason: InboxReason, text: String?, postedTag: String?) {
+    unnamed.remove(process)?.wait?.cancel()
+    val wait = scope.launch {
+      process.sessionFile.first { it != null }
+      val held = unnamed.remove(process) ?: return@launch
+      ChatNotification.inboxEntry(process, held.reason, held.text)?.let(inbox::add)
+      val oldTag = held.postedTag ?: return@launch
+      // Posting again would bring back a notification the user swiped away.
+      if (manager.activeNotifications.none { it.tag == oldTag && it.id == NOTIFICATION_ID }) return@launch
+      manager.cancel(oldTag, NOTIFICATION_ID)
+      manager.notify(
+        ChatNotification.tag(process),
+        NOTIFICATION_ID,
+        notification(process, held.reason, held.text, alertAgain = false),
+      )
+    }
+    unnamed[process] = UnnamedTurn(reason, text, postedTag, wait)
+  }
+
+  /** [process]'s ended-work notification; posted again over one still showing, it only alerts when [alertAgain]. */
+  private fun notification(
+    process: AgentProcess,
+    reason: InboxReason,
+    text: String?,
+    alertAgain: Boolean,
+  ): Notification {
     val outcome = context.getString(
       when (reason) {
         InboxReason.Exited -> R.string.turn_notification_exited
@@ -54,12 +105,12 @@ internal class TurnNotifications(
         else -> R.string.turn_notification_finished
       },
     )
-    val notification = ChatNotification.builder(context, CHANNEL, process, names())
+    return ChatNotification.builder(context, CHANNEL, process, names())
       .setContentTitle(ChatNotification.title(context, process, outcome))
       .setContentText(text)
       .setStyle(Notification.BigTextStyle().bigText(text))
+      .setOnlyAlertOnce(!alertAgain)
       .build()
-    manager.notify(ChatNotification.tag(process), NOTIFICATION_ID, notification)
   }
 
   /** The run's last reply or error, looking back no further than the user's message that started it. */
@@ -74,6 +125,9 @@ internal class TurnNotifications(
     }
     return null
   }
+
+  /** Work that ended unnamed: how it ended, what to tell, the tag its heads-up went out under, and the naming wait. */
+  private class UnnamedTurn(val reason: InboxReason, val text: String?, val postedTag: String?, val wait: Job)
 
   companion object {
     private const val CHANNEL = "finished_chats"

@@ -152,6 +152,12 @@ internal class AgentProcess(
 
   private val job = SupervisorJob(scope.coroutineContext[Job])
   private val processScope = CoroutineScope(scope.coroutineContext + job)
+
+  /**
+   * This chat's notification tag until engine names its session file: unique to this process, so two new chats in
+   * one folder never share a tag and overwrite each other's notifications.
+   */
+  internal val unnamedTag: String = "unnamed-${unnamedTags.incrementAndGet()}"
   private val stateFlow = MutableStateFlow<AgentProcessState>(AgentProcessState.Starting)
   private val sessionFileState = MutableStateFlow(sessionPath)
   private val sessionIdState = MutableStateFlow<String?>(null)
@@ -1222,6 +1228,9 @@ internal class AgentProcess(
 
   internal companion object {
     const val TAG = "OopbotAgent"
+
+    /** Counts out [unnamedTag]s; one per process, never reused while the app runs. */
+    private val unnamedTags = AtomicInteger(0)
 
     /** The `oopbot-background` extension's topic on OOPBoT's channel. */
     const val BACKGROUND_TOPIC = "background"

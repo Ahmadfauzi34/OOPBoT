@@ -24,12 +24,14 @@ import kotlinx.coroutines.launch
  * commits. It goes in the [inbox] always, and becomes a heads-up notification naming the chat and the dialog's question
  * while OOPBoT is in the background, including once OOPBoT leaves the screen with the dialog still waiting. Both name
  * the subagent that asked when OOPBoT can tell, and take its name in without alerting again when it's known only later.
- * Tapping the notification opens the chat. Both go away once the chat is on screen or no dialog waits there any more.
- * Works while [watch] runs. Main thread only.
+ * A chat whose session file engine hasn't named yet still alerts, under the process's own tag; once the file is
+ * named, its inbox entry is added and a heads-up still showing is posted again under the file's tag, without
+ * alerting again, so its tap opens the chat. Tapping the notification opens the chat. Both go away once the chat is
+ * on screen or no dialog waits there any more. Works while [watch] runs. Main thread only.
  */
 internal class DialogNotifications(
   application: Application,
-  registry: AgentRegistry<AgentProcess>,
+  private val registry: AgentRegistry<AgentProcess>,
   private val chatsOnScreen: StateFlow<Set<AgentProcess>>,
   private val visibility: AppVisibility,
   private val inbox: ChatInbox,
@@ -40,6 +42,12 @@ internal class DialogNotifications(
 
   /** By chat, the tag its notification was posted under, since a new chat's session file can arrive after. */
   private val postedTags = HashMap<AgentProcess, String>()
+
+  /** By chat, the dialog its showing notification tells, to post it again once the chat's session file is named. */
+  private val notifiedDialogs = HashMap<AgentProcess, FrontDialog>()
+
+  /** Chats whose told dialog has no inbox entry yet, because engine hadn't named their session file when told. */
+  private val inboxPending = HashSet<AgentProcess>()
 
   /** By chat, the dialog told only in the inbox while OOPBoT was on screen, to notify once OOPBoT leaves it. */
   private val toldInApp = HashMap<AgentProcess, FrontDialog>()
@@ -78,6 +86,41 @@ internal class DialogNotifications(
         toldInApp.clear()
       }
     }
+    launch { namedChats.collect { named -> named.forEach(::sessionNamed) } }
+  }
+
+  /** Every open chat's session file once engine names it, by chat. */
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private val namedChats = registry.processes.flatMapLatest { processes ->
+    val chats = processes.values
+    if (chats.isEmpty()) {
+      flowOf(emptyMap())
+    } else {
+      combine(chats.map { chat -> chat.sessionFile.map { chat to it }.distinctUntilChanged() }) { it.toMap() }
+    }
+  }
+
+  /**
+   * Engine named [process]'s session file: adds the inbox entry its told dialog couldn't have, and posts a heads-up
+   * still showing under the process's own tag again under the file's tag, without alerting again, so its tap opens
+   * the chat.
+   */
+  private fun sessionNamed(process: AgentProcess, sessionFile: String?) {
+    if (sessionFile == null) return
+    if (inboxPending.remove(process)) {
+      val dialog = notifiedDialogs[process] ?: toldInApp[process]
+      dialog?.let {
+        ChatNotification.inboxEntry(process, InboxReason.Waiting, question(it.request), it.asker)?.let(inbox::add)
+      }
+    }
+    val oldTag = postedTags[process] ?: return
+    if (oldTag == sessionFile) return
+    postedTags[process] = sessionFile
+    val dialog = notifiedDialogs[process] ?: return
+    // Posting again would bring back a notification the user swiped away.
+    if (manager.activeNotifications.none { it.tag == oldTag && it.id == NOTIFICATION_ID }) return
+    manager.cancel(oldTag, NOTIFICATION_ID)
+    manager.notify(sessionFile, NOTIFICATION_ID, notification(process, dialog, alertAgain = false))
   }
 
   /** [chat]'s front dialog, with the asking subagent worked out again as its runs and tool calls change. */
@@ -89,7 +132,8 @@ internal class DialogNotifications(
   }
 
   private fun post(process: AgentProcess, dialog: FrontDialog) {
-    ChatNotification.inboxEntry(process, InboxReason.Waiting, question(dialog.request), dialog.asker)?.let(inbox::add)
+    val entry = ChatNotification.inboxEntry(process, InboxReason.Waiting, question(dialog.request), dialog.asker)
+    if (entry == null) inboxPending += process else inbox.add(entry)
     if (visibility.onScreen.value) toldInApp[process] = dialog else notify(process, dialog)
   }
 
@@ -105,6 +149,7 @@ internal class DialogNotifications(
       return
     }
     val tag = postedTags[process] ?: return
+    notifiedDialogs[process] = dialog
     // Posting again would bring back a notification the user swiped away.
     if (manager.activeNotifications.none { it.tag == tag && it.id == NOTIFICATION_ID }) return
     manager.notify(tag, NOTIFICATION_ID, notification(process, dialog, alertAgain = false))
@@ -114,6 +159,7 @@ internal class DialogNotifications(
   private fun notify(process: AgentProcess, dialog: FrontDialog) {
     val tag = ChatNotification.tag(process)
     postedTags.put(process, tag)?.takeIf { it != tag }?.let { manager.cancel(it, NOTIFICATION_ID) }
+    notifiedDialogs[process] = dialog
     manager.notify(tag, NOTIFICATION_ID, notification(process, dialog, alertAgain = true))
   }
 
@@ -136,6 +182,8 @@ internal class DialogNotifications(
 
   private fun cancel(process: AgentProcess) {
     toldInApp.remove(process)
+    inboxPending.remove(process)
+    notifiedDialogs.remove(process)
     process.sessionFile.value?.let(inbox::dialogGone)
     postedTags.remove(process)?.let { manager.cancel(it, NOTIFICATION_ID) }
   }
