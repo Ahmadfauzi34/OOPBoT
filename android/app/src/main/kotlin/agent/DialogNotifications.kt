@@ -5,6 +5,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import androidx.annotation.MainThread
 import androidx.core.app.NotificationCompat
 import app.oopbot.R
 import app.oopbot.core.model.FolderDisplay
@@ -39,6 +41,8 @@ internal class DialogNotifications(
   private val names: () -> FolderDisplay,
 ) {
   private val context: Context = application
+  private val strictMainThread =
+    application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
   private val manager = context.getSystemService(NotificationManager::class.java)
 
   /** By chat, the tag its notification was posted under, since a new chat's session file can arrive after. */
@@ -76,7 +80,9 @@ internal class DialogNotifications(
   }
 
   /** Follows the chats' dialogs, the chats on screen and OOPBoT leaving the screen, until cancelled. */
+  @MainThread
   suspend fun watch(): Unit = coroutineScope {
+    checkMainThread("DialogNotifications", strictMainThread)
     launch {
       chatDialogs.combine(chatsOnScreen, ::Pair).collect { (dialogs, onScreen) -> alerts.update(dialogs, onScreen) }
     }

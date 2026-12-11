@@ -5,6 +5,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import androidx.annotation.MainThread
 import androidx.core.app.NotificationCompat
 import app.oopbot.R
 import app.oopbot.core.model.FolderDisplay
@@ -31,6 +33,8 @@ internal class TurnNotifications(
   private val names: () -> FolderDisplay,
 ) {
   private val context: Context = application
+  private val strictMainThread =
+    application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
   private val manager = context.getSystemService(NotificationManager::class.java)
 
   /** By chat, work that ended before engine named its session file, and the wait for that naming. */
@@ -49,7 +53,9 @@ internal class TurnNotifications(
   }
 
   /** Tells of [process]'s result, replacing the chat's earlier one. */
+  @MainThread
   fun workEnded(process: AgentProcess) {
+    checkMainThread("TurnNotifications", strictMainThread)
     val processState = process.state.value
     val text = (processState as? AgentProcessState.Failed)?.message ?: lastReply(process.timeline.state.value.items)
     val reason = when (processState) {
