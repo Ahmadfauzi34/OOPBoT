@@ -24,6 +24,7 @@ internal val SubagentPhase.label: Int
     SubagentPhase.Failed -> R.string.subagent_status_failed
     SubagentPhase.Stopped -> R.string.subagent_status_stopped
     SubagentPhase.Interrupted -> R.string.subagent_status_interrupted
+    SubagentPhase.Unknown -> R.string.subagent_status_unknown
   }
 
 /** The phase as the end of a tool row names it, in lower case; null for a running one, whose row shows its time. */
@@ -37,6 +38,7 @@ internal val SubagentPhase.rowLabel: Int?
     SubagentPhase.Failed -> R.string.subagent_row_failed
     SubagentPhase.Stopped -> R.string.subagent_row_stopped
     SubagentPhase.Interrupted -> R.string.subagent_row_interrupted
+    SubagentPhase.Unknown -> R.string.subagent_row_unknown
   }
 
 /** Cobalt while it works, amber while it waits on the user, green once done, red once failed, muted otherwise. */
@@ -45,10 +47,15 @@ internal fun phaseColor(phase: SubagentPhase): Color {
   val colors = oopbotColors
   return when (phase) {
     SubagentPhase.Running -> colors.accent
+
     SubagentPhase.Asking -> colors.dotWarning
+
     SubagentPhase.Done -> colors.dotSuccess
+
     SubagentPhase.Failed -> colors.destructive
-    SubagentPhase.Queued, SubagentPhase.Stopped, SubagentPhase.Interrupted -> colors.foregroundMuted
+
+    SubagentPhase.Queued, SubagentPhase.Stopped, SubagentPhase.Interrupted, SubagentPhase.Unknown ->
+      colors.foregroundMuted
   }
 }
 

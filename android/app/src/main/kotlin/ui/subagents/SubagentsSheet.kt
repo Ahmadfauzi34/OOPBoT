@@ -95,6 +95,7 @@ internal fun SubagentsSheet(
       val row = @Composable { run: SubagentRun -> RunRow(run, subagents, question, open) }
       group(R.string.subagents_group_waiting, groups.waiting, row, warning = true)
       group(R.string.subagents_group_running, groups.running, row)
+      group(R.string.subagents_group_unknown, groups.unknown, row)
       group(R.string.subagents_group_finished, groups.finished, row)
     }
     if (subagents.active > 0) {
@@ -274,7 +275,7 @@ private fun RunLine(run: SubagentRun, phase: SubagentPhase, question: String?) {
       false,
     )
 
-    SubagentPhase.Queued, SubagentPhase.Stopped, SubagentPhase.Interrupted ->
+    SubagentPhase.Queued, SubagentPhase.Stopped, SubagentPhase.Interrupted, SubagentPhase.Unknown ->
       Triple(stringResource(phase.label), colors.foregroundMuted, false)
   }
   if (text.isEmpty()) return
@@ -299,7 +300,7 @@ internal fun PhaseIcon(phase: SubagentPhase, modifier: Modifier = Modifier) {
     SubagentPhase.Done -> R.drawable.ic_lucide_check
     SubagentPhase.Failed -> R.drawable.ic_lucide_x
     SubagentPhase.Stopped -> R.drawable.ic_lucide_square
-    SubagentPhase.Interrupted -> R.drawable.ic_lucide_circle_alert
+    SubagentPhase.Interrupted, SubagentPhase.Unknown -> R.drawable.ic_lucide_circle_alert
     SubagentPhase.Queued, SubagentPhase.Running, SubagentPhase.Asking -> null
   }
   if (icon != null) {

@@ -59,7 +59,7 @@ class SubagentRunsTest {
   }
 
   @Test
-  fun runsMissingTheirIdsOrStatusAreLeftOut() {
+  fun runsMissingTheirIdsAreLeftOutAndUnknownStatusesStayListedAsUnknown() {
     val good = runJson("r1", "call_1", "done")
     val runs = SubagentRun.listFrom(
       JSONObject().put(
@@ -73,8 +73,11 @@ class SubagentRunsTest {
       ),
     )
 
-    assertEquals(listOf("r1"), runs.map { it.id })
-    assertEquals(SubagentStatus.Done, runs.single().status)
+    assertEquals(listOf("r4", "r5", "r1"), runs.map { it.id })
+    assertEquals(
+      listOf(SubagentStatus.Unknown, SubagentStatus.Unknown, SubagentStatus.Done),
+      runs.map { it.status },
+    )
   }
 
   @Test

@@ -29,6 +29,9 @@ internal enum class SubagentPhase {
 
   /** Its tool call never got a result and nothing runs it any more, as when Android stopped Termux mid-run. */
   Interrupted,
+
+  /** The extension reported a status this app doesn't know; shown as unknown, neither running nor finished. */
+  Unknown,
   ;
 
   val active: Boolean get() = this == Queued || this == Running || this == Asking
@@ -123,6 +126,8 @@ private fun runPhase(run: SubagentRun, asker: SubagentAsker): SubagentPhase = wh
   SubagentStatus.Failed -> SubagentPhase.Failed
 
   SubagentStatus.Stopped -> SubagentPhase.Stopped
+
+  SubagentStatus.Unknown -> SubagentPhase.Unknown
 }
 
 /** A finished call's phase from its result's status, or from whether it's an error when the result names none. */
@@ -130,23 +135,26 @@ private fun resultPhase(call: TimelineItem.ToolCall): SubagentPhase = when (Suba
   SubagentStatus.Failed -> SubagentPhase.Failed
   SubagentStatus.Stopped -> SubagentPhase.Stopped
   SubagentStatus.Done -> SubagentPhase.Done
+  SubagentStatus.Unknown -> SubagentPhase.Unknown
   else -> if (call.isError) SubagentPhase.Failed else SubagentPhase.Done
 }
 
 /**
  * The runs of the Subagents sheet, each group in the order the extension listed them: the one whose question waits
- * on the user, the active ones, queued included, and the finished ones.
+ * on the user, the active ones, queued included, the ones whose status this app doesn't know, and the finished ones.
  */
 internal class SubagentGroups(
   val waiting: List<SubagentRun>,
   val running: List<SubagentRun>,
+  val unknown: List<SubagentRun>,
   val finished: List<SubagentRun>,
 )
 
 internal fun ChatSubagents.groups(): SubagentGroups = SubagentGroups(
   waiting = runs.filter { phase(it) == SubagentPhase.Asking },
   running = runs.filter { phase(it) == SubagentPhase.Queued || phase(it) == SubagentPhase.Running },
-  finished = runs.filterNot { it.status.active },
+  unknown = runs.filter { it.status == SubagentStatus.Unknown },
+  finished = runs.filterNot { it.status.active || it.status == SubagentStatus.Unknown },
 )
 
 /**
