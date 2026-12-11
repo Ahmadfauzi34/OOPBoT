@@ -67,8 +67,8 @@ class AgentService : Service() {
    * [ACTION_IDLE] says the last hold let go, but a new hold may have taken over since it was queued: reconcile with
    * the mode as it stands now, releasing only when it is Off. Reconciling without [enterForeground] is sound only
    * while already [foreground] — the foreground-service contract was satisfied when the service entered it — so a
-   * mode that needs the service while it isn't foreground releases here and lets keep-alive's sync start it again
-   * properly, instead of claiming foreground state it never entered.
+   * mode that needs the service while it isn't foreground releases here instead of claiming foreground state it
+   * never entered; keep-alive's next sync, on a hold change or its retry, starts it again properly.
    */
   private fun reconcileOrRelease(startId: Int): Int = if (runtime.keepAlive.mode != KeepAliveMode.Off && foreground) {
     reconcileMode(startId)
