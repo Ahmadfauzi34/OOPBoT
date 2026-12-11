@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
  */
 internal class DialogNotifications(
   application: Application,
-  private val registry: AgentRegistry<AgentProcess>,
+  registry: AgentRegistry<AgentProcess>,
   private val chatsOnScreen: StateFlow<Set<AgentProcess>>,
   private val visibility: AppVisibility,
   private val inbox: ChatInbox,
@@ -113,14 +113,15 @@ internal class DialogNotifications(
         ChatNotification.inboxEntry(process, InboxReason.Waiting, question(it.request), it.asker)?.let(inbox::add)
       }
     }
-    val oldTag = postedTags[process] ?: return
-    if (oldTag == sessionFile) return
+    val oldTag = postedTags[process]
+    if (oldTag == null || oldTag == sessionFile) return
     postedTags[process] = sessionFile
     val dialog = notifiedDialogs[process] ?: return
     // Posting again would bring back a notification the user swiped away.
-    if (manager.activeNotifications.none { it.tag == oldTag && it.id == NOTIFICATION_ID }) return
-    manager.cancel(oldTag, NOTIFICATION_ID)
-    manager.notify(sessionFile, NOTIFICATION_ID, notification(process, dialog, alertAgain = false))
+    if (manager.activeNotifications.any { it.tag == oldTag && it.id == NOTIFICATION_ID }) {
+      manager.cancel(oldTag, NOTIFICATION_ID)
+      manager.notify(sessionFile, NOTIFICATION_ID, notification(process, dialog, alertAgain = false))
+    }
   }
 
   /** [chat]'s front dialog, with the asking subagent worked out again as its runs and tool calls change. */
@@ -172,7 +173,10 @@ internal class DialogNotifications(
       .setContentTitle(ChatNotification.title(context, process, headline))
       .setContentText(question)
       .setStyle(Notification.BigTextStyle().bigText(question))
+      // onlyAlertOnce quiets a repost under the same tag; a repost under the session file's new tag is a new
+      // notification to Android, so silence is what keeps it from alerting a second time.
       .setOnlyAlertOnce(!alertAgain)
+      .setSilent(!alertAgain)
       .build()
   }
 

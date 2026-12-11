@@ -64,7 +64,10 @@ internal class TurnNotifications(
         manager.notify(tag, NOTIFICATION_ID, notification(process, reason, text, alertAgain = true))
       }
     }
-    if (process.sessionFile.value == null) holdUntilNamed(process, reason, text, postedTag)
+    if (process.sessionFile.value == null) {
+      // An earlier heads-up may still be showing under its tag; a later on-screen ending must not orphan it.
+      holdUntilNamed(process, reason, text, postedTag ?: unnamed[process]?.postedTag)
+    }
   }
 
   /**
@@ -109,7 +112,10 @@ internal class TurnNotifications(
       .setContentTitle(ChatNotification.title(context, process, outcome))
       .setContentText(text)
       .setStyle(Notification.BigTextStyle().bigText(text))
+      // onlyAlertOnce quiets a repost under the same tag; a repost under the session file's new tag is a new
+      // notification to Android, so silence is what keeps it from alerting a second time.
       .setOnlyAlertOnce(!alertAgain)
+      .setSilent(!alertAgain)
       .build()
   }
 
