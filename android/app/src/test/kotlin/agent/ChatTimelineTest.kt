@@ -147,7 +147,10 @@ class ChatTimelineTest {
     val hidden = """{"role":"custom","customType":"state","display":false,"content":"model only","timestamp":6}"""
     val plain = """{"role":"custom","customType":"note","display":true,"content":"Fetched 3/3 URLs","timestamp":7}"""
     val blank = """{"role":"custom","customType":"empty","display":true,"content":[],"timestamp":8}"""
-    for (message in listOf(shown, hidden, plain, blank)) {
+    val emptyImage =
+      """{"role":"custom","customType":"empty-image","display":true,"timestamp":9,"content":[
+        {"type":"image","data":"","mimeType":""}]}"""
+    for (message in listOf(shown, hidden, plain, blank, emptyImage)) {
       apply("""{"type":"message_start","message":$message}""")
       apply("""{"type":"message_end","message":$message}""")
     }
