@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.28] - 2026-12-11
+
+### Changed
+- **Inbox hide-only (#99):** switching in-app notifications off stops new inbox entries and hides the pill, but keeps the history; only clearing empties it.
+- **Unknown subagent status (#99):** a status this app doesn't know stays listed under its own "Unknown status" group instead of vanishing or counting as finished; unknown statuses and id-less runs are logged.
+- **Main-thread contract checked (#99):** the inbox and notification classes log main-thread violations and throw for them in debuggable builds; release only logs.
+
+### Fixed
+- **`agent/` bedah closure (#96–#99):** RPC timeout covers sending, timeline deep-copies extension payloads, keep-alive sync retries instead of hot-looping; decoder gaps (trailing fold, partial JSON literals, cost/diff figures, extension-message waiters); notification identity for unnamed chats (unique tag per process, per-chat tap target, silent repost once named) and explicit service actions; visibility and no-deadline trade-offs written down.
+- **ktlint owns unused imports (#94)** and **stale widget sheet dismisses (#95)**; PLW calibration refreshed (#93).
+
 ## [0.5.27] - 2026-12-10
 
 ### Added
