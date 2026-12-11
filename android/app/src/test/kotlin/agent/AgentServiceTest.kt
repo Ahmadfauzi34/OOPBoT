@@ -279,4 +279,46 @@ class AgentServiceTest {
     assertTrue(shadowService.isStoppedBySelf)
     assertFalse(AgentService.foreground)
   }
+
+  @Test
+  fun actionStopWhileStandbyStopsWorkButKeepsTheStandbyHold() {
+    val service = createService()
+    val shadowService = Shadows.shadowOf(service)
+    val wakeLock = ShadowPowerManager.getLatestWakeLock()
+    val standbyHold = app.graph.keepAlive.acquireStandby("background standby")
+    service.onStartCommand(Intent(app, AgentService::class.java).setAction(AgentService.ACTION_STANDBY), 0, 1)
+    assertTrue(AgentService.foreground)
+    assertFalse(wakeLock.isHeld)
+
+    // Stop aborts chats' work; the Standby hold is readiness, not work, so the service stays foreground for it.
+    service.onStartCommand(Intent(app, AgentService::class.java).setAction(AgentService.ACTION_STOP), 0, 2)
+
+    assertFalse(shadowService.isStoppedBySelf)
+    assertTrue(AgentService.foreground)
+    assertFalse(wakeLock.isHeld)
+    assertEquals(KeepAliveMode.Standby, app.graph.keepAlive.mode)
+    assertEquals(KeepAliveMode.Standby, app.graph.keepAlive.appliedMode)
+
+    standbyHold.close()
+  }
+
+  @Test
+  fun unknownActionReconcilesInsteadOfKillingTheForegroundService() {
+    val service = createService()
+    val shadowService = Shadows.shadowOf(service)
+    val wakeLock = ShadowPowerManager.getLatestWakeLock()
+    val activeHold = app.graph.keepAlive.acquire("chats working")
+    service.onStartCommand(Intent(app, AgentService::class.java).setAction(AgentService.ACTION_BUSY), 0, 1)
+    assertTrue(AgentService.foreground)
+    assertTrue(wakeLock.isHeld)
+
+    service.onStartCommand(Intent(app, AgentService::class.java).setAction("app.oopbot.action.BOGUS"), 0, 2)
+
+    assertFalse(shadowService.isStoppedBySelf)
+    assertTrue(AgentService.foreground)
+    assertTrue(wakeLock.isHeld)
+    assertEquals(KeepAliveMode.Active, app.graph.keepAlive.appliedMode)
+
+    activeHold.close()
+  }
 }
