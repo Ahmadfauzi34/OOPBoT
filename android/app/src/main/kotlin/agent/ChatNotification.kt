@@ -1,10 +1,10 @@
 package app.oopbot.agent
 
-import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.app.NotificationCompat
 import app.oopbot.R
 import app.oopbot.core.model.ChatLocation
 import app.oopbot.core.model.FolderDisplay
@@ -70,16 +70,22 @@ internal object ChatNotification {
 
   /**
    * A notification on [channel] about [process], with its project, named as the sidebar names it with [names], and its
-   * model under the title, that opens the chat when tapped and then goes away.
+   * model under the title, that opens the chat when tapped and then goes away. [NotificationCompat] because reposts
+   * under a new tag need its `setSilent`, which the platform builder doesn't have.
    */
-  fun builder(context: Context, channel: String, process: AgentProcess, names: FolderDisplay): Notification.Builder {
+  fun builder(
+    context: Context,
+    channel: String,
+    process: AgentProcess,
+    names: FolderDisplay,
+  ): NotificationCompat.Builder {
     val project = names.name(process.cwd)
     val model = process.timeline.state.value.model?.optString("id")?.takeIf { it.isNotBlank() }
     val open = AppEntry.mainActivityIntent(context)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .setData(Uri.parse(chatData(tag(process))))
     process.sessionFile.value?.let { open.putExtra(EXTRA_CWD, process.cwd).putExtra(EXTRA_SESSION, it) }
-    return Notification.Builder(context, channel)
+    return NotificationCompat.Builder(context, channel)
       .setSmallIcon(R.drawable.ic_launcher_foreground)
       .setSubText(listOfNotNull(project, model).joinToString(context.getString(R.string.separator_dot)))
       .setContentIntent(

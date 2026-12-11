@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import androidx.core.app.NotificationCompat
 import app.oopbot.R
 import app.oopbot.core.model.FolderDisplay
 import app.oopbot.core.model.InboxReason
@@ -111,7 +112,7 @@ internal class TurnNotifications(
     return ChatNotification.builder(context, CHANNEL, process, names())
       .setContentTitle(ChatNotification.title(context, process, outcome))
       .setContentText(text)
-      .setStyle(Notification.BigTextStyle().bigText(text))
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text))
       // onlyAlertOnce quiets a repost under the same tag; a repost under the session file's new tag is a new
       // notification to Android, so silence is what keeps it from alerting a second time.
       .setOnlyAlertOnce(!alertAgain)
