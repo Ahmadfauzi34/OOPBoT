@@ -65,10 +65,10 @@ private fun editFigure(failed: Boolean, details: JSONObject?): StepFigure.Lines?
 private fun diffLines(diff: String): StepFigure.Lines {
   var added = 0
   var removed = 0
-  for (line in diff.lineSequence()) {
+  for ((index, line) in diff.lineSequence().withIndex()) {
     when {
-      // A plain unified diff's file headers are not changed lines.
-      line.startsWith("+++") || line.startsWith("---") -> Unit
+      // A plain unified diff's file headers, its first two lines, are not changed lines.
+      index < 2 && (line.startsWith("+++") || line.startsWith("---")) -> Unit
 
       line.firstOrNull() == '+' -> added++
 

@@ -64,8 +64,8 @@ class StepFigureTest {
 
   @Test
   fun anEditDiffsFileHeadersAreNotCounted() {
-    val diff = "--- a/x\n+++ b/x\n- old\n+ new"
-    assertEquals(StepFigure.Lines(1, 1), figure("edit", details = JSONObject().put("diff", diff)))
+    val diff = "--- a/x\n+++ b/x\n- old\n+ new\n++foo\n--foo"
+    assertEquals(StepFigure.Lines(2, 2), figure("edit", details = JSONObject().put("diff", diff)))
   }
 
   @Test
