@@ -7,7 +7,9 @@ import org.json.JSONObject
  * The object a streamed JSON text holds so far, read the way the engine's `parseStreamingJson` reads it: an
  * unfinished string keeps what has arrived, while an unfinished key, number or literal is left out, as
  * is a key still waiting for its value. Null when the text does not open an object. The engine's RPC mode
- * drops that parsed form from `toolcall_delta`, so the app rebuilds it from the raw deltas.
+ * drops that parsed form from `toolcall_delta`, so the app rebuilds it from the raw deltas. One divergence:
+ * a complete `true`, `false` or `null` at the text's end is read here, since it cannot grow into another
+ * literal; a number there is still left out. Malformed text keeps what parsed before it.
  */
 internal fun parsePartialJsonObject(text: String): JSONObject? = readPartialJsonObject(text)?.value
 
@@ -142,17 +144,28 @@ private class PartialJsonReader(private val text: String) {
     }
   }
 
-  /** A number, `true`, `false` or `null`; null while it runs to the end of the text, since it may still grow. */
+  /**
+   * A number, `true`, `false` or `null`; null while it may still grow, as a number or partial literal at the text's
+   * end, and for a token outside JSON's number grammar.
+   */
   private fun readScalar(): Any? {
     val start = index
     while (index < text.length && text[index] !in SCALAR_END) index++
-    if (index == text.length) return null
+    val token = text.substring(start, index)
+    if (index == text.length && token !in LITERALS) return null
     // JSONObject rejects NaN and infinities, which a malformed number could parse to.
-    return when (val token = text.substring(start, index)) {
+    return when (token) {
       "true" -> true
+
       "false" -> false
+
       "null" -> JSONObject.NULL
-      else -> token.toLongOrNull() ?: token.toDoubleOrNull()?.takeIf { it.isFinite() }
+
+      else -> if (NUMBER.matches(token)) {
+        token.toLongOrNull() ?: token.toDoubleOrNull()?.takeIf { it.isFinite() }
+      } else {
+        null
+      }
     }
   }
 
@@ -171,6 +184,8 @@ private class PartialJsonReader(private val text: String) {
     const val UNICODE_ESCAPE_LENGTH = 6
     const val WHITESPACE = " \t\r\n"
     const val SCALAR_END = ",}] \t\r\n"
+    val LITERALS = setOf("true", "false", "null")
+    val NUMBER = Regex("""-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?""")
     val ESCAPES = mapOf('n' to '\n', 't' to '\t', 'r' to '\r', 'b' to '\b', 'f' to '\u000C')
   }
 }
