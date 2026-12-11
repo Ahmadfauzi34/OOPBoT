@@ -7,7 +7,11 @@ import org.json.JSONObject
 /** The engine's `get_commands`: extension commands, prompt templates and skills (named `skill:<name>`). */
 internal suspend fun AgentProcess.commands(): List<JSONObject> = call("get_commands").optJSONArray("commands").objects()
 
-/** Summarizes the context; this waits for the summary, which is an LLM call of its own. */
+/**
+ * Summarizes the context; this waits for the summary, which is an LLM call of its own. Without a deadline, like
+ * [fork]: a watchdog would kill a compaction legitimately waiting on an extension handler or a slow model, so the
+ * only thing that ends the wait early is the connection closing.
+ */
 internal suspend fun AgentProcess.compact(instructions: String) {
   val params = JSONObject()
   if (instructions.isNotBlank()) params.put("customInstructions", instructions)
