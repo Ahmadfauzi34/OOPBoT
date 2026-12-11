@@ -11,7 +11,7 @@ import org.junit.Test
  * detekt's `LargeClass` threshold: a mutated source must not change a stored model, args, or details.
  */
 class ChatTimelineDeepCopyTest {
-  private var now = 1_000L
+  private val now = 1_000L
   private val timeline = ChatTimeline { now }
 
   private val items get() = timeline.state.value.items
