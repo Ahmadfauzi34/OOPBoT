@@ -39,20 +39,6 @@
   "import_aliases": [],
   "suppress_findings": [
     {
-      "analyzer": "topo.orphan",
-      "file_pattern": "android/app/src/debug/kotlin/core/platform/TermuxBuild.kt",
-      "rule_type": "unreferenced_file",
-      "reason": "Build-variant constants object; src/debug and src/release define the same app.oopbot.core.platform.TermuxBuild symbol, so the static graph leaves every import unresolved as kotlin_ambiguous and fan_in reads 0 despite 9+ live Kotlin importers. Known graph limitation, not dead code.",
-      "added_by": "agent"
-    },
-    {
-      "analyzer": "topo.orphan",
-      "file_pattern": "android/app/src/release/kotlin/core/platform/TermuxBuild.kt",
-      "rule_type": "unreferenced_file",
-      "reason": "Build-variant constants object; src/debug and src/release define the same app.oopbot.core.platform.TermuxBuild symbol, so the static graph leaves every import unresolved as kotlin_ambiguous and fan_in reads 0 despite 9+ live Kotlin importers. Known graph limitation, not dead code.",
-      "added_by": "agent"
-    },
-    {
       "analyzer": "topo.test_reachability",
       "file_pattern": "android/app/src/main/kotlin/host/OopbotBridge.kt",
       "rule_type": "high_influence_without_test_path",
