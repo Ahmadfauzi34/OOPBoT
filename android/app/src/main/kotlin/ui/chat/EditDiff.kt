@@ -42,8 +42,13 @@ internal fun EditDiff(edits: List<Pair<String, String>>, language: String?) {
         }
         val removed = rememberHighlightedCode(oldText, language)
         val added = rememberHighlightedCode(newText, language)
-        removed.splitLines().forEach { DiffLine("- ", it, colors.destructive.copy(alpha = 0.16f)) }
-        added.splitLines().forEach { DiffLine("+ ", it, colors.dotSuccess.copy(alpha = 0.16f)) }
+        // An empty side shows nothing: a write's content is all added, a deletion all removed.
+        if (oldText.isNotEmpty()) {
+          removed.splitLines().forEach { DiffLine("- ", it, colors.destructive.copy(alpha = 0.16f)) }
+        }
+        if (newText.isNotEmpty()) {
+          added.splitLines().forEach { DiffLine("+ ", it, colors.dotSuccess.copy(alpha = 0.16f)) }
+        }
       }
     }
   }

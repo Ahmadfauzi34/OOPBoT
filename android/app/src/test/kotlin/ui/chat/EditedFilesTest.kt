@@ -212,6 +212,31 @@ class EditedFilesTest {
     assertEquals(emptyList<EditedFile>(), editedFiles(timeline.state.value.items))
   }
 
+  @Test
+  fun diffPairsComeFromTheEditAndWriteArguments() {
+    val edit = tool("edit", "a.kt").copy(
+      args = JSONObject().put("path", "a.kt")
+        .put("edits", JSONArray().put(JSONObject().put("oldText", "lama").put("newText", "baru"))),
+    )
+    val write = tool("write", "b.kt").copy(
+      args = JSONObject().put("path", "b.kt").put("content", "isi\nfile"),
+    )
+    val files = editedFiles(listOf(edit, write))
+    assertEquals(listOf("lama" to "baru"), files.single { it.path == "a.kt" }.diff)
+    assertEquals(listOf("" to "isi\nfile"), files.single { it.path == "b.kt" }.diff)
+  }
+
+  @Test
+  fun capDiffCutsAcrossPairsAndCountsWhatItHid() {
+    val diff = listOf("a\nb" to "c", "" to "d\ne\nf")
+    val (shown, hidden) = capDiff(diff, maxLines = 4)
+    assertEquals(listOf("a\nb" to "c", "" to "d"), shown)
+    assertEquals(2, hidden)
+    val (all, none) = capDiff(diff, maxLines = 300)
+    assertEquals(diff, all)
+    assertEquals(0, none)
+  }
+
   // The default fixture is a finished call, so hadResult defaults to true: only withResult sets it, and a finished
   // call went through withResult.
   private fun tool(
