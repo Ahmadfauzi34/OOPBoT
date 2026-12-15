@@ -237,6 +237,21 @@ class EditedFilesTest {
     assertEquals(0, none)
   }
 
+  @Test
+  fun capDiffCountsTrailingBlankLinesButNotTheFinalTerminator() {
+    // One trailing newline ends the last line; the ones before it are blank lines and stay.
+    val (shown, hidden) = capDiff(listOf("" to "a\n\n\n"), maxLines = 300)
+    assertEquals(listOf("" to "a\n\n"), shown)
+    assertEquals(0, hidden)
+    val (crlf, crlfHidden) = capDiff(listOf("" to "a\r\nb\r\n"), maxLines = 300)
+    assertEquals(listOf("" to "a\nb"), crlf)
+    assertEquals(0, crlfHidden)
+    // The blank lines are real lines against the cap, and hiding them is counted.
+    val (capped, cappedHidden) = capDiff(listOf("" to "a\n\n\n"), maxLines = 2)
+    assertEquals(listOf("" to "a\n"), capped)
+    assertEquals(1, cappedHidden)
+  }
+
   // The default fixture is a finished call, so hadResult defaults to true: only withResult sets it, and a finished
   // call went through withResult.
   private fun tool(

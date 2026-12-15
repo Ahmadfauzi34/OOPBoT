@@ -205,8 +205,8 @@ internal fun capDiff(diff: List<Pair<String, String>>, maxLines: Int): Pair<List
   var budget = maxLines
   var hidden = 0
   val shown = diff.mapNotNull { (oldText, newText) ->
-    val oldLines = if (oldText.isEmpty()) emptyList() else oldText.trimEnd('\n').lines()
-    val newLines = if (newText.isEmpty()) emptyList() else newText.trimEnd('\n').lines()
+    val oldLines = diffLines(oldText)
+    val newLines = diffLines(newText)
     val keptOld = oldLines.take(budget.coerceAtLeast(0))
     budget -= keptOld.size
     val keptNew = newLines.take(budget.coerceAtLeast(0))
@@ -219,6 +219,17 @@ internal fun capDiff(diff: List<Pair<String, String>>, maxLines: Int): Pair<List
     }
   }
   return shown to hidden
+}
+
+/**
+ * [text]'s lines for the cap: exactly one trailing line terminator is dropped — it ends the last line rather
+ * than starting a new one — while further trailing newlines are blank lines of their own and stay counted.
+ */
+private fun diffLines(text: String): List<String> = when {
+  text.isEmpty() -> emptyList()
+  text.endsWith("\r\n") -> text.dropLast(2).lines()
+  text.endsWith('\n') || text.endsWith('\r') -> text.dropLast(1).lines()
+  else -> text.lines()
 }
 
 /** An edit's lines added and removed, green and red like the chat row's figure; nothing when it reported none. */
