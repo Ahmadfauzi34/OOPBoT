@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.29] - 2026-12-15
+
+### Added
+- **Changes sheet expandable diff (#102):** each edited file in the Changes sheet gets a chevron (`>` / `^`) that expands that edit's diff in place and collapses it again; tapping the path still opens the tool call. Large writes are capped at 300 shown lines with the rest counted in a note. Trailing blank lines and CRLF endings are counted exactly, and a file of one blank line shows as one blank line.
+
+### Changed
+- **PLW calibration pruned (#101):** stale TermuxBuild suppressions removed.
+
 ## [0.5.28] - 2026-12-11
 
 ### Changed
