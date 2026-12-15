@@ -140,7 +140,7 @@ private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
         overflow = TextOverflow.Ellipsis,
       )
       EditFigureText(file.figure)
-      if (file.diff.any { (oldText, newText) -> oldText.isNotEmpty() || newText.isNotEmpty() }) {
+      if (file.diff.any { (oldText, newText) -> oldText != null || newText != null }) {
         DiffChevron(expanded) { expanded = !expanded }
       }
     }
@@ -201,7 +201,7 @@ private fun ExpandedDiff(file: EditedFile) {
  * [diff] cut to at most [maxLines] lines across its pairs, removed side first within a pair, and how many lines
  * were left out. A side cut to nothing drops out of its pair; a pair cut to nothing drops out of the list.
  */
-internal fun capDiff(diff: List<Pair<String, String>>, maxLines: Int): Pair<List<Pair<String, String>>, Int> {
+internal fun capDiff(diff: List<Pair<String?, String?>>, maxLines: Int): Pair<List<Pair<String?, String?>>, Int> {
   var budget = maxLines
   var hidden = 0
   val shown = diff.mapNotNull { (oldText, newText) ->
@@ -212,11 +212,10 @@ internal fun capDiff(diff: List<Pair<String, String>>, maxLines: Int): Pair<List
     val keptNew = newLines.take(budget.coerceAtLeast(0))
     budget -= keptNew.size
     hidden += (oldLines.size - keptOld.size) + (newLines.size - keptNew.size)
-    if (keptOld.isEmpty() && keptNew.isEmpty()) {
-      null
-    } else {
-      keptOld.joinToString("\n") to keptNew.joinToString("\n")
-    }
+    // A side cut to nothing — or absent to begin with — stays absent; a kept blank line joins to "" and shows.
+    val shownOld = keptOld.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    val shownNew = keptNew.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    if (shownOld == null && shownNew == null) null else shownOld to shownNew
   }
   return shown to hidden
 }
@@ -225,8 +224,8 @@ internal fun capDiff(diff: List<Pair<String, String>>, maxLines: Int): Pair<List
  * [text]'s lines for the cap: exactly one trailing line terminator is dropped — it ends the last line rather
  * than starting a new one — while further trailing newlines are blank lines of their own and stay counted.
  */
-private fun diffLines(text: String): List<String> = when {
-  text.isEmpty() -> emptyList()
+private fun diffLines(text: String?): List<String> = when {
+  text == null -> emptyList()
   text.endsWith("\r\n") -> text.dropLast(2).lines()
   text.endsWith('\n') || text.endsWith('\r') -> text.dropLast(1).lines()
   else -> text.lines()

@@ -243,7 +243,8 @@ internal fun TimelineItem.ToolCall.cardText(): String {
     "bash" -> listOf(listOfNotNull("$ " + args?.stringOrNull("command").orEmpty(), output).joinToString("\n"))
 
     "edit" -> editPairs(args).map { (oldText, newText) ->
-      (oldText.lines().map { "- $it" } + newText.lines().map { "+ $it" }).joinToString("\n")
+      (oldText.orEmpty().lines().map { "- $it" } + newText.orEmpty().lines().map { "+ $it" })
+        .joinToString("\n")
     } + output
 
     "write" -> listOf(args?.stringOrNull("content"), output)

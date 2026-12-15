@@ -7,15 +7,15 @@ import app.oopbot.agent.ToolStatus
 
 /**
  * One file the agent changed, as its latest finished edit or write call in this chat shows it. [diff] is that call's
- * `(oldText, newText)` pairs — a write's whole content as one added side — for the sheet's expandable diff; empty
- * when the call's arguments carried none.
+ * `(oldText, newText)` pairs — a write's whole content as one added side, the absent side null — for the sheet's
+ * expandable diff; empty when the call's arguments carried none.
  */
 @Immutable
 internal data class EditedFile(
   val key: String,
   val path: String,
   val figure: StepFigure?,
-  val diff: List<Pair<String, String>> = emptyList(),
+  val diff: List<Pair<String?, String?>> = emptyList(),
 )
 
 /** The tools that change a file, by the UI name the engine's RPC layer sends the app. */
@@ -46,9 +46,12 @@ internal fun editedFiles(items: List<TimelineItem>): List<EditedFile> = items.as
   }
   .distinctBy { it.path }
 
-/** [call]'s diff pairs: an edit's replacements, or a write's content as the added side of one pair. */
-private fun callDiff(call: TimelineItem.ToolCall): List<Pair<String, String>> = when (call.toolName) {
+/**
+ * [call]'s diff pairs: an edit's replacements, or a write's content as the added side of one pair. An empty
+ * side becomes absent (null), so a side that remains — even one blank line, `"\n"` — is a side that shows.
+ */
+private fun callDiff(call: TimelineItem.ToolCall): List<Pair<String?, String?>> = when (call.toolName) {
   "edit" -> editPairs(call.args)
-  "write" -> call.args?.stringOrNull("content")?.let { listOf("" to it) }.orEmpty()
+  "write" -> call.args?.stringOrNull("content")?.let { listOf(null to it.ifEmpty { null }) }.orEmpty()
   else -> emptyList()
 }
