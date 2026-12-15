@@ -140,22 +140,8 @@ private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
         overflow = TextOverflow.Ellipsis,
       )
       EditFigureText(file.figure)
-      if (file.diff.isNotEmpty()) {
-        Box(
-          modifier = Modifier
-            .size(36.dp)
-            .clickable(role = Role.Button) { expanded = !expanded },
-          contentAlignment = Alignment.Center,
-        ) {
-          LucideIcon(
-            icon = if (expanded) R.drawable.ic_lucide_chevron_up else R.drawable.ic_lucide_chevron_right,
-            contentDescription = stringResource(
-              if (expanded) R.string.changes_collapse_diff else R.string.changes_expand_diff,
-            ),
-            size = OopbotTokens.IconSize.md,
-            tint = oopbotColors.foregroundMuted,
-          )
-        }
+      if (file.diff.any { (oldText, newText) -> oldText.isNotEmpty() || newText.isNotEmpty() }) {
+        DiffChevron(expanded) { expanded = !expanded }
       }
     }
     AnimatedVisibility(
@@ -163,24 +149,50 @@ private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
       enter = expandVertically(),
       exit = shrinkVertically(),
     ) {
-      Column(
-        modifier = Modifier.padding(
-          start = OopbotTokens.Spacing.s16,
-          end = OopbotTokens.Spacing.s16,
-          bottom = OopbotTokens.Spacing.s12,
-        ),
-      ) {
-        val (shown, hidden) = remember(file.diff) { capDiff(file.diff, MAX_DIFF_LINES) }
-        EditDiff(shown, fileLanguage(file.path))
-        if (hidden > 0) {
-          Text(
-            text = pluralStringResource(R.plurals.changes_diff_more_lines, hidden, hidden),
-            modifier = Modifier.padding(top = OopbotTokens.Spacing.s8),
-            color = oopbotColors.foregroundMuted,
-            fontSize = OopbotTokens.FontSize.sm,
-          )
-        }
-      }
+      ExpandedDiff(file)
+    }
+  }
+}
+
+/** The row's expand/collapse chevron: right while the diff is hidden, up while it shows. */
+@Composable
+private fun DiffChevron(expanded: Boolean, onToggle: () -> Unit) {
+  Box(
+    modifier = Modifier
+      .size(36.dp)
+      .clickable(role = Role.Button, onClick = onToggle),
+    contentAlignment = Alignment.Center,
+  ) {
+    LucideIcon(
+      icon = if (expanded) R.drawable.ic_lucide_chevron_up else R.drawable.ic_lucide_chevron_right,
+      contentDescription = stringResource(
+        if (expanded) R.string.changes_collapse_diff else R.string.changes_expand_diff,
+      ),
+      size = OopbotTokens.IconSize.md,
+      tint = oopbotColors.foregroundMuted,
+    )
+  }
+}
+
+/** [file]'s diff under its row, capped at [MAX_DIFF_LINES] lines with the rest counted in a note. */
+@Composable
+private fun ExpandedDiff(file: EditedFile) {
+  Column(
+    modifier = Modifier.padding(
+      start = OopbotTokens.Spacing.s16,
+      end = OopbotTokens.Spacing.s16,
+      bottom = OopbotTokens.Spacing.s12,
+    ),
+  ) {
+    val (shown, hidden) = remember(file.diff) { capDiff(file.diff, MAX_DIFF_LINES) }
+    EditDiff(shown, fileLanguage(file.path))
+    if (hidden > 0) {
+      Text(
+        text = pluralStringResource(R.plurals.changes_diff_more_lines, hidden, hidden),
+        modifier = Modifier.padding(top = OopbotTokens.Spacing.s8),
+        color = oopbotColors.foregroundMuted,
+        fontSize = OopbotTokens.FontSize.sm,
+      )
     }
   }
 }
