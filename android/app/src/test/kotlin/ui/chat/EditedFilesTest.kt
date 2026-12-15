@@ -212,6 +212,59 @@ class EditedFilesTest {
     assertEquals(emptyList<EditedFile>(), editedFiles(timeline.state.value.items))
   }
 
+  @Test
+  fun diffPairsComeFromTheEditAndWriteArguments() {
+    val edit = tool("edit", "a.kt").copy(
+      args = JSONObject().put("path", "a.kt")
+        .put("edits", JSONArray().put(JSONObject().put("oldText", "lama").put("newText", "baru"))),
+    )
+    val write = tool("write", "b.kt").copy(
+      args = JSONObject().put("path", "b.kt").put("content", "isi\nfile"),
+    )
+    val files = editedFiles(listOf(edit, write))
+    assertEquals(listOf("lama" to "baru"), files.single { it.path == "a.kt" }.diff)
+    assertEquals(listOf(null to "isi\nfile"), files.single { it.path == "b.kt" }.diff)
+  }
+
+  @Test
+  fun capDiffCutsAcrossPairsAndCountsWhatItHid() {
+    val diff = listOf("a\nb" to "c", null to "d\ne\nf")
+    val (shown, hidden) = capDiff(diff, maxLines = 4)
+    assertEquals(listOf("a\nb" to "c", null to "d"), shown)
+    assertEquals(2, hidden)
+    val (all, none) = capDiff(diff, maxLines = 300)
+    assertEquals(diff, all)
+    assertEquals(0, none)
+  }
+
+  @Test
+  fun capDiffCountsTrailingBlankLinesButNotTheFinalTerminator() {
+    // One trailing newline ends the last line; the ones before it are blank lines and stay.
+    val (shown, hidden) = capDiff(listOf(null to "a\n\n\n"), maxLines = 300)
+    assertEquals(listOf(null to "a\n\n"), shown)
+    assertEquals(0, hidden)
+    val (crlf, crlfHidden) = capDiff(listOf(null to "a\r\nb\r\n"), maxLines = 300)
+    assertEquals(listOf(null to "a\nb"), crlf)
+    assertEquals(0, crlfHidden)
+    // The blank lines are real lines against the cap, and hiding them is counted.
+    val (capped, cappedHidden) = capDiff(listOf(null to "a\n\n\n"), maxLines = 2)
+    assertEquals(listOf(null to "a\n"), capped)
+    assertEquals(1, cappedHidden)
+  }
+
+  @Test
+  fun aSingleBlankLineIsASideThatShows() {
+    // Content of exactly one blank line: counted once, and the shown side stays present (""), not absent,
+    // so the expanded diff renders its one empty row instead of an empty box.
+    val write = tool("write", "blank.txt").copy(
+      args = JSONObject().put("path", "blank.txt").put("content", "\n"),
+    )
+    assertEquals(listOf(null to "\n"), editedFiles(listOf(write)).single().diff)
+    val (shown, hidden) = capDiff(listOf(null to "\n"), maxLines = 300)
+    assertEquals(listOf(null to ""), shown)
+    assertEquals(0, hidden)
+  }
+
   // The default fixture is a finished call, so hadResult defaults to true: only withResult sets it, and a finished
   // call went through withResult.
   private fun tool(

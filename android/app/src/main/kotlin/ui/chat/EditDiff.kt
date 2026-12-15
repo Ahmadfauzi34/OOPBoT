@@ -24,10 +24,11 @@ import org.json.JSONObject
 
 /**
  * Removed lines on a destructive tint, added lines on a success tint, one block per replacement. Each side
- * is coloured for [language] as a whole, so strings and comments spanning lines keep their colour.
+ * is coloured for [language] as a whole, so strings and comments spanning lines keep their colour. A null
+ * side is absent — a write has no removed side — while an empty side is one blank line and still shows.
  */
 @Composable
-internal fun EditDiff(edits: List<Pair<String, String>>, language: String?) {
+internal fun EditDiff(edits: List<Pair<String?, String?>>, language: String?) {
   if (edits.isEmpty()) return
   val colors = oopbotColors
   SheetCode(padding = 0.dp) {
@@ -40,10 +41,14 @@ internal fun EditDiff(edits: List<Pair<String, String>>, language: String?) {
             color = colors.border,
           )
         }
-        val removed = rememberHighlightedCode(oldText, language)
-        val added = rememberHighlightedCode(newText, language)
-        removed.splitLines().forEach { DiffLine("- ", it, colors.destructive.copy(alpha = 0.16f)) }
-        added.splitLines().forEach { DiffLine("+ ", it, colors.dotSuccess.copy(alpha = 0.16f)) }
+        if (oldText != null) {
+          val removed = rememberHighlightedCode(oldText, language)
+          removed.splitLines().forEach { DiffLine("- ", it, colors.destructive.copy(alpha = 0.16f)) }
+        }
+        if (newText != null) {
+          val added = rememberHighlightedCode(newText, language)
+          added.splitLines().forEach { DiffLine("+ ", it, colors.dotSuccess.copy(alpha = 0.16f)) }
+        }
       }
     }
   }
@@ -58,9 +63,10 @@ private fun DiffLine(marker: String, line: AnnotatedString, tint: Color) {
 
 /**
  * `(oldText, newText)` pairs of the engine 1.5.0's edit tool arguments: `edits[]`, which some models send as a
- * JSON string or a single object, plus the legacy top-level `oldText`/`newText`.
+ * JSON string or a single object, plus the legacy top-level `oldText`/`newText`. An empty side becomes absent
+ * (null): a pure insertion has no removed side, a pure deletion no added side.
  */
-internal fun editPairs(args: JSONObject?): List<Pair<String, String>> {
+internal fun editPairs(args: JSONObject?): List<Pair<String?, String?>> {
   if (args == null) return emptyList()
   val raw = args.opt("edits")
   // A string that is not a JSON array shows no diff; the tool result says what the engine made of it.
@@ -69,8 +75,10 @@ internal fun editPairs(args: JSONObject?): List<Pair<String, String>> {
     ?: (raw as? String)?.let { runCatching { JSONArray(it) }.getOrNull() }
   val pairs = (0 until (edits?.length() ?: 0)).mapNotNull { index ->
     val edit = edits?.optJSONObject(index)
-    edit?.stringOrNull("oldText")?.let { oldText -> oldText to edit.stringOrNull("newText").orEmpty() }
+    edit?.stringOrNull("oldText")?.let { oldText ->
+      oldText.ifEmpty { null } to edit.stringOrNull("newText").orEmpty().ifEmpty { null }
+    }
   }
   val legacyOld = args.stringOrNull("oldText") ?: return pairs
-  return pairs + (legacyOld to args.stringOrNull("newText").orEmpty())
+  return pairs + (legacyOld.ifEmpty { null } to args.stringOrNull("newText").orEmpty().ifEmpty { null })
 }
