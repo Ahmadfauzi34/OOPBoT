@@ -287,7 +287,7 @@ internal class AgentRegistry<P : ManagedProcess>(
 
   /** Closes the parked chats for [sessionPaths] (for example once they are archived), so none reopens or lingers. */
   fun discardParked(sessionPaths: Collection<String>) {
-    for (path in sessionPaths) parked.remove(ChatKey.session(path))?.let(::closeProcess)
+    for (path in sessionPaths) parked.remove(ChatKey.session(path))?.let { closeProcess(it) }
   }
 
   private suspend fun abortOrEnd(process: P) {
@@ -339,7 +339,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     }
     process.park()
     parked[key] = process
-    if (parked.size > MAX_PARKED) parked.remove(parked.keys.first())?.let(::closeProcess)
+    if (parked.size > MAX_PARKED) parked.remove(parked.keys.first())?.let { closeProcess(it) }
   }
 
   /** Stops tracking [process] without ending it; false when this registry does not hold it. */
@@ -390,7 +390,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     if (current == key || processState.value.containsKey(key)) return
     processState.value = processState.value - current + (key to process)
     // A live chat took over a parked chat's session (the engine's /resume), so that copy's history is stale.
-    parked.remove(key)?.let(::closeProcess)
+    parked.remove(key)?.let { closeProcess(it) }
   }
 
   private fun updateBusy() {
