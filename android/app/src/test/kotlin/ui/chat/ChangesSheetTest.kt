@@ -26,9 +26,10 @@ class ChangesSheetTest {
 
   @Test
   fun chevronExpandsTheDiffInPlaceAndCollapsesItAgain() {
+    // An extension no grammar knows: highlighting stays plain instead of loading the native tree-sitter.
     val file = EditedFile(
       key = "k1",
-      path = "src/Main.kt",
+      path = "src/notes.zzz",
       figure = null,
       diff = listOf("old line" to "new line"),
     )
@@ -38,7 +39,7 @@ class ChangesSheetTest {
       }
     }
 
-    compose.onNodeWithText("src/Main.kt").assertIsDisplayed()
+    compose.onNodeWithText("src/notes.zzz").assertIsDisplayed()
     compose.onNodeWithText("new line").assertDoesNotExist()
 
     compose.onNodeWithContentDescription("Show diff").performClick()
