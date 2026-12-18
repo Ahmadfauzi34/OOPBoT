@@ -124,7 +124,7 @@ internal class AgentRegistry<P : ManagedProcess>(
   private val maxRunning: StateFlow<Int> = MutableStateFlow(DEFAULT_MAX_RUNNING),
   private val idleParkMillis: Flow<Long?> = flowOf(IdleStop.Default.millis),
   private val onWorkEnded: (P) -> Unit = {},
-  private val onProcessClosed: (P) -> Unit = {},
+  onProcessClosed: (P) -> Unit = {},
   private val factory: (cwd: String, sessionPath: String?, options: ProcessLaunchOptions) -> P,
 ) : AgentPoolControl {
   private class Entry(var lastShown: Long) {
