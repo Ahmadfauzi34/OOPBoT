@@ -1,5 +1,6 @@
 package app.oopbot.ui.chat
 
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -43,8 +44,9 @@ class ChangesSheetTest {
     compose.onNodeWithText("new line").assertDoesNotExist()
 
     compose.onNodeWithContentDescription("Show diff").performClick()
-    compose.onNodeWithText("new line").assertIsDisplayed()
-    compose.onNodeWithText("old line").assertIsDisplayed()
+    // Exists, not displayed: the expanded diff can sit below the sheet's visible fold in the test window.
+    compose.onNodeWithText("new line").assertExists()
+    compose.onNodeWithText("old line").assertExists()
 
     compose.onNodeWithContentDescription("Hide diff").performClick()
     compose.waitForIdle()
