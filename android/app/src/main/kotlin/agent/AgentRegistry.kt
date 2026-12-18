@@ -124,6 +124,7 @@ internal class AgentRegistry<P : ManagedProcess>(
   private val maxRunning: StateFlow<Int> = MutableStateFlow(DEFAULT_MAX_RUNNING),
   private val idleParkMillis: Flow<Long?> = flowOf(IdleStop.Default.millis),
   private val onWorkEnded: (P) -> Unit = {},
+  onProcessClosed: (P) -> Unit = {},
   private val factory: (cwd: String, sessionPath: String?, options: ProcessLaunchOptions) -> P,
 ) : AgentPoolControl {
   private class Entry(var lastShown: Long) {
@@ -286,7 +287,7 @@ internal class AgentRegistry<P : ManagedProcess>(
 
   /** Closes the parked chats for [sessionPaths] (for example once they are archived), so none reopens or lingers. */
   fun discardParked(sessionPaths: Collection<String>) {
-    for (path in sessionPaths) parked.remove(ChatKey.session(path))?.close()
+    for (path in sessionPaths) parked.remove(ChatKey.session(path))?.let { closeProcess(it) }
   }
 
   private suspend fun abortOrEnd(process: P) {
@@ -318,7 +319,13 @@ internal class AgentRegistry<P : ManagedProcess>(
   }
 
   private fun remove(process: P) {
-    if (detach(process)) process.close()
+    if (detach(process)) closeProcess(process)
+  }
+
+  /** Closes a process for good and tells [onProcessClosed], so holders keyed by it can let go. */
+  private val closeProcess: (P) -> Unit = { process ->
+    process.close()
+    onProcessClosed(process)
   }
 
   /** Ends [process]'s engine and keeps the chat for [open]; a chat without its own session file has nothing to keep. */
@@ -327,12 +334,12 @@ internal class AgentRegistry<P : ManagedProcess>(
     if (!detach(process)) return
     val path = process.sessionFile.value
     if (key == null || path == null || key != ChatKey.session(path)) {
-      process.close()
+      closeProcess(process)
       return
     }
     process.park()
     parked[key] = process
-    if (parked.size > MAX_PARKED) parked.remove(parked.keys.first())?.close()
+    if (parked.size > MAX_PARKED) parked.remove(parked.keys.first())?.let { closeProcess(it) }
   }
 
   /** Stops tracking [process] without ending it; false when this registry does not hold it. */
@@ -383,7 +390,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     if (current == key || processState.value.containsKey(key)) return
     processState.value = processState.value - current + (key to process)
     // A live chat took over a parked chat's session (the engine's /resume), so that copy's history is stale.
-    parked.remove(key)?.close()
+    parked.remove(key)?.let { closeProcess(it) }
   }
 
   private fun updateBusy() {

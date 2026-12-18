@@ -143,6 +143,7 @@ internal class AppGraph(
       scope,
       maxRunning = preferences.maxRunningChats,
       idleParkMillis = preferences.idleStop.map { it.millis },
+      onProcessClosed = turnNotifications::processClosed,
       onWorkEnded = { process ->
         turnNotifications.workEnded(process)
         // The engine saves the run's messages a moment before the session list hears of them.
