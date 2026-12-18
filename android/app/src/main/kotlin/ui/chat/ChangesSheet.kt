@@ -53,7 +53,7 @@ internal const val MAX_DIFF_LINES = 300
 @Composable
 internal fun ChangesSheet(files: List<EditedFile>, onOpenTool: (key: String) -> Unit, onDismiss: () -> Unit) {
   OopbotSheet(onDismissRequest = onDismiss, maxHeightFraction = SHEET_MAX_HEIGHT) { dismiss ->
-    LaunchedEffect(files.isEmpty()) { if (files.isEmpty()) dismiss {} }
+    LaunchedEffect(files.isEmpty()) { if (sheetTargetGone(ChatSheet.Changes, files.isNotEmpty())) dismiss {} }
     SheetHeader(files.size)
     LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
       items(files, key = { it.key }, contentType = { "editedFile" }) { file ->

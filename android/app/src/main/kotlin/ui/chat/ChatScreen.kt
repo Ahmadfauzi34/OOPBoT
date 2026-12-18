@@ -419,6 +419,18 @@ private fun ChatSheets(
   val dismiss = { onSheet(null) }
   // The same list the composer tab counts, memoized the same way, so the sheet never recomputes it per frame.
   val edited = remember(timeline.items) { editedFiles(timeline.items) }
+  val widgets by process.extensionWidgets.collectAsStateWithLifecycle()
+  // A Tool/Widget sheet whose target vanished under it — reseeded row, cleared widget, engine restart —
+  // closes instead of rendering blank; sheetTargetGone is the whole rule, tested as a matrix.
+  val targetPresent = when (sheet) {
+    is ChatSheet.Tool -> timeline.items.any { it.key == sheet.key }
+    is ChatSheet.Widget -> widgets.containsKey(sheet.key)
+    else -> true
+  }
+  if (sheetTargetGone(sheet, targetPresent)) {
+    LaunchedEffect(sheet) { dismiss() }
+    return
+  }
   when (sheet) {
     is ChatSheet.Model -> ModelSheet(
       controller,
@@ -432,9 +444,6 @@ private fun ChatSheets(
       val item = timeline.items.firstOrNull { it.key == sheet.key }
       if (item != null) {
         ToolCallSheet(item, process.timeline::streamingArguments, onDismiss = dismiss)
-      } else {
-        // The row the tap came from is gone — reseeded under it — so close instead of a blank sheet.
-        LaunchedEffect(Unit) { dismiss() }
       }
     }
 
@@ -443,14 +452,9 @@ private fun ChatSheets(
     is ChatSheet.Fork -> ForkSheet(sheet.messages, onDismiss = dismiss) { controller.builtins.fork(it) }
 
     is ChatSheet.Widget -> {
-      val widgets by process.extensionWidgets.collectAsStateWithLifecycle()
       val widget = widgets[sheet.key]
       if (widget != null) {
         WidgetSheet(KeyedWidget(sheet.key, widget), controller.view.widgetTabs, onDismiss = dismiss)
-      } else {
-        // The widget the tap came from is gone — cleared by its extension
-        // or reseeded under it — so close instead of a blank sheet.
-        LaunchedEffect(Unit) { dismiss() }
       }
     }
 
