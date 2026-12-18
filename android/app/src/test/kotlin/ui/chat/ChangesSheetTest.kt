@@ -43,18 +43,18 @@ class ChangesSheetTest {
     }
 
     compose.onNodeWithText("src/notes.zzz").assertIsDisplayed()
-    compose.onNodeWithText("new line").assertDoesNotExist()
+    compose.onNodeWithText("new line", substring = true).assertDoesNotExist()
 
     compose.onNodeWithContentDescription("Show diff").performClick()
-    // Exists, not displayed: the expanded diff can sit below the sheet's visible fold in the test window,
+    // Diff lines render with a "+ "/"- " marker, so text matching is by substring. Exists, not displayed: the expanded diff can sit below the sheet's visible fold in the test window,
     // and AnimatedVisibility composes it over frames, so wait for the nodes rather than sampling once.
     compose.waitUntil(timeoutMillis = 5_000) {
-      compose.onAllNodesWithText("new line").fetchSemanticsNodes().isNotEmpty()
+      compose.onAllNodesWithText("new line", substring = true).fetchSemanticsNodes().isNotEmpty()
     }
-    compose.onNodeWithText("old line").assertExists()
+    compose.onNodeWithText("old line", substring = true).assertExists()
 
     compose.onNodeWithContentDescription("Hide diff").performClick()
     compose.waitForIdle()
-    compose.onNodeWithText("new line").assertDoesNotExist()
+    compose.onNodeWithText("new line", substring = true).assertDoesNotExist()
   }
 }
