@@ -5,7 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import app.oopbot.ui.theme.AppTheme
+import app.oopbot.core.model.AppTheme
 import app.oopbot.ui.theme.OopbotTheme
 import org.junit.Rule
 import org.junit.Test
