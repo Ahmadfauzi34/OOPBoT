@@ -1,6 +1,5 @@
 package app.oopbot.ui.chat
 
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -18,6 +17,8 @@ import org.robolectric.annotation.GraphicsMode
  * E3 layer-2 spike: the leaf Changes sheet under Robolectric. One expand/collapse case is the harness
  * falsifier — it proves resources, the modal sheet and AnimatedVisibility all run in a JVM test; the
  * assertions are on callbacks and text nodes, never on the sheet having vanished or on animation frames.
+ * Boundary: the file's extension is one no grammar knows, so diff highlighting stays plain — the native
+ * tree-sitter path is outside what a JVM test can load, and this harness does not cover it.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
