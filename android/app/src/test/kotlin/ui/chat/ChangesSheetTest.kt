@@ -10,8 +10,10 @@ import app.oopbot.core.model.AppTheme
 import app.oopbot.ui.theme.OopbotTheme
 import org.junit.Rule
 import org.junit.Test
+import android.app.Application
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
@@ -23,6 +25,8 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+// Plain Application: the real one starts background work (ModelStore -> OpenClProbe native load) a JVM test cannot host.
+@Config(application = Application::class)
 class ChangesSheetTest {
   @get:Rule
   val compose = createComposeRule()
