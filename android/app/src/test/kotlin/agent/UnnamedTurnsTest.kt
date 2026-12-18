@@ -2,6 +2,7 @@ package app.oopbot.agent
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -13,7 +14,7 @@ import org.junit.Test
 class UnnamedTurnsTest {
   @Test
   fun droppingAClosedProcessRemovesTheTurnAndCancelsTheWait() = runTest {
-    val turns = UnnamedTurns<String, String>(backgroundScope)
+    val turns = UnnamedTurns<String, String>(TestScope(testScheduler))
     val sessionFile = MutableStateFlow<String?>(null)
     val named = mutableListOf<String>()
     turns.hold("chat", sessionFile, "turn") { named += it }
@@ -28,7 +29,7 @@ class UnnamedTurnsTest {
 
   @Test
   fun namingDeliversTheHeldTurnOnce() = runTest {
-    val turns = UnnamedTurns<String, String>(backgroundScope)
+    val turns = UnnamedTurns<String, String>(TestScope(testScheduler))
     val sessionFile = MutableStateFlow<String?>(null)
     val named = mutableListOf<String>()
     turns.hold("chat", sessionFile, "turn") { named += it }
@@ -42,7 +43,7 @@ class UnnamedTurnsTest {
 
   @Test
   fun aLaterEndingReplacesTheHeldTurn() = runTest {
-    val turns = UnnamedTurns<String, String>(backgroundScope)
+    val turns = UnnamedTurns<String, String>(TestScope(testScheduler))
     val sessionFile = MutableStateFlow<String?>(null)
     val named = mutableListOf<String>()
     turns.hold("chat", sessionFile, "first") { named += it }

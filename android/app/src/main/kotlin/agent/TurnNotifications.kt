@@ -30,7 +30,7 @@ internal class TurnNotifications(
   application: Application,
   private val visibility: AppVisibility,
   private val inbox: ChatInbox,
-  private val scope: CoroutineScope,
+  scope: CoroutineScope,
   private val names: () -> FolderDisplay,
 ) {
   private val context: Context = application

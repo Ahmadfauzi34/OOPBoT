@@ -322,8 +322,8 @@ internal class AgentRegistry<P : ManagedProcess>(
     if (detach(process)) closeProcess(process)
   }
 
-  /** Closes [process] for good and tells [onProcessClosed], so holders keyed by it can let go. */
-  private fun closeProcess(process: P) {
+  /** Closes a process for good and tells [onProcessClosed], so holders keyed by it can let go. */
+  private val closeProcess: (P) -> Unit = { process ->
     process.close()
     onProcessClosed(process)
   }
