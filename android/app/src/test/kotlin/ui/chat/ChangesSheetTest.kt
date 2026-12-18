@@ -1,0 +1,52 @@
+package app.oopbot.ui.chat
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.oopbot.ui.theme.AppTheme
+import app.oopbot.ui.theme.OopbotTheme
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * E3 layer-2 spike: the leaf Changes sheet under Robolectric. One expand/collapse case is the harness
+ * falsifier — it proves resources, the modal sheet and AnimatedVisibility all run in a JVM test; the
+ * assertions are on callbacks and text nodes, never on the sheet having vanished or on animation frames.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ChangesSheetTest {
+  @get:Rule
+  val compose = createComposeRule()
+
+  @Test
+  fun chevronExpandsTheDiffInPlaceAndCollapsesItAgain() {
+    val file = EditedFile(
+      key = "k1",
+      path = "src/Main.kt",
+      figure = null,
+      diff = listOf("old line" to "new line"),
+    )
+    compose.setContent {
+      OopbotTheme(AppTheme.Stone) {
+        ChangesSheet(files = listOf(file), onOpenTool = {}, onDismiss = {})
+      }
+    }
+
+    compose.onNodeWithText("src/Main.kt").assertIsDisplayed()
+    compose.onNodeWithText("new line").assertDoesNotExist()
+
+    compose.onNodeWithContentDescription("Show diff").performClick()
+    compose.onNodeWithText("new line").assertIsDisplayed()
+    compose.onNodeWithText("old line").assertIsDisplayed()
+
+    compose.onNodeWithContentDescription("Hide diff").performClick()
+    compose.waitForIdle()
+    compose.onNodeWithText("new line").assertDoesNotExist()
+  }
+}

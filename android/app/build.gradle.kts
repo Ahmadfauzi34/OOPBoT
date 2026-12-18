@@ -516,6 +516,8 @@ android {
   // Production classes log through android.util.Log, whose JVM stub otherwise throws in unit tests.
   testOptions {
     unitTests.isReturnDefaultValues = true
+    // Compose UI tests under Robolectric read real resources (strings, drawables).
+    unitTests.isIncludeAndroidResources = true
     unitTests.all { test ->
       providers.systemProperty("robolectric.dependency.repo.url").orNull?.let { url ->
         test.systemProperty("robolectric.dependency.repo.url", url)
@@ -616,6 +618,8 @@ dependencies {
   //noinspection GradleDependency
   implementation("io.github.sagernet:libghostty-android-compose:0.1.0-alpha02")
   testImplementation("androidx.test:core:1.7.0")
+  // Compose harness spike (E3 layer 2): leaf-sheet UI tests under Robolectric, version from the BOM.
+  testImplementation("androidx.compose.ui:ui-test-junit4")
   testImplementation("junit:junit:4.13.2")
   testImplementation("org.json:json:20260814")
   // Real Android SQLiteOpenHelper + FTS4 verification on API 29 and 35 without an emulator.
