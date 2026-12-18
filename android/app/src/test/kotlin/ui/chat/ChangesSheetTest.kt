@@ -3,6 +3,7 @@ package app.oopbot.ui.chat
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.oopbot.core.model.AppTheme
@@ -45,8 +46,11 @@ class ChangesSheetTest {
     compose.onNodeWithText("new line").assertDoesNotExist()
 
     compose.onNodeWithContentDescription("Show diff").performClick()
-    // Exists, not displayed: the expanded diff can sit below the sheet's visible fold in the test window.
-    compose.onNodeWithText("new line").assertExists()
+    // Exists, not displayed: the expanded diff can sit below the sheet's visible fold in the test window,
+    // and AnimatedVisibility composes it over frames, so wait for the nodes rather than sampling once.
+    compose.waitUntil(timeoutMillis = 5_000) {
+      compose.onAllNodesWithText("new line").fetchSemanticsNodes().isNotEmpty()
+    }
     compose.onNodeWithText("old line").assertExists()
 
     compose.onNodeWithContentDescription("Hide diff").performClick()
