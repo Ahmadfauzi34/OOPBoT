@@ -620,6 +620,8 @@ dependencies {
   testImplementation("androidx.test:core:1.7.0")
   // Compose harness spike (E3 layer 2): leaf-sheet UI tests under Robolectric, version from the BOM.
   testImplementation("androidx.compose.ui:ui-test-junit4")
+  // Declares ComponentActivity in the debug manifest so createComposeRule can launch it under Robolectric.
+  debugImplementation("androidx.compose.ui:ui-test-manifest")
   testImplementation("junit:junit:4.13.2")
   testImplementation("org.json:json:20260814")
   // Real Android SQLiteOpenHelper + FTS4 verification on API 29 and 35 without an emulator.
