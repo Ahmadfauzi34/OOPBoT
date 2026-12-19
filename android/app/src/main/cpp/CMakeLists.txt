@@ -23,6 +23,7 @@ set(GRAMMAR_DIRS
   dart/src
   dockerfile/src
   go/src
+  html/src
   ini/src
   java/src
   javascript/src
@@ -40,6 +41,18 @@ set(GRAMMAR_DIRS
   typescript/tsx/src
   typescript/typescript/src
   xml/xml/src
+  cmake/src
+  diff/src
+  elixir/src
+  graphql/src
+  haskell/src
+  markdown/tree-sitter-markdown/src
+  proto/src
+  scala/src
+  scss/src
+  sql/src
+  vue/src
+  zig/src
   yaml/src
 )
 
