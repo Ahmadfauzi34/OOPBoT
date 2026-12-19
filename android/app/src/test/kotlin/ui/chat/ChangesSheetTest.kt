@@ -4,11 +4,12 @@ import android.app.Application
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performLongClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import app.oopbot.core.model.AppTheme
 import app.oopbot.ui.theme.OopbotTheme
@@ -81,7 +82,7 @@ class ChangesSheetTest {
       compose.onAllNodesWithText("new line", substring = true).fetchSemanticsNodes().isNotEmpty()
     }
     assertEquals(0, opened)
-    compose.onNodeWithText("src/notes.zzz").performLongClick()
+    compose.onNodeWithText("src/notes.zzz").performTouchInput { longClick() }
     assertEquals(1, opened)
   }
 }

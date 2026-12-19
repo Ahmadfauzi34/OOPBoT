@@ -132,6 +132,7 @@ private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
           role = Role.Button,
           onClick = { if (hasDiff) expanded = !expanded else onClick() },
           onLongClick = onClick,
+          onLongClickLabel = stringResource(R.string.changes_open_tool),
         )
         .padding(
           start = OopbotTokens.Spacing.s16,
@@ -151,8 +152,11 @@ private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      Box(Modifier.clickable(role = Role.Button, onClick = onClick)) {
-        EditFigureText(file.figure)
+      val figure = file.figure as? StepFigure.Lines
+      if (figure != null && (figure.added != 0 || figure.removed != 0)) {
+        Box(Modifier.clickable(role = Role.Button, onClick = onClick)) {
+          EditFigureText(file.figure)
+        }
       }
       if (hasDiff) {
         DiffChevron(expanded) { expanded = !expanded }

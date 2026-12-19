@@ -213,6 +213,7 @@
     <string name="changes_collapse_diff">Hide diff</string>
     <string name="changes_diff_expanded">Expanded</string>
     <string name="changes_diff_collapsed">Collapsed</string>
+    <string name="changes_open_tool">Open tool call</string>
     <!-- %1$d is how many diff lines the sheet left out. -->
     <plurals name="changes_diff_more_lines">
         <item quantity="one">… and %1$d more line</item>
