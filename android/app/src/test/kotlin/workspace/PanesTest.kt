@@ -240,7 +240,7 @@ class PanesTest {
 
   private var nextFileId = 1
 
-  private fun file(path: String) = WorkspaceTab.File(FileTab(nextFileId++, WORK, path) { _, _ -> error("not read") })
+  private fun file(path: String) = WorkspaceTab.File(FileTab(nextFileId++, WORK, path) { _, _, _ -> error("not read") })
 
   /** Shows [chat] in [pane] as the shell does: the registry first, then [Panes] records it. */
   private fun Panes<FakeProcess>.show(registry: AgentRegistry<FakeProcess>, pane: Pane, chat: FakeProcess) {

@@ -27,8 +27,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -51,6 +53,7 @@ import app.oopbot.core.model.ExplorerSort
 import app.oopbot.core.model.ExplorerTab
 import app.oopbot.core.model.SortKey
 import app.oopbot.core.model.folderKey
+import app.oopbot.host.FilesRootKind
 import app.oopbot.host.GitCommit
 import app.oopbot.ui.components.HeaderButton
 import app.oopbot.ui.components.LucideIcon
@@ -63,6 +66,7 @@ import app.oopbot.ui.git.TrustPrompt
 import app.oopbot.ui.git.shownExplorerTab
 import app.oopbot.ui.remote.RemoteConnectDialogs
 import app.oopbot.ui.remote.rememberRemoteConnector
+import app.oopbot.ui.settings.copyToClipboard
 import app.oopbot.ui.sidebar.rememberFolderNames
 import app.oopbot.ui.theme.OopbotFonts
 import app.oopbot.ui.theme.OopbotTokens
@@ -89,9 +93,10 @@ internal fun ExplorerPanel(
   cwd: String?,
   isOpen: () -> Boolean,
   selectedPath: String?,
+  selectedKind: FilesRootKind = FilesRootKind.Workspace,
   snackbar: SnackbarStackState,
   onClose: () -> Unit,
-  onOpenFile: (path: String) -> Unit,
+  onOpenFile: (kind: FilesRootKind, path: String) -> Unit,
   onOpenCommit: (GitCommit) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -101,7 +106,11 @@ internal fun ExplorerPanel(
   val trees = ui.explorerTrees
   val repositories = ui.gitWorkspaces
   val folder = cwd?.let(::folderKey)
-  val state = folder?.let { trees[it] }
+  // A remote workspace's engine home is another machine's, so home is offered only for a local one.
+  val remote = folder?.let { rememberFolderNames().isRemote(it) } == true
+  var rootKind by remember(folder) { mutableStateOf(FilesRootKind.Workspace) }
+  val shownKind = if (remote) FilesRootKind.Workspace else rootKind
+  val state = folder?.let { trees[it, shownKind] }
   val repository = folder?.let { repositories[it] }
   val trusted = folder in graph.preferences.trustedRepositories.collectAsStateWithLifecycle().value
   val explorerTabs by graph.preferences.explorerTabs.collectAsStateWithLifecycle()
@@ -132,7 +141,16 @@ internal fun ExplorerPanel(
     }
     when {
       repository == null || shownTab == ExplorerTab.Files ->
-        FilesPane(state, selectedPath, snackbar, onRefresh = { refreshFiles() }, onOpenFile, content)
+        FilesPane(
+          state,
+          selectedPath?.takeIf { selectedKind == shownKind },
+          snackbar,
+          onRefresh = { refreshFiles() },
+          onOpenFile = { path -> onOpenFile(shownKind, path) },
+          onSelectRoot = { rootKind = it },
+          showRootPicker = !remote,
+          modifier = content,
+        )
 
       !trusted -> TrustPrompt(
         onTrust = { graph.preferences.trustRepository(repository.root) },
@@ -196,6 +214,8 @@ private fun FilesPane(
   snackbar: SnackbarStackState,
   onRefresh: () -> Unit,
   onOpenFile: (path: String) -> Unit,
+  onSelectRoot: (FilesRootKind) -> Unit,
+  showRootPicker: Boolean,
   modifier: Modifier,
 ) {
   val graph = LocalContext.current.appGraph
@@ -211,7 +231,12 @@ private fun FilesPane(
     }
   }
   val anyShownExpanded = state != null && !state.restoringScroll && showsExpandedFolder(entries, state.expanded)
+  val context = LocalContext.current
+  val names = rememberFolderNames()
   Column(modifier = modifier) {
+    if (showRootPicker && state != null) {
+      RootPicker(kind = state.kind, onSelect = onSelectRoot)
+    }
     ExplorerToolbar(
       sort = sort,
       showHidden = showHidden,
@@ -219,7 +244,7 @@ private fun FilesPane(
       enabled = state?.directories?.isNotEmpty() == true,
       canCollapseAll = anyShownExpanded,
       onCollapseAll = { state?.collapseAll(showHidden, sort) },
-      onNewFolder = { state?.creatingFolder = true },
+      onNewFolder = { state?.creatingFolderIn = ROOT_FOLDER },
       onRefresh = onRefresh,
     )
     if (state == null) return@Column
@@ -232,7 +257,21 @@ private fun FilesPane(
       selectedPath = selectedPath,
       onToggle = { folder -> scope.launch { report(state.toggle(folder)) } },
       onOpenFile = onOpenFile,
-      onCreateFolder = { name -> scope.launch { report(state.createFolder(name)) } },
+      onNewFolderHere = { entry ->
+        if (entry.isDirectory && entry.path !in state.expanded) {
+          scope.launch { report(state.toggle(entry)) }
+        }
+        state.creatingFolderIn = newFolderParent(entry)
+      },
+      onCopyPath = { entry ->
+        val full = if (state.kind == FilesRootKind.Home) {
+          "~/" + entry.path
+        } else {
+          names.absolutePath(state.root, entry.path)
+        }
+        copyToClipboard(context, entry.name, full)
+      },
+      onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
       onRetry = { scope.launch { state.refresh() } },
       modifier = Modifier.weight(1f),
     )
@@ -351,6 +390,48 @@ private fun TabCount(count: Int) {
     textAlign = TextAlign.Center,
     maxLines = 1,
   )
+}
+
+/** The root the Files tree browses: this workspace, or Termux's home. */
+@Composable
+private fun RootPicker(kind: FilesRootKind, onSelect: (FilesRootKind) -> Unit) {
+  val colors = oopbotColors
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = OopbotTokens.Spacing.s12, vertical = OopbotTokens.Spacing.s4)
+      .clip(CircleShape)
+      .background(colors.surface1)
+      .padding(OopbotTokens.Spacing.s4),
+    horizontalArrangement = Arrangement.spacedBy(OopbotTokens.Spacing.s4),
+  ) {
+    for (option in FilesRootKind.entries) {
+      val active = option == kind
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .height(32.dp)
+          .clip(CircleShape)
+          .background(if (active) colors.surface2 else Color.Transparent)
+          .clickable { onSelect(option) }
+          .semantics { selected = active },
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = stringResource(
+            when (option) {
+              FilesRootKind.Workspace -> R.string.files_root_workspace
+              FilesRootKind.Home -> R.string.files_root_home
+            },
+          ),
+          color = if (active) colors.foreground else colors.foregroundMuted,
+          fontSize = OopbotTokens.FontSize.base,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+        )
+      }
+    }
+  }
 }
 
 /**

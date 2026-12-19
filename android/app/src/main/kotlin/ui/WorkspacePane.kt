@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import app.oopbot.agent.AgentProcess
 import app.oopbot.app.appGraph
 import app.oopbot.core.model.Pane
+import app.oopbot.host.FilesRootKind
 import app.oopbot.ui.chat.ChatScreen
 import app.oopbot.ui.chat.ChatViews
 import app.oopbot.ui.chat.rememberPaneChats
@@ -150,9 +151,10 @@ internal fun PaneExplorer(
     cwd = cwd,
     isOpen = isOpen,
     selectedPath = shownFile?.path,
+    selectedKind = shownFile?.kind ?: FilesRootKind.Workspace,
     snackbar = snackbar,
     onClose = onClose,
-    onOpenFile = { path -> cwd?.let { closeOrSwap(graph.files.open(pane, it, path)) } },
+    onOpenFile = { kind, path -> cwd?.let { closeOrSwap(graph.files.open(pane, it, path, kind)) } },
     onOpenCommit = { commit -> cwd?.let { closeOrSwap(graph.commits.open(pane, it, commit)) } },
   )
 }

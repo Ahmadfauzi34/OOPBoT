@@ -36,13 +36,20 @@ internal class FileError(private val reason: HostText, val code: String? = null)
   override val message: String get() = reason.resolve()
 }
 
-/** A workspace's folders as the file explorer lists and adds to them. */
-internal interface WorkspaceFolders {
-  /** The entries of folder [path] in workspace [root], folders first; hidden ones included. */
-  suspend fun list(root: String, path: String): List<FileEntry>
+/**
+ * Which root a files request browses, as the engine's allowlist spells it: the chat's [Workspace], whose
+ * path the client sends, or Termux's [Home], which the engine resolves from its own `$HOME` — the client
+ * sends no path for it, and the engine refuses one.
+ */
+internal enum class FilesRootKind(val wire: String) { Workspace("workspace"), Home("home") }
 
-  /** Creates folder [name] in folder [parent] of workspace [root]; returns its workspace-relative path. */
-  suspend fun createFolder(root: String, parent: String, name: String): String
+/** A root's folders as the file explorer lists and adds to them. [root] is the workspace path, unused for home. */
+internal interface WorkspaceFolders {
+  /** The entries of folder [path] in [root] of [kind], folders first; hidden ones included. */
+  suspend fun list(root: String, kind: FilesRootKind, path: String): List<FileEntry>
+
+  /** Creates folder [name] in folder [parent] of [root] of [kind]; returns its root-relative path. */
+  suspend fun createFolder(root: String, kind: FilesRootKind, parent: String, name: String): String
 }
 
 /**
@@ -58,8 +65,8 @@ internal class FileHost(
 ) : WorkspaceFolders {
   private val host = SharedHost(scope, IDLE_MILLIS, hostClient::openFiles)
 
-  override suspend fun list(root: String, path: String): List<FileEntry> {
-    val reply = request(JSONObject().put("type", LIST).put("root", root).put("path", path), listTimeout(root))
+  override suspend fun list(root: String, kind: FilesRootKind, path: String): List<FileEntry> {
+    val reply = request(message(LIST, root, kind).put("path", path), listTimeout(root, kind))
     return reply.optJSONArray("entries").objects().map {
       FileEntry(
         name = it.optString("name"),
@@ -71,9 +78,15 @@ internal class FileHost(
     }
   }
 
-  suspend fun read(root: String, path: String): FileContent {
-    val timeout = if (isRemote(root)) REMOTE_READ_TIMEOUT_MILLIS else READ_TIMEOUT_MILLIS
-    val reply = request(JSONObject().put("type", READ).put("root", root).put("path", path), timeout)
+  suspend fun read(root: String, path: String): FileContent = read(root, FilesRootKind.Workspace, path)
+
+  suspend fun read(root: String, kind: FilesRootKind, path: String): FileContent {
+    val timeout = if (kind == FilesRootKind.Workspace && isRemote(root)) {
+      REMOTE_READ_TIMEOUT_MILLIS
+    } else {
+      READ_TIMEOUT_MILLIS
+    }
+    val reply = request(message(READ, root, kind).put("path", path), timeout)
     val size = reply.optLong("size")
     return when (reply.optString("kind")) {
       "text" -> FileContent.Text(reply.optString("content"), size)
@@ -83,12 +96,24 @@ internal class FileHost(
     }
   }
 
-  override suspend fun createFolder(root: String, parent: String, name: String): String {
-    val message = JSONObject().put("type", MKDIR).put("root", root).put("path", parent).put("name", name)
-    return request(message, listTimeout(root)).optString("path")
+  override suspend fun createFolder(root: String, kind: FilesRootKind, parent: String, name: String): String {
+    val message = message(MKDIR, root, kind).put("path", parent).put("name", name)
+    return request(message, listTimeout(root, kind)).optString("path")
   }
 
-  private fun listTimeout(root: String) = if (isRemote(root)) REMOTE_LIST_TIMEOUT_MILLIS else LIST_TIMEOUT_MILLIS
+  /**
+   * One request's root fields. Home sends no path — the engine resolves its own `$HOME` — and a remote
+   * workspace refuses home outright: its engine's home is another machine's, not this Termux's.
+   */
+  private fun message(type: String, root: String, kind: FilesRootKind): JSONObject {
+    require(kind == FilesRootKind.Workspace || !isRemote(root)) { "Home isn't available for a remote workspace." }
+    val message = JSONObject().put("type", type).put("rootKind", kind.wire)
+    if (kind == FilesRootKind.Workspace) message.put("root", root)
+    return message
+  }
+
+  private fun listTimeout(root: String, kind: FilesRootKind) =
+    if (kind == FilesRootKind.Workspace && isRemote(root)) REMOTE_LIST_TIMEOUT_MILLIS else LIST_TIMEOUT_MILLIS
 
   private suspend fun request(message: JSONObject, timeoutMillis: Long): JSONObject {
     val reply = host.request(message, timeoutMillis)

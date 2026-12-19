@@ -17,6 +17,7 @@ import app.oopbot.data.ExplorerCache
 import app.oopbot.data.FileTreeSnapshot
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
+import app.oopbot.host.FilesRootKind
 import app.oopbot.host.GitCommit
 import app.oopbot.host.HostRejected
 import app.oopbot.host.WorkspaceFolders
@@ -44,8 +45,13 @@ internal const val NEW_FOLDER_KEY = "/new-folder"
 internal sealed interface ExplorerRow {
   data class Entry(val entry: FileEntry, val depth: Int) : ExplorerRow
 
-  data object NewFolder : ExplorerRow
+  /** The name field of a folder being created in [parent] ([ROOT_FOLDER] at the top), indented to [depth]. */
+  data class NewFolder(val parent: String, val depth: Int) : ExplorerRow
 }
+
+/** Where a new folder goes for [entry]: inside it when it's a folder, else beside it in its parent folder. */
+internal fun newFolderParent(entry: FileEntry): String =
+  if (entry.isDirectory) entry.path else entry.path.substringBeforeLast('/', ROOT_FOLDER)
 
 /**
  * The visible tree, depth first as Paseo's `flattenExplorerTree` builds it: each listed folder's entries in [sort]'s
@@ -110,27 +116,36 @@ internal class ExplorerTrees(
 ) {
   private val trees = HashMap<String, FileExplorerState>()
 
-  operator fun get(root: String): FileExplorerState =
-    trees.getOrPut(root) { FileExplorerState(root, files, cache = cache, scope = scope) }
+  operator fun get(root: String, kind: FilesRootKind = FilesRootKind.Workspace): FileExplorerState =
+    trees.getOrPut(treeKey(root, kind)) { FileExplorerState(root, files, kind, cache = cache, scope = scope) }
 
   companion object {
-    /** Each tree as `[root, expanded folders, top row's path or null, its offset or null]`. */
+    /** The home tree's key, which no workspace folder can spell. */
+    private const val HOME_TREE_KEY = "\u0000home"
+
+    /** A tree's identity: home is one tree whatever workspace shows it, a workspace tree is its folder's. */
+    private fun treeKey(root: String, kind: FilesRootKind): String =
+      if (kind == FilesRootKind.Home) HOME_TREE_KEY else root
+
+    /** Each tree as `[root, root kind, expanded folders, top row's path or null, its offset or null]`. */
     fun saver(files: WorkspaceFolders) = Saver<ExplorerTrees, ArrayList<ArrayList<Any?>>>(
       save = { explorer ->
         explorer.trees.values.mapTo(ArrayList()) { tree ->
           val anchor = tree.scrollAnchor()
-          arrayListOf(tree.root, ArrayList(tree.expanded), anchor?.path, anchor?.offset)
+          arrayListOf(tree.root, tree.kind.name, ArrayList(tree.expanded), anchor?.path, anchor?.offset)
         }
       },
       restore = { saved ->
         ExplorerTrees(files).apply {
           for (tree in saved) {
             val root = tree[0] as String
-            trees[root] = FileExplorerState(
+            val kind = FilesRootKind.entries.firstOrNull { it.name == tree[1] } ?: FilesRootKind.Workspace
+            trees[treeKey(root, kind)] = FileExplorerState(
               root = root,
               files = files,
-              initiallyExpanded = (tree[1] as List<*>).mapTo(HashSet()) { it as String },
-              savedAnchor = (tree[2] as String?)?.let { ScrollAnchor(it, tree[3] as Int) },
+              kind = kind,
+              initiallyExpanded = (tree[2] as List<*>).mapTo(HashSet()) { it as String },
+              savedAnchor = (tree[3] as String?)?.let { ScrollAnchor(it, tree[4] as Int) },
             )
           }
         }
@@ -149,6 +164,7 @@ internal class ExplorerTrees(
 internal class FileExplorerState(
   val root: String,
   private val files: WorkspaceFolders,
+  val kind: FilesRootKind = FilesRootKind.Workspace,
   initiallyExpanded: Set<String> = emptySet(),
   savedAnchor: ScrollAnchor? = null,
   private val cache: ExplorerCache? = null,
@@ -172,14 +188,17 @@ internal class FileExplorerState(
     private set
   private var lastSyncedAt = 0L
 
+  /** The cache snapshot's key: home's own, so it never reads a workspace's snapshot or the reverse. */
+  private val cacheKey: String get() = if (kind == FilesRootKind.Home) "\u0000home" else root
+
   init {
     if (cache != null && scope != null) {
       scope.launch { hydrateFromCache(cache) }
     }
   }
 
-  /** The new folder's name field shows at the top of the tree. */
-  var creatingFolder by mutableStateOf(false)
+  /** The folder a new folder's name field creates in, or null while none is being created. */
+  var creatingFolderIn by mutableStateOf<String?>(null)
 
   /** The tree's list, kept with it so each workspace keeps its own scroll position. */
   val list = LazyListState()
@@ -295,10 +314,11 @@ internal class FileExplorerState(
     list.requestScrollToItem(position.index, position.offset)
   }
 
-  /** Creates folder [name] at the top of the workspace; returns why it couldn't. */
-  suspend fun createFolder(name: String): String? {
-    creatingFolder = false
-    val failed = attempt { files.createFolder(root, ROOT_FOLDER, name) } ?: fetch(ROOT_FOLDER)
+  /** Creates folder [name] in [parent]; returns why it couldn't. */
+  suspend fun createFolder(parent: String, name: String): String? {
+    creatingFolderIn = null
+    if (parent != ROOT_FOLDER) expanded += parent
+    val failed = attempt { files.createFolder(root, kind, parent, name) } ?: fetch(parent)
     if (failed == null) {
       persistSnapshot()
       return null
@@ -337,7 +357,7 @@ internal class FileExplorerState(
     loading += path
     try {
       return attempt {
-        val entries = files.list(root, path)
+        val entries = files.list(root, kind, path)
         directories += path to entries
         if (path == ROOT_FOLDER) {
           failure = null
@@ -350,7 +370,7 @@ internal class FileExplorerState(
   }
 
   private suspend fun hydrateFromCache(store: ExplorerCache) {
-    val snapshot = withContext(Dispatchers.IO) { store.loadFiles(root) } ?: return
+    val snapshot = withContext(Dispatchers.IO) { store.loadFiles(cacheKey) } ?: return
     if (directories.isEmpty() && snapshot.directories.isNotEmpty()) {
       directories = snapshot.directories
       if (expanded.isEmpty() && snapshot.expanded.isNotEmpty()) {
@@ -364,7 +384,7 @@ internal class FileExplorerState(
     val runner = scope ?: return
     if (directories.isEmpty()) return
     val snapshot = FileTreeSnapshot(directories = directories, expanded = expanded)
-    runner.launch(Dispatchers.IO) { store.saveFiles(root, snapshot) }
+    runner.launch(Dispatchers.IO) { store.saveFiles(cacheKey, snapshot) }
   }
 
   private suspend fun attempt(block: suspend () -> Unit): Failure? = try {

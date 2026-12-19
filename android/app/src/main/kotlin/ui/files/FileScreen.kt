@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.oopbot.R
 import app.oopbot.host.FileContent
+import app.oopbot.host.FilesRootKind
 import app.oopbot.ui.components.OopbotSheet
 import app.oopbot.ui.components.SheetRow
 import app.oopbot.ui.components.SourceLinesCache
@@ -90,7 +91,7 @@ internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifie
   val context = LocalContext.current
   val state by file.state.collectAsStateWithLifecycle()
   // On a remote workspace, the path on the remote host, where the user would look for the file.
-  val fullPath = rememberFolderNames().absolutePath(file.cwd, file.path)
+  val fullPath = rememberFullPath(file)
   val scope = rememberCoroutineScope()
   LaunchedEffect(file) { file.reload() }
   val loadedText = (state as? FileState.Loaded)?.content as? FileContent.Text
@@ -352,11 +353,16 @@ private fun decodeImage(bytes: ByteArray): ImageBitmap? {
   return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }
 
+/** [file]'s full path: under `~/` for a Termux-home file, else its workspace path resolved. */
+@Composable
+private fun rememberFullPath(file: FileTab): String =
+  if (file.kind == FilesRootKind.Home) "~/" + file.path else rememberFolderNames().absolutePath(file.cwd, file.path)
+
 /** A file tab's actions: copy the file's full path, or close the tab. */
 @Composable
 internal fun FileActionsSheet(file: FileTab, onClose: () -> Unit, onDismiss: () -> Unit) {
   val context = LocalContext.current
-  val fullPath = rememberFolderNames().absolutePath(file.cwd, file.path)
+  val fullPath = rememberFullPath(file)
   OopbotSheet(onDismissRequest = onDismiss) { dismiss ->
     SheetRow(
       label = stringResource(R.string.file_copy_path),

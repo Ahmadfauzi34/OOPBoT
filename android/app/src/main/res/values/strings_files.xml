@@ -4,6 +4,9 @@
     <string name="files_explorer_close">Close file explorer</string>
     <string name="files_explorer_title">Files</string>
     <string name="files_new_folder">New folder</string>
+    <string name="files_new_folder_here">New folder here</string>
+    <string name="files_root_workspace">Workspace</string>
+    <string name="files_root_home">Termux home</string>
     <string name="files_collapse_all">Collapse all folders</string>
     <string name="files_folder_placeholder">Folder name</string>
     <string name="files_show_hidden">Show hidden files</string>
