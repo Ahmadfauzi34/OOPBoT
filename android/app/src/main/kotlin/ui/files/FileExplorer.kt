@@ -74,6 +74,9 @@ import app.oopbot.ui.theme.oopbotColors
 import app.oopbot.ui.uiGraph
 import kotlinx.coroutines.launch
 
+/** The file the explorer highlights: its [path] in the tree of root [kind]. */
+internal class ExplorerSelection(val path: String?, val kind: FilesRootKind = FilesRootKind.Workspace)
+
 /**
  * The explorer: a full-width panel beside the workspace with the Changes and Files tabs and a close
  * button. Files has a toolbar to collapse every folder, create a folder at the top of the workspace, show or hide dot
@@ -92,8 +95,7 @@ import kotlinx.coroutines.launch
 internal fun ExplorerPanel(
   cwd: String?,
   isOpen: () -> Boolean,
-  selectedPath: String?,
-  selectedKind: FilesRootKind = FilesRootKind.Workspace,
+  selected: ExplorerSelection,
   snackbar: SnackbarStackState,
   onClose: () -> Unit,
   onOpenFile: (kind: FilesRootKind, path: String) -> Unit,
@@ -143,7 +145,7 @@ internal fun ExplorerPanel(
       repository == null || shownTab == ExplorerTab.Files ->
         FilesPane(
           state,
-          selectedPath?.takeIf { selectedKind == shownKind },
+          selected.path?.takeIf { selected.kind == shownKind },
           snackbar,
           onRefresh = { refreshFiles() },
           onOpenFile = { path -> onOpenFile(shownKind, path) },
@@ -255,24 +257,26 @@ private fun FilesPane(
       state = state,
       entries = entries,
       selectedPath = selectedPath,
-      onToggle = { folder -> scope.launch { report(state.toggle(folder)) } },
-      onOpenFile = onOpenFile,
-      onNewFolderHere = { entry ->
-        if (entry.isDirectory && entry.path !in state.expanded) {
-          scope.launch { report(state.toggle(entry)) }
-        }
-        state.creatingFolderIn = newFolderParent(entry)
-      },
-      onCopyPath = { entry ->
-        val full = if (state.kind == FilesRootKind.Home) {
-          "~/" + entry.path
-        } else {
-          names.absolutePath(state.root, entry.path)
-        }
-        copyToClipboard(context, entry.name, full)
-      },
-      onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
-      onRetry = { scope.launch { state.refresh() } },
+      actions = ExplorerTreeActions(
+        onToggle = { folder -> scope.launch { report(state.toggle(folder)) } },
+        onOpenFile = onOpenFile,
+        onNewFolderHere = { entry ->
+          if (entry.isDirectory && entry.path !in state.expanded) {
+            scope.launch { report(state.toggle(entry)) }
+          }
+          state.creatingFolderIn = newFolderParent(entry)
+        },
+        onCopyPath = { entry ->
+          val full = if (state.kind == FilesRootKind.Home) {
+            "~/" + entry.path
+          } else {
+            names.absolutePath(state.root, entry.path)
+          }
+          copyToClipboard(context, entry.name, full)
+        },
+        onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
+        onRetry = { scope.launch { state.refresh() } },
+      ),
       modifier = Modifier.weight(1f),
     )
   }
@@ -390,48 +394,6 @@ private fun TabCount(count: Int) {
     textAlign = TextAlign.Center,
     maxLines = 1,
   )
-}
-
-/** The root the Files tree browses: this workspace, or Termux's home. */
-@Composable
-private fun RootPicker(kind: FilesRootKind, onSelect: (FilesRootKind) -> Unit) {
-  val colors = oopbotColors
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(horizontal = OopbotTokens.Spacing.s12, vertical = OopbotTokens.Spacing.s4)
-      .clip(CircleShape)
-      .background(colors.surface1)
-      .padding(OopbotTokens.Spacing.s4),
-    horizontalArrangement = Arrangement.spacedBy(OopbotTokens.Spacing.s4),
-  ) {
-    for (option in FilesRootKind.entries) {
-      val active = option == kind
-      Box(
-        modifier = Modifier
-          .weight(1f)
-          .height(32.dp)
-          .clip(CircleShape)
-          .background(if (active) colors.surface2 else Color.Transparent)
-          .clickable { onSelect(option) }
-          .semantics { selected = active },
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = stringResource(
-            when (option) {
-              FilesRootKind.Workspace -> R.string.files_root_workspace
-              FilesRootKind.Home -> R.string.files_root_home
-            },
-          ),
-          color = if (active) colors.foreground else colors.foregroundMuted,
-          fontSize = OopbotTokens.FontSize.base,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-        )
-      }
-    }
-  }
 }
 
 /**

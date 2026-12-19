@@ -65,6 +65,16 @@ import app.oopbot.ui.remote.RemoteConnectAction
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
 
+/** What the tree's rows ask for: open or expand an entry, its context menu's actions, create a folder, retry. */
+internal class ExplorerTreeActions(
+  val onToggle: (FileEntry) -> Unit,
+  val onOpenFile: (path: String) -> Unit,
+  val onNewFolderHere: (FileEntry) -> Unit,
+  val onCopyPath: (FileEntry) -> Unit,
+  val onCreateFolder: (parent: String, name: String) -> Unit,
+  val onRetry: () -> Unit,
+)
+
 /**
  * [state]'s tree as [entries], the rows [explorerRows] gives for it: its failure, or a spinner until the top folder is
  * listed and a restored tree is scrolled back, then the rows under the new folder's name field while one is being
@@ -75,18 +85,13 @@ internal fun ExplorerTree(
   state: FileExplorerState,
   entries: List<ExplorerRow.Entry>,
   selectedPath: String?,
-  onToggle: (FileEntry) -> Unit,
-  onOpenFile: (path: String) -> Unit,
-  onNewFolderHere: (FileEntry) -> Unit,
-  onCopyPath: (FileEntry) -> Unit,
-  onCreateFolder: (parent: String, name: String) -> Unit,
-  onRetry: () -> Unit,
+  actions: ExplorerTreeActions,
   modifier: Modifier,
 ) {
   val failure = state.failure
   val listed = ROOT_FOLDER in state.directories
   if (failure != null && !listed) {
-    TreeFailure(failure, state, onRetry, modifier)
+    TreeFailure(failure, state, actions.onRetry, modifier)
     return
   }
   if (!listed || state.restoringScroll) {
@@ -100,20 +105,7 @@ internal fun ExplorerTree(
     }
     return
   }
-  val creatingIn = state.creatingFolderIn
-  val rows: List<ExplorerRow> = if (creatingIn == null) {
-    entries
-  } else {
-    // The name field sits in its parent folder: at the top for the root, else right under the parent's row.
-    val parentIndex = entries.indexOfFirst { it.entry.path == creatingIn }
-    if (parentIndex < 0) {
-      listOf(ExplorerRow.NewFolder(creatingIn, 0)) + entries
-    } else {
-      entries.toMutableList<ExplorerRow>().apply {
-        add(parentIndex + 1, ExplorerRow.NewFolder(creatingIn, entries[parentIndex].depth + 1))
-      }
-    }
-  }
+  val rows = withNewFolderRow(entries, state.creatingFolderIn)
   if (rows.isEmpty()) {
     val folderEmpty = state.directories[ROOT_FOLDER].isNullOrEmpty()
     CenterNote(modifier) {
@@ -125,6 +117,27 @@ internal fun ExplorerTree(
     }
     return
   }
+  TreeRows(state, rows, selectedPath, actions, modifier)
+}
+
+/** [entries] with the new folder's name field in its parent folder: at the top for the root, else under the parent. */
+private fun withNewFolderRow(entries: List<ExplorerRow.Entry>, creatingIn: String?): List<ExplorerRow> {
+  if (creatingIn == null) return entries
+  val parentIndex = entries.indexOfFirst { it.entry.path == creatingIn }
+  if (parentIndex < 0) return listOf(ExplorerRow.NewFolder(creatingIn, 0)) + entries
+  return entries.toMutableList<ExplorerRow>().apply {
+    add(parentIndex + 1, ExplorerRow.NewFolder(creatingIn, entries[parentIndex].depth + 1))
+  }
+}
+
+@Composable
+private fun TreeRows(
+  state: FileExplorerState,
+  rows: List<ExplorerRow>,
+  selectedPath: String?,
+  actions: ExplorerTreeActions,
+  modifier: Modifier,
+) {
   val navigationBar = WindowInsets.navigationBars.asPaddingValues()
   LazyColumn(
     modifier = modifier.fillMaxWidth(),
@@ -138,7 +151,7 @@ internal fun ExplorerTree(
       when (row) {
         is ExplorerRow.NewFolder -> NewFolderRow(
           depth = row.depth,
-          onCommit = { name -> onCreateFolder(row.parent, name) },
+          onCommit = { name -> actions.onCreateFolder(row.parent, name) },
           onCancel = { state.creatingFolderIn = null },
         )
 
@@ -148,9 +161,9 @@ internal fun ExplorerTree(
           expanded = row.entry.path in state.expanded,
           loading = row.entry.path in state.loading,
           selected = row.entry.path == selectedPath,
-          onClick = { if (row.entry.isDirectory) onToggle(row.entry) else onOpenFile(row.entry.path) },
-          onNewFolderHere = { onNewFolderHere(row.entry) },
-          onCopyPath = { onCopyPath(row.entry) },
+          onClick = { if (row.entry.isDirectory) actions.onToggle(row.entry) else actions.onOpenFile(row.entry.path) },
+          onNewFolderHere = { actions.onNewFolderHere(row.entry) },
+          onCopyPath = { actions.onCopyPath(row.entry) },
         )
       }
     }

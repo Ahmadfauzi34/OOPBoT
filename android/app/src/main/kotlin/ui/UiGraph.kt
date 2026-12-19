@@ -5,6 +5,7 @@ import android.content.Context
 import app.oopbot.app.AppGraph
 import app.oopbot.ui.chat.ChatViews
 import app.oopbot.ui.files.ExplorerTrees
+import app.oopbot.ui.files.TreePersistence
 import app.oopbot.ui.git.GitWorkspaces
 import java.util.Collections
 import java.util.WeakHashMap
@@ -16,7 +17,7 @@ import java.util.WeakHashMap
 internal class UiGraph(graph: AppGraph) {
   /** What the chat screens keep of each chat, such as unsent drafts, backed by SQLite across process restarts. */
   val chatViews = ChatViews(graph.database)
-  val explorerTrees = ExplorerTrees(graph.fileHost, graph.explorerCache, graph.scope)
+  val explorerTrees = ExplorerTrees(graph.fileHost, TreePersistence(graph.explorerCache, graph.scope))
   val gitWorkspaces = GitWorkspaces(graph.gitHost, graph.explorerCache, graph.scope)
 
   companion object {

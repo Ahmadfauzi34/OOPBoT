@@ -191,6 +191,20 @@ class FileExplorerStateTest {
   }
 
   @Test
+  fun aHomeTreeSavesAndRestoresWithItsRootKind() {
+    val saver = ExplorerTrees.saver(Folders(workspace))
+    val saved = arrayListOf(
+      arrayListOf<Any?>("/work", "Home", arrayListOf("src"), "src/app.ts", 12),
+    )
+
+    val trees = saver.restore(saved)!!
+
+    assertEquals(FilesRootKind.Home, trees["/work", FilesRootKind.Home].kind)
+    assertEquals(setOf("src"), trees["/work", FilesRootKind.Home].expanded)
+    assertEquals(saved.toSet(), with(saver) { SaverScope { true }.save(trees) }!!.toSet())
+  }
+
+  @Test
   fun anExpandedFolderNowAFileCollapses() {
     val folders = Folders(workspace - "docs" + (ROOT_FOLDER to listOf(folder("src"), file("docs"))))
     val state = restored(folders, setOf("docs"), anchor = null)

@@ -23,6 +23,7 @@ import app.oopbot.ui.chat.ChatViews
 import app.oopbot.ui.chat.rememberPaneChats
 import app.oopbot.ui.components.SnackbarStackState
 import app.oopbot.ui.files.ExplorerPanel
+import app.oopbot.ui.files.ExplorerSelection
 import app.oopbot.ui.workspace.PaneControls
 import app.oopbot.ui.workspace.WorkspaceTabScreen
 import app.oopbot.workspace.PaneItem
@@ -150,8 +151,7 @@ internal fun PaneExplorer(
   ExplorerPanel(
     cwd = cwd,
     isOpen = isOpen,
-    selectedPath = shownFile?.path,
-    selectedKind = shownFile?.kind ?: FilesRootKind.Workspace,
+    selected = ExplorerSelection(shownFile?.path, shownFile?.kind ?: FilesRootKind.Workspace),
     snackbar = snackbar,
     onClose = onClose,
     onOpenFile = { kind, path -> cwd?.let { closeOrSwap(graph.files.open(pane, it, path, kind)) } },

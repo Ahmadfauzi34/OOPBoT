@@ -35,6 +35,9 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Where a tree's listing snapshot persists: the [cache] it is saved to, on [scope]. */
+internal class TreePersistence(val cache: ExplorerCache, val scope: CoroutineScope)
+
 /** The workspace's top folder, as the `files` host spells it. */
 internal const val ROOT_FOLDER = "."
 
@@ -109,15 +112,11 @@ internal fun listPosition(rows: List<ExplorerRow.Entry>, anchor: ScrollAnchor): 
  * its expanded folders and scroll position when the activity is recreated (a foldable folding or unfolding) or the
  * main screen leaves for another page, but not its listings, which are listed again as the explorer opens.
  */
-internal class ExplorerTrees(
-  private val files: WorkspaceFolders,
-  private val cache: ExplorerCache? = null,
-  private val scope: CoroutineScope? = null,
-) {
+internal class ExplorerTrees(private val files: WorkspaceFolders, private val persistence: TreePersistence? = null) {
   private val trees = HashMap<String, FileExplorerState>()
 
   operator fun get(root: String, kind: FilesRootKind = FilesRootKind.Workspace): FileExplorerState =
-    trees.getOrPut(treeKey(root, kind)) { FileExplorerState(root, files, kind, cache = cache, scope = scope) }
+    trees.getOrPut(treeKey(root, kind)) { FileExplorerState(root, files, kind, persistence = persistence) }
 
   companion object {
     /** The home tree's key, which no workspace folder can spell. */
@@ -127,25 +126,35 @@ internal class ExplorerTrees(
     private fun treeKey(root: String, kind: FilesRootKind): String =
       if (kind == FilesRootKind.Home) HOME_TREE_KEY else root
 
-    /** Each tree as `[root, root kind, expanded folders, top row's path or null, its offset or null]`. */
+    /**
+     * Each workspace tree as `[root, expanded folders, top row's path or null, its offset or null]`, the shape saved
+     * before roots existed; a home tree inserts its root kind after the root, which is how [restore] tells them apart.
+     */
     fun saver(files: WorkspaceFolders) = Saver<ExplorerTrees, ArrayList<ArrayList<Any?>>>(
       save = { explorer ->
         explorer.trees.values.mapTo(ArrayList()) { tree ->
           val anchor = tree.scrollAnchor()
-          arrayListOf(tree.root, tree.kind.name, ArrayList(tree.expanded), anchor?.path, anchor?.offset)
+          if (tree.kind == FilesRootKind.Home) {
+            arrayListOf(tree.root, tree.kind.name, ArrayList(tree.expanded), anchor?.path, anchor?.offset)
+          } else {
+            arrayListOf(tree.root, ArrayList(tree.expanded), anchor?.path, anchor?.offset)
+          }
         }
       },
       restore = { saved ->
         ExplorerTrees(files).apply {
           for (tree in saved) {
             val root = tree[0] as String
-            val kind = FilesRootKind.entries.firstOrNull { it.name == tree[1] } ?: FilesRootKind.Workspace
+            val kind = (tree[1] as? String)
+              ?.let { name -> FilesRootKind.entries.firstOrNull { it.name == name } }
+              ?: FilesRootKind.Workspace
+            val at = if (tree[1] is String) 2 else 1
             trees[treeKey(root, kind)] = FileExplorerState(
               root = root,
               files = files,
               kind = kind,
-              initiallyExpanded = (tree[2] as List<*>).mapTo(HashSet()) { it as String },
-              savedAnchor = (tree[3] as String?)?.let { ScrollAnchor(it, tree[4] as Int) },
+              initiallyExpanded = (tree[at] as List<*>).mapTo(HashSet()) { it as String },
+              savedAnchor = (tree[at + 1] as String?)?.let { ScrollAnchor(it, tree[at + 2] as Int) },
             )
           }
         }
@@ -167,8 +176,7 @@ internal class FileExplorerState(
   val kind: FilesRootKind = FilesRootKind.Workspace,
   initiallyExpanded: Set<String> = emptySet(),
   savedAnchor: ScrollAnchor? = null,
-  private val cache: ExplorerCache? = null,
-  private val scope: CoroutineScope? = null,
+  private val persistence: TreePersistence? = null,
 ) {
   var directories by mutableStateOf(emptyMap<String, List<FileEntry>>())
     private set
@@ -192,9 +200,7 @@ internal class FileExplorerState(
   private val cacheKey: String get() = if (kind == FilesRootKind.Home) "\u0000home" else root
 
   init {
-    if (cache != null && scope != null) {
-      scope.launch { hydrateFromCache(cache) }
-    }
+    persistence?.let { it.scope.launch { hydrateFromCache(it.cache) } }
   }
 
   /** The folder a new folder's name field creates in, or null while none is being created. */
@@ -380,8 +386,8 @@ internal class FileExplorerState(
   }
 
   private fun persistSnapshot() {
-    val store = cache ?: return
-    val runner = scope ?: return
+    val store = persistence?.cache ?: return
+    val runner = persistence.scope
     if (directories.isEmpty()) return
     val snapshot = FileTreeSnapshot(directories = directories, expanded = expanded)
     runner.launch(Dispatchers.IO) { store.saveFiles(cacheKey, snapshot) }
