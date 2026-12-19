@@ -1,0 +1,123 @@
+package app.oopbot.ui.files
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import app.oopbot.R
+import app.oopbot.host.FileEntry
+import app.oopbot.ui.components.DialogConfirm
+import app.oopbot.ui.components.DialogTextField
+import app.oopbot.ui.components.OopbotDialog
+import app.oopbot.ui.theme.OopbotTokens
+import app.oopbot.ui.theme.oopbotColors
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Renames [entry]: the field starts at its name, selected up to the extension so typing replaces the stem. */
+@Composable
+internal fun RenameDialog(entry: FileEntry, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+  val stem = entry.name.substringBeforeLast('.', entry.name).length
+  var field by remember(entry.path) {
+    mutableStateOf(TextFieldValue(entry.name, TextRange(0, stem)))
+  }
+  val name = field.text.trim()
+  OopbotDialog(
+    title = stringResource(R.string.files_rename),
+    confirm = DialogConfirm(
+      label = stringResource(R.string.files_rename),
+      onClick = { onRename(name) },
+      enabled = name.isNotEmpty() && name != entry.name,
+    ),
+    dismissLabel = stringResource(R.string.files_cancel),
+    onDismiss = onDismiss,
+    icon = R.drawable.ic_lucide_pencil,
+  ) {
+    DialogTextField(
+      value = field,
+      onValueChange = { field = it },
+      keyboardOptions = KeyboardOptions(
+        capitalization = KeyboardCapitalization.None,
+        autoCorrectEnabled = false,
+        imeAction = ImeAction.Done,
+      ),
+    )
+  }
+}
+
+/** What the listing already knows about [entry] at [fullPath]: name, path, kind, size, modified. */
+@Composable
+internal fun PropertiesDialog(entry: FileEntry, fullPath: String, onDismiss: () -> Unit) {
+  OopbotDialog(
+    title = stringResource(R.string.files_properties),
+    confirm = DialogConfirm(label = stringResource(R.string.files_close), onClick = onDismiss),
+    dismissLabel = stringResource(R.string.files_cancel),
+    onDismiss = onDismiss,
+    icon = R.drawable.ic_lucide_info,
+  ) {
+    Column(modifier = Modifier.padding(top = OopbotTokens.Spacing.s12)) {
+      PropertyRow(stringResource(R.string.files_property_name), entry.name)
+      PropertyRow(stringResource(R.string.files_property_path), fullPath)
+      PropertyRow(
+        stringResource(R.string.files_property_kind),
+        stringResource(if (entry.isDirectory) R.string.files_kind_folder else R.string.files_kind_file),
+      )
+      if (!entry.isDirectory) {
+        PropertyRow(stringResource(R.string.files_property_size), formatSize(entry.size))
+      }
+      if (entry.modified > 0) {
+        PropertyRow(stringResource(R.string.files_property_modified), formatModified(entry.modified))
+      }
+    }
+  }
+}
+
+@Composable
+private fun PropertyRow(label: String, value: String) {
+  Row(modifier = Modifier.fillMaxWidth().padding(vertical = OopbotTokens.Spacing.s4)) {
+    Text(
+      text = label,
+      modifier = Modifier.weight(1f),
+      color = oopbotColors.foregroundMuted,
+      fontSize = OopbotTokens.FontSize.base,
+      fontWeight = FontWeight.SemiBold,
+    )
+    Text(
+      text = value,
+      modifier = Modifier.weight(2f),
+      color = oopbotColors.foreground,
+      fontSize = OopbotTokens.FontSize.base,
+    )
+  }
+}
+
+/** [bytes] as a person reads it: exact under a kilobyte, one decimal above. */
+internal fun formatSize(bytes: Long): String {
+  if (bytes < 1024) return "$bytes B"
+  val units = listOf("KB", "MB", "GB", "TB")
+  var size = bytes.toDouble()
+  var unit = -1
+  while (size >= 1024 && unit < units.lastIndex) {
+    size /= 1024
+    unit++
+  }
+  return String.format(Locale.US, "%.1f %s", size, units[unit])
+}
+
+private fun formatModified(millis: Long): String =
+  DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))

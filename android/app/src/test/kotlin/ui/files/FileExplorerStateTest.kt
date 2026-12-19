@@ -46,6 +46,23 @@ class FileExplorerStateTest {
       createFailure?.let { throw it }
       return if (parent == ROOT_FOLDER) name else "$parent/$name"
     }
+
+    var createdFile: Triple<FilesRootKind, String, String>? = null
+
+    override suspend fun createFile(root: String, kind: FilesRootKind, parent: String, name: String): String {
+      createdFile = Triple(kind, parent, name)
+      createFailure?.let { throw it }
+      return if (parent == ROOT_FOLDER) name else "$parent/$name"
+    }
+
+    var renamed: Triple<FilesRootKind, String, String>? = null
+
+    override suspend fun rename(root: String, kind: FilesRootKind, path: String, name: String): String {
+      renamed = Triple(kind, path, name)
+      createFailure?.let { throw it }
+      val parent = path.substringBeforeLast('/', ROOT_FOLDER)
+      return if (parent == ROOT_FOLDER) name else "$parent/$name"
+    }
   }
 
   private val workspace = mapOf(
@@ -181,6 +198,51 @@ class FileExplorerStateTest {
   }
 
   @Test
+  fun creatingAFileInContextPassesParentAndKindAndExpandsIt() {
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders, FilesRootKind.Home)
+    reopen(state)
+
+    val reported = runBlocking { state.createFile("src", "new.txt") }
+
+    assertNull(reported)
+    assertEquals(Triple(FilesRootKind.Home, "src", "new.txt"), folders.createdFile)
+    assertTrue("src" in state.expanded)
+  }
+
+  @Test
+  fun renamingAFolderKeepsItExpandedUnderTheNewPath() {
+    val folders = Folders(workspace)
+    val state = restored(folders, setOf("src", "src/main"), anchor = null)
+    reopen(state)
+
+    val reported = runBlocking { state.rename(folder("src"), "source") }
+
+    assertNull(reported)
+    assertEquals(Triple(FilesRootKind.Workspace, "src", "source"), folders.renamed)
+    assertEquals(setOf("source", "source/main"), state.expanded)
+    assertTrue("source/main" in state.directories.keys)
+  }
+
+  @Test
+  fun renamingToTheSameNameAsksNothingOfTheHost() {
+    val folders = Folders(workspace)
+    val state = restored(folders, setOf("src"), anchor = null)
+    reopen(state)
+
+    assertNull(runBlocking { state.rename(file("README.md"), "README.md") })
+    assertNull(folders.renamed)
+  }
+
+  @Test
+  fun propertiesSizeReadsAsAPersonReadsIt() {
+    assertEquals("0 B", formatSize(0))
+    assertEquals("512 B", formatSize(512))
+    assertEquals("1.0 KB", formatSize(1024))
+    assertEquals("1.5 MB", formatSize(1536 * 1024))
+  }
+
+  @Test
   fun homeAndWorkspaceTreesAreSeparateStates() {
     val trees = ExplorerTrees(Folders(workspace))
     val workspaceTree = trees["/work", FilesRootKind.Workspace]
@@ -264,6 +326,10 @@ class FileExplorerStateTest {
     }
 
     override suspend fun createFolder(root: String, kind: FilesRootKind, parent: String, name: String) = error("unused")
+
+    override suspend fun createFile(root: String, kind: FilesRootKind, parent: String, name: String) = error("unused")
+
+    override suspend fun rename(root: String, kind: FilesRootKind, path: String, name: String) = error("unused")
   }
 
   @Test
@@ -289,6 +355,10 @@ class FileExplorerStateTest {
     }
 
     override suspend fun createFolder(root: String, kind: FilesRootKind, parent: String, name: String) = error("unused")
+
+    override suspend fun createFile(root: String, kind: FilesRootKind, parent: String, name: String) = error("unused")
+
+    override suspend fun rename(root: String, kind: FilesRootKind, path: String, name: String) = error("unused")
   }
 
   @Test

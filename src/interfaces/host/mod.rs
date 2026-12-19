@@ -9,7 +9,7 @@
 //! - `hello`          : Handshake info lingkungan Termux (direktori, storage, dll).
 //! - `login`          : Handshake autentikasi interaktif (input API key via prompt Android).
 //! - `browse`         : Penjelajahan direktori workspace (oopbot_places, oopbot_list, oopbot_search).
-//! - `files`          : File Explorer workspace (oopbot_files_list, oopbot_files_read, oopbot_files_mkdir).
+//! - `files`          : File Explorer workspace (oopbot_files_list, oopbot_files_read, oopbot_files_mkdir, oopbot_files_create, oopbot_files_rename).
 //! - `git`            : Tab Git Changes (oopbot_git_detect, oopbot_git_changes, oopbot_git_commits, oopbot_git_commit_diff).
 //! - `terminal`       : Terminal interaktif shell bawaan (streaming stdout/stderr Base64 & input).
 //! - `utility`        : Penanganan one-off request (daftar sesi, model default, auth status, attachments, dll).

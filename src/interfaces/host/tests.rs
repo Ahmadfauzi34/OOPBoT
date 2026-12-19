@@ -467,6 +467,64 @@ fn test_files_root_allowlist_home_and_refusals() {
 }
 
 #[test]
+fn test_files_create_and_rename_refusals() {
+    let base = std::env::temp_dir().join(format!("oopbot_files_rename_{}", epoch_ms()));
+    let home = base.join("home");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(home.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(home.join("note.txt"), "keep").unwrap();
+    std::fs::write(home.join("taken.txt"), "taken").unwrap();
+    std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(home.join("taken.txt"), home.join("link.txt")).unwrap();
+    let home_str = home.to_string_lossy();
+    // create ok, create overwrite, create traversal parent, create bad name,
+    // rename ok in home, rename overwrite, rename symlink, rename traversal name,
+    // rename traversal source, rename folder.
+    let reqs = concat!(
+        "{\"type\":\"oopbot_files_create\",\"id\":1,\"rootKind\":\"home\",\"path\":\"sub\",\"name\":\"new.txt\"}\n",
+        "{\"type\":\"oopbot_files_create\",\"id\":2,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"note.txt\"}\n",
+        "{\"type\":\"oopbot_files_create\",\"id\":3,\"rootKind\":\"home\",\"path\":\"../outside\",\"name\":\"bad.txt\"}\n",
+        "{\"type\":\"oopbot_files_create\",\"id\":4,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"a/b.txt\"}\n",
+        "{\"type\":\"oopbot_files_rename\",\"id\":5,\"rootKind\":\"home\",\"path\":\"note.txt\",\"name\":\"renamed.txt\"}\n",
+        "{\"type\":\"oopbot_files_rename\",\"id\":6,\"rootKind\":\"home\",\"path\":\"renamed.txt\",\"name\":\"taken.txt\"}\n",
+        "{\"type\":\"oopbot_files_rename\",\"id\":7,\"rootKind\":\"home\",\"path\":\"link.txt\",\"name\":\"moved.txt\"}\n",
+        "{\"type\":\"oopbot_files_rename\",\"id\":8,\"rootKind\":\"home\",\"path\":\"taken.txt\",\"name\":\"../escape.txt\"}\n",
+        "{\"type\":\"oopbot_files_rename\",\"id\":9,\"rootKind\":\"home\",\"path\":\"../outside/secret.txt\",\"name\":\"stolen.txt\"}\n",
+        "{\"type\":\"oopbot_files_rename\",\"id\":10,\"rootKind\":\"home\",\"path\":\"sub\",\"name\":\"folder2\"}\n",
+    );
+    let mut out = Vec::new();
+    run_files_loop(&home_str, Cursor::new(reqs.as_bytes().to_vec()), &mut out).unwrap();
+    let lines: Vec<Value> = String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    let by_id = |id: i64| lines.iter().find(|v| v["id"] == id).unwrap().clone();
+    assert_eq!(by_id(1)["path"], "sub/new.txt");
+    assert_eq!(by_id(2)["errorCode"], "files_name_taken");
+    assert_eq!(by_id(3)["errorCode"], "outside_workspace");
+    assert!(!outside.join("bad.txt").exists());
+    assert_eq!(by_id(4)["errorCode"], "files_name_invalid");
+    assert_eq!(by_id(5)["path"], "renamed.txt");
+    assert_eq!(std::fs::read_to_string(home.join("renamed.txt")).unwrap(), "keep");
+    assert_eq!(by_id(6)["errorCode"], "files_name_taken");
+    assert_eq!(std::fs::read_to_string(home.join("taken.txt")).unwrap(), "taken");
+    #[cfg(unix)]
+    {
+        assert_eq!(by_id(7)["errorCode"], "files_rename_refused");
+        assert!(home.join("link.txt").symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(!home.join("moved.txt").exists());
+    }
+    assert_eq!(by_id(8)["errorCode"], "files_name_invalid");
+    assert_eq!(by_id(9)["errorCode"], "outside_workspace");
+    assert_eq!(std::fs::read_to_string(outside.join("secret.txt")).unwrap(), "secret");
+    assert_eq!(by_id(10)["path"], "folder2");
+    assert!(home.join("folder2/new.txt").exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn test_sha256_hex() {
     assert_eq!(
         sha256_hex(b""),

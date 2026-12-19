@@ -21,7 +21,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.oopbot.R
+import app.oopbot.host.FileEntry
 import app.oopbot.host.FilesRootKind
+import app.oopbot.ui.sidebar.FolderNames
 import app.oopbot.ui.sidebar.rememberFolderNames
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
@@ -73,3 +75,7 @@ internal fun RootPicker(kind: FilesRootKind, onSelect: (FilesRootKind) -> Unit) 
 @Composable
 internal fun rememberFullPath(file: FileTab): String =
   if (file.kind == FilesRootKind.Home) "~/" + file.path else rememberFolderNames().absolutePath(file.cwd, file.path)
+
+/** [entry]'s full path in [state]'s root: under `~/` for Termux home, else resolved by [names]. */
+internal fun fullPath(state: FileExplorerState, names: FolderNames, entry: FileEntry): String =
+  if (state.kind == FilesRootKind.Home) "~/" + entry.path else names.absolutePath(state.root, entry.path)

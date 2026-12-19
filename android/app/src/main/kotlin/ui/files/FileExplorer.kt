@@ -241,7 +241,9 @@ private fun FilesPane(
       enabled = state?.directories?.isNotEmpty() == true,
       canCollapseAll = anyShownExpanded,
       onCollapseAll = { state?.collapseAll(showHidden, sort) },
-      onNewFolder = { state?.creatingFolderIn = ROOT_FOLDER },
+      onNew = { isDirectory ->
+        if (isDirectory) state?.creatingFolderIn = ROOT_FOLDER else state?.creatingFileIn = ROOT_FOLDER
+      },
       onRefresh = onRefresh,
     )
     if (state == null) return@Column
@@ -261,15 +263,17 @@ private fun FilesPane(
           }
           state.creatingFolderIn = newFolderParent(entry)
         },
-        onCopyPath = { entry ->
-          val full = if (state.kind == FilesRootKind.Home) {
-            "~/" + entry.path
-          } else {
-            names.absolutePath(state.root, entry.path)
+        onNewFileHere = { entry ->
+          if (entry.isDirectory && entry.path !in state.expanded) {
+            scope.launch { report(state.toggle(entry)) }
           }
-          copyToClipboard(context, entry.name, full)
+          state.creatingFileIn = newFolderParent(entry)
         },
+        onRename = { entry, name -> scope.launch { report(state.rename(entry, name)) } },
+        onCopyPath = { entry -> copyToClipboard(context, entry.name, fullPath(state, names, entry)) },
+        fullPath = { entry -> fullPath(state, names, entry) },
         onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
+        onCreateFile = { parent, name -> scope.launch { report(state.createFile(parent, name)) } },
         onRetry = { scope.launch { state.refresh() } },
       ),
       modifier = Modifier.weight(1f),
@@ -405,7 +409,7 @@ private fun ExplorerToolbar(
   enabled: Boolean,
   canCollapseAll: Boolean,
   onCollapseAll: () -> Unit,
-  onNewFolder: () -> Unit,
+  onNew: (isDirectory: Boolean) -> Unit,
   onRefresh: () -> Unit,
 ) {
   val colors = oopbotColors
@@ -430,7 +434,13 @@ private fun ExplorerToolbar(
     if (canCollapseAll) {
       ToolbarButton(R.drawable.ic_lucide_chevrons_down_up, stringResource(R.string.files_collapse_all), onCollapseAll)
     }
-    ToolbarButton(R.drawable.ic_lucide_folder_plus, stringResource(R.string.files_new_folder), onNewFolder, enabled)
+    ToolbarButton(
+      R.drawable.ic_lucide_folder_plus,
+      stringResource(R.string.files_new_folder),
+      { onNew(true) },
+      enabled,
+    )
+    ToolbarButton(R.drawable.ic_lucide_file_pen, stringResource(R.string.files_new_file), { onNew(false) }, enabled)
     ToolbarButton(
       icon = if (showHidden) R.drawable.ic_lucide_eye else R.drawable.ic_lucide_eye_off,
       contentDescription = stringResource(if (showHidden) R.string.files_hide_hidden else R.string.files_show_hidden),
