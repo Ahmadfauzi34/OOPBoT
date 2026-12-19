@@ -3,7 +3,9 @@ package app.oopbot.ui.chat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -113,17 +115,25 @@ private fun SheetHeader(count: Int) {
 }
 
 /**
- * One edited file: its path and the lines its edit added and removed, tapping which opens the tool call, and —
- * when the call carried a diff — a chevron that expands that diff under the row and collapses it again.
+ * One edited file: tapping its name (or the chevron) expands the diff under the row and collapses it again;
+ * tapping the +added/-removed figure, or long-pressing the row, opens the tool call. A file without a diff
+ * opens the tool call on tap, having nothing to expand.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
   var expanded by rememberSaveable(file.key) { mutableStateOf(false) }
+  val hasDiff = file.diff.any { (oldText, newText) -> oldText != null || newText != null }
   Column {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .clickable(role = Role.Button, onClick = onClick)
+        .combinedClickable(
+          role = Role.Button,
+          onClick = { if (hasDiff) expanded = !expanded else onClick() },
+          onLongClick = onClick,
+          onLongClickLabel = stringResource(R.string.changes_open_tool),
+        )
         .padding(
           start = OopbotTokens.Spacing.s16,
           end = OopbotTokens.Spacing.s8,
@@ -142,8 +152,13 @@ private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      EditFigureText(file.figure)
-      if (file.diff.any { (oldText, newText) -> oldText != null || newText != null }) {
+      val figure = file.figure as? StepFigure.Lines
+      if (figure != null && (figure.added != 0 || figure.removed != 0)) {
+        Box(Modifier.clickable(role = Role.Button, onClick = onClick)) {
+          EditFigureText(file.figure)
+        }
+      }
+      if (hasDiff) {
         DiffChevron(expanded) { expanded = !expanded }
       }
     }
