@@ -16,6 +16,7 @@
   X(dart)           \
   X(dockerfile)     \
   X(go)             \
+  X(html)           \
   X(ini)            \
   X(java)           \
   X(javascript)     \

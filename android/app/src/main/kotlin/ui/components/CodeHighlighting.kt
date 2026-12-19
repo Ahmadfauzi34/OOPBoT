@@ -312,7 +312,7 @@ private val TOKENS = mapOf(
   "float" to Token.Number,
   "boolean" to Token.Constant,
   "constant" to Token.Constant,
-  "attribute" to Token.Constant,
+  "attribute" to Token.Property,
   "tag.attribute" to Token.Constant,
   "variable.builtin" to Token.Constant,
   "function" to Token.Function,

@@ -23,6 +23,7 @@ set(GRAMMAR_DIRS
   dart/src
   dockerfile/src
   go/src
+  html/src
   ini/src
   java/src
   javascript/src

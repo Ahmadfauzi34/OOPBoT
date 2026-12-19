@@ -16,6 +16,7 @@ internal enum class Grammar(val id: String, vararg val names: String) {
   DART("dart", "dart"),
   DOCKERFILE("dockerfile", "dockerfile", "docker", "containerfile"),
   GO("go", "go", "golang"),
+  HTML("html", "html", "htm"),
   INI("ini", "ini", "cfg", "dosini", "properties"),
   JAVA("java", "java"),
   JAVASCRIPT("javascript", "javascript", "js", "jsx", "mjs", "cjs"),

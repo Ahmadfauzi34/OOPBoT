@@ -21,6 +21,7 @@ class CodeHighlightingTest {
     assertEquals(Grammar.BASH, Grammar.forName("sh"))
     assertEquals(Grammar.TSX, Grammar.forName("tsx title=\"App.tsx\""))
     assertEquals(Grammar.XML, Grammar.forName("xml"))
+    assertEquals(Grammar.HTML, Grammar.forName("html"))
   }
 
   @Test
@@ -63,6 +64,7 @@ class CodeHighlightingTest {
   @Test
   fun aFilesExtensionPicksItsLanguage() {
     assertEquals(Grammar.KOTLIN, grammarOf("app/src/Main.kt"))
+    assertEquals(Grammar.HTML, grammarOf("racing_game/index.html"))
     assertEquals(Grammar.TYPESCRIPT, grammarOf("/home/u/.config/app/index.d.ts"))
     assertEquals(Grammar.YAML, grammarOf(".github/workflows/ci.yml"))
     assertEquals(Grammar.DOCKERFILE, grammarOf("docker/app.Dockerfile"))

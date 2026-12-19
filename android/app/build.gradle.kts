@@ -249,6 +249,11 @@ val syntaxSourcePins = listOf(
     "ac412018d59f7cd5bb72fbde557e9ebf9fdfac12c5853f2bb03669f980a953bb",
   ),
   SyntaxSource(
+    "html",
+    "https://github.com/tree-sitter/tree-sitter-html/archive/refs/tags/v0.23.2.tar.gz",
+    "21fa4f2d4dcb890ef12d09f4979a0007814f67f1c7294a9b17b0108a09e45ef7",
+  ),
+  SyntaxSource(
     "ini",
     "https://github.com/justinmk/tree-sitter-ini/archive/refs/tags/v1.4.0.tar.gz",
     "300adc8b5db7604dff2b156a3962c1fbc955d89dc8be6da90e6dfe2adc950d9b",
@@ -359,6 +364,7 @@ val syntaxSources = tasks.register<SyntaxSources>("syntaxSources") {
       "dart" to listOf("dart/queries/highlights.scm"),
       "dockerfile" to listOf("dockerfile/queries/highlights.scm"),
       "go" to listOf("go/queries/highlights.scm"),
+      "html" to listOf("html/queries/highlights.scm"),
       "ini" to listOf("ini/queries/highlights.scm"),
       "java" to listOf("java/queries/highlights.scm"),
       "javascript" to
