@@ -82,7 +82,8 @@ class ChangesSheetTest {
       compose.onAllNodesWithText("new line", substring = true).fetchSemanticsNodes().isNotEmpty()
     }
     assertEquals(0, opened)
-    compose.onNodeWithText("src/notes.zzz").performTouchInput { longClick() }
+    compose.onNodeWithText("src/notes.zzz").performTouchInput { longClick(durationMillis = 1_000) }
+    compose.waitForIdle()
     assertEquals(1, opened)
   }
 }
