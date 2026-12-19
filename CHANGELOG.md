@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.31] - 2026-12-20
+
+### Changed
+- **Changes sheet tap targets (#108, #109):** the diff chevron is a 48dp target with an expanded/collapsed state for screen readers; tapping a file's name expands or collapses its diff, tapping the +added/-removed figure or long-pressing the row opens the tool call.
+
 ## [0.5.30] - 2026-12-19
 
 ### Fixed
