@@ -63,7 +63,6 @@ import app.oopbot.ui.components.splitLines
 import app.oopbot.ui.remote.RemoteConnectAction
 import app.oopbot.ui.settings.SegmentedControl
 import app.oopbot.ui.settings.copyToClipboard
-import app.oopbot.ui.sidebar.rememberFolderNames
 import app.oopbot.ui.theme.OopbotFonts
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
@@ -90,7 +89,7 @@ internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifie
   val context = LocalContext.current
   val state by file.state.collectAsStateWithLifecycle()
   // On a remote workspace, the path on the remote host, where the user would look for the file.
-  val fullPath = rememberFolderNames().absolutePath(file.cwd, file.path)
+  val fullPath = rememberFullPath(file)
   val scope = rememberCoroutineScope()
   LaunchedEffect(file) { file.reload() }
   val loadedText = (state as? FileState.Loaded)?.content as? FileContent.Text
@@ -356,7 +355,7 @@ private fun decodeImage(bytes: ByteArray): ImageBitmap? {
 @Composable
 internal fun FileActionsSheet(file: FileTab, onClose: () -> Unit, onDismiss: () -> Unit) {
   val context = LocalContext.current
-  val fullPath = rememberFolderNames().absolutePath(file.cwd, file.path)
+  val fullPath = rememberFullPath(file)
   OopbotSheet(onDismissRequest = onDismiss) { dismiss ->
     SheetRow(
       label = stringResource(R.string.file_copy_path),

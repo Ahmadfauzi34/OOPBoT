@@ -176,7 +176,7 @@ pub async fn run_host_mode(mode: &str, port: u16) -> Result<(), BoxError> {
             handle_browse_mode(params, &home, reader, writer).await
         }
         "files" => {
-            handle_files_mode(params, reader, writer).await
+            handle_files_mode(params, &home, reader, writer).await
         }
         "git" => {
             handle_git_mode(reader, writer).await

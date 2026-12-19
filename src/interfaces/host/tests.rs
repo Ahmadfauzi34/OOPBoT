@@ -410,7 +410,7 @@ fn test_run_files_loop_list_and_read() {
     let cursor = Cursor::new(input.into_bytes());
     let mut output = Vec::new();
 
-    let res = run_files_loop(cursor, &mut output);
+    let res = run_files_loop(&temp_dir.to_string_lossy(), cursor, &mut output);
     assert!(res.is_ok());
 
     let out_str = String::from_utf8_lossy(&output);
@@ -424,6 +424,46 @@ fn test_run_files_loop_list_and_read() {
     assert!(temp_dir.join("new_dir").is_dir());
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_files_root_allowlist_home_and_refusals() {
+    let base = std::env::temp_dir().join(format!("oopbot_files_home_{}", epoch_ms()));
+    let home = base.join("home");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(home.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(home.join("note.txt"), "home note").unwrap();
+    std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+    let home_str = home.to_string_lossy();
+    let outside_str = outside.to_string_lossy();
+    let reqs = format!(
+        "{{\"type\":\"oopbot_files_list\",\"id\":1,\"rootKind\":\"home\",\"path\":\".\"}}\n\
+         {{\"type\":\"oopbot_files_read\",\"id\":2,\"rootKind\":\"home\",\"path\":\"note.txt\"}}\n\
+         {{\"type\":\"oopbot_files_list\",\"id\":3,\"rootKind\":\"system\",\"root\":\"/\",\"path\":\".\"}}\n\
+         {{\"type\":\"oopbot_files_list\",\"id\":4,\"rootKind\":\"home\",\"root\":\"{}\",\"path\":\".\"}}\n\
+         {{\"type\":\"oopbot_files_read\",\"id\":5,\"rootKind\":\"home\",\"path\":\"../outside/secret.txt\"}}\n\
+         {{\"type\":\"oopbot_files_mkdir\",\"id\":6,\"rootKind\":\"home\",\"path\":\"sub\",\"name\":\"made\"}}\n\
+         {{\"type\":\"oopbot_files_mkdir\",\"id\":7,\"rootKind\":\"home\",\"path\":\"../outside\",\"name\":\"bad\"}}\n",
+        outside_str
+    );
+    let mut out = Vec::new();
+    run_files_loop(&home_str, Cursor::new(reqs.into_bytes()), &mut out).unwrap();
+    let lines: Vec<Value> = String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    let by_id = |id: i64| lines.iter().find(|v| v["id"] == id).unwrap().clone();
+    assert!(by_id(1)["entries"].as_array().unwrap().iter().any(|e| e["name"] == "note.txt"));
+    assert_eq!(by_id(2)["content"], "home note");
+    assert_eq!(by_id(3)["errorCode"], "outside_workspace");
+    assert_eq!(by_id(4)["errorCode"], "outside_workspace");
+    assert_eq!(by_id(5)["errorCode"], "outside_workspace");
+    assert_eq!(by_id(6)["path"], "sub/made");
+    assert!(home.join("sub/made").is_dir());
+    assert_eq!(by_id(7)["errorCode"], "outside_workspace");
+    assert!(!outside.join("bad").exists());
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -1550,7 +1590,7 @@ fn reg010_save_attachments_and_files_containment_reject_traversal() {
         ws_str, ws_str, ws_str, ws_str
     );
     let mut out = Vec::new();
-    run_files_loop(Cursor::new(reqs.into_bytes()), &mut out).unwrap();
+    run_files_loop(&ws_str, Cursor::new(reqs.into_bytes()), &mut out).unwrap();
     let out_str = String::from_utf8_lossy(&out);
     let lines: Vec<Value> = out_str
         .lines()
@@ -1955,7 +1995,7 @@ fn reg_err_browse_and_files_report_missing_non_dir_fifo_and_name_taken() {
                     ws.to_string_lossy()
                 );
                 let mut out = Vec::new();
-                run_files_loop(Cursor::new(req.into_bytes()), &mut out).unwrap();
+                run_files_loop(&ws.to_string_lossy(), Cursor::new(req.into_bytes()), &mut out).unwrap();
                 let msgs: Vec<Value> = String::from_utf8_lossy(&out)
                     .lines()
                     .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -1983,7 +2023,7 @@ fn reg_err_browse_and_files_report_missing_non_dir_fifo_and_name_taken() {
             ws_s, ws_s, ws_s, ws_s
         );
         let mut out = Vec::new();
-        run_files_loop(Cursor::new(reqs.into_bytes()), &mut out).unwrap();
+        run_files_loop(&ws_s, Cursor::new(reqs.into_bytes()), &mut out).unwrap();
         std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644)).unwrap();
 
         let msgs: Vec<Value> = String::from_utf8_lossy(&out)

@@ -4,6 +4,7 @@ import androidx.compose.runtime.saveable.SaverScope
 import app.oopbot.core.model.ExplorerSort
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
+import app.oopbot.host.FilesRootKind
 import app.oopbot.host.HostText
 import app.oopbot.host.WorkspaceFolders
 import kotlinx.coroutines.awaitCancellation
@@ -33,14 +34,17 @@ class FileExplorerStateTest {
     var stalled = emptySet<String>()
     var createFailure: FileError? = null
 
-    override suspend fun list(root: String, path: String): List<FileEntry> {
+    override suspend fun list(root: String, kind: FilesRootKind, path: String): List<FileEntry> {
       if (path in stalled) awaitCancellation()
       return folders[path] ?: throw FileError(HostText("This file or folder no longer exists."), "files_gone")
     }
 
-    override suspend fun createFolder(root: String, parent: String, name: String): String {
-      val failure = createFailure ?: error("unused")
-      throw failure
+    var created: Triple<FilesRootKind, String, String>? = null
+
+    override suspend fun createFolder(root: String, kind: FilesRootKind, parent: String, name: String): String {
+      created = Triple(kind, parent, name)
+      createFailure?.let { throw it }
+      return if (parent == ROOT_FOLDER) name else "$parent/$name"
     }
   }
 
@@ -130,7 +134,7 @@ class FileExplorerStateTest {
     val state = restored(folders, setOf("src"), anchor = null)
     reopen(state)
 
-    val reported = runBlocking { state.createFolder("x") }
+    val reported = runBlocking { state.createFolder(ROOT_FOLDER, "x") }
 
     assertEquals("A file or folder named x already exists.", reported)
     assertNull(state.failure)
@@ -146,13 +150,58 @@ class FileExplorerStateTest {
     val state = restored(folders, setOf("src"), anchor = null)
     reopen(state)
 
-    val reported = runBlocking { state.createFolder("x") }
+    val reported = runBlocking { state.createFolder(ROOT_FOLDER, "x") }
 
     assertNull(reported)
     assertEquals("devbox isn't connected.", state.failure)
     assertEquals("remote_not_connected", state.failureCode)
     assertEquals(emptyMap<String, List<FileEntry>>(), state.directories)
     assertEquals(setOf("src"), state.expanded)
+  }
+
+  @Test
+  fun newFolderParentIsTheFolderItselfOrTheFilesParent() {
+    assertEquals("src", newFolderParent(folder("src")))
+    assertEquals("src/main", newFolderParent(folder("src/main")))
+    assertEquals("src", newFolderParent(file("src/app.ts")))
+    assertEquals(ROOT_FOLDER, newFolderParent(file("README.md")))
+  }
+
+  @Test
+  fun creatingAFolderInContextPassesParentAndKindAndExpandsIt() {
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders, FilesRootKind.Home)
+    reopen(state)
+
+    val reported = runBlocking { state.createFolder("src", "new") }
+
+    assertNull(reported)
+    assertEquals(Triple(FilesRootKind.Home, "src", "new"), folders.created)
+    assertTrue("src" in state.expanded)
+  }
+
+  @Test
+  fun homeAndWorkspaceTreesAreSeparateStates() {
+    val trees = ExplorerTrees(Folders(workspace))
+    val workspaceTree = trees["/work", FilesRootKind.Workspace]
+    val homeTree = trees["/work", FilesRootKind.Home]
+    assertTrue(workspaceTree !== homeTree)
+    assertTrue(homeTree === trees["/other", FilesRootKind.Home])
+    assertEquals(FilesRootKind.Home, homeTree.kind)
+  }
+
+  @Test
+  fun aHomeTreeSavesAndRestoresWithItsRootKind() {
+    val saver = ExplorerTrees.saver(Folders(workspace))
+    val saved = arrayListOf(
+      arrayListOf<Any?>("/work", "Home", arrayListOf("src"), "src/app.ts", 12),
+    )
+
+    val trees = saver.restore(saved)!!
+
+    assertEquals(FilesRootKind.Home, trees["/work", FilesRootKind.Home].kind)
+    assertEquals(setOf("src"), trees["/work", FilesRootKind.Home].expanded)
+    assertEquals(saved.toSet(), with(saver) { SaverScope { true }.save(trees) }!!.toSet())
   }
 
   @Test
@@ -209,12 +258,12 @@ class FileExplorerStateTest {
   private inner class RemoteFolders : WorkspaceFolders {
     var connected = false
 
-    override suspend fun list(root: String, path: String): List<FileEntry> {
+    override suspend fun list(root: String, kind: FilesRootKind, path: String): List<FileEntry> {
       if (!connected) throw FileError(HostText("devbox isn't connected."), "remote_not_connected")
       return workspace.getValue(path)
     }
 
-    override suspend fun createFolder(root: String, parent: String, name: String) = error("unused")
+    override suspend fun createFolder(root: String, kind: FilesRootKind, parent: String, name: String) = error("unused")
   }
 
   @Test
@@ -234,12 +283,12 @@ class FileExplorerStateTest {
 
   /** [workspace] where listing [remotePath] fails with a remote code while the rest lists fine. */
   private inner class PartialRemoteFolders(val remotePath: String) : WorkspaceFolders {
-    override suspend fun list(root: String, path: String): List<FileEntry> {
+    override suspend fun list(root: String, kind: FilesRootKind, path: String): List<FileEntry> {
       if (path == remotePath) throw FileError(HostText("devbox isn't connected."), "remote_not_connected")
       return workspace.getValue(path)
     }
 
-    override suspend fun createFolder(root: String, parent: String, name: String) = error("unused")
+    override suspend fun createFolder(root: String, kind: FilesRootKind, parent: String, name: String) = error("unused")
   }
 
   @Test

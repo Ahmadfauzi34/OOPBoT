@@ -8,6 +8,7 @@ import app.oopbot.core.model.folderKey
 import app.oopbot.host.FileContent
 import app.oopbot.host.FileError
 import app.oopbot.host.FileHost
+import app.oopbot.host.FilesRootKind
 import app.oopbot.host.HostRejected
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +29,8 @@ internal class FileTab(
   val id: Int,
   val cwd: String,
   val path: String,
-  private val read: suspend (cwd: String, path: String) -> FileContent,
+  val kind: FilesRootKind = FilesRootKind.Workspace,
+  private val read: suspend (cwd: String, kind: FilesRootKind, path: String) -> FileContent,
 ) {
   private val stateFlow = MutableStateFlow<FileState>(FileState.Loading)
 
@@ -45,7 +47,7 @@ internal class FileTab(
   /** Reads the file again, since the engine may have changed it; what was read before stays shown until then. */
   suspend fun reload() {
     stateFlow.value = try {
-      FileState.Loaded(read(cwd, path))
+      FileState.Loaded(read(cwd, kind, path))
     } catch (error: HostRejected) {
       FileState.Failed(error.error)
     } catch (error: FileError) {
@@ -67,12 +69,14 @@ internal class FileTabRegistry(private val files: FileHost, private val tabs: Op
    * Shows [path]'s tab in the folder [cwd] in [pane], opening one when the file has none. Returns false, showing
    * nothing, when the other pane shows the file.
    */
-  fun open(pane: Pane, cwd: String, path: String): Boolean = tabs.show(pane, tabFor(cwd, path))
+  fun open(pane: Pane, cwd: String, path: String, kind: FilesRootKind = FilesRootKind.Workspace): Boolean =
+    tabs.show(pane, tabFor(cwd, path, kind))
 
   /** [path]'s tab in the folder [cwd]: the open one, else a new one, which isn't open until [OpenTabs] holds it. */
-  fun tabFor(cwd: String, path: String): WorkspaceTab {
+  fun tabFor(cwd: String, path: String, kind: FilesRootKind = FilesRootKind.Workspace): WorkspaceTab {
     val folder = folderKey(cwd)
-    return tabs.tabs.value.firstOrNull { it is WorkspaceTab.File && it.cwd == folder && it.file.path == path }
-      ?: WorkspaceTab.File(FileTab(nextId++, folder, path, files::read))
+    return tabs.tabs.value.firstOrNull {
+      it is WorkspaceTab.File && it.cwd == folder && it.file.path == path && it.file.kind == kind
+    } ?: WorkspaceTab.File(FileTab(nextId++, folder, path, kind, files::read))
   }
 }

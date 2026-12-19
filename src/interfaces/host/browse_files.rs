@@ -160,10 +160,36 @@ pub(super) fn run_browse_loop<R: BufRead, W: Write>(
 /// Menangani mode `files`: backend File Explorer workspace di UI Android
 pub(super) async fn handle_files_mode(
     _params: Value,
+    home: &str,
     reader: BufReader<TcpStream>,
     writer: BufWriter<TcpStream>,
 ) -> Result<(), BoxError> {
-    run_files_loop(reader, writer)
+    run_files_loop(home, reader, writer)
+}
+
+/// The root a files request may browse: an allowlist, never a free path for `home`. `workspace` (the
+/// default when `rootKind` is absent, as older clients send) takes the workspace path in `root`; `home`
+/// is this engine's own `$HOME`, resolved here, and a client-sent `root` with it is refused. Any other
+/// `rootKind` is refused.
+pub(super) fn resolve_files_root(req: &Value, home: &str) -> Result<String, FilesErr> {
+    match req["rootKind"].as_str() {
+        None | Some("workspace") => Ok(req["root"].as_str().unwrap_or("").to_string()),
+        Some("home") => {
+            if req["root"].as_str().is_some_and(|root| !root.is_empty()) {
+                return Err(FilesErr::simple(
+                    "outside_workspace",
+                    "files_outside_workspace",
+                    "The home root takes no client path.",
+                ));
+            }
+            Ok(home.to_string())
+        }
+        Some(_) => Err(FilesErr::simple(
+            "outside_workspace",
+            "files_outside_workspace",
+            "That root is not allowed.",
+        )),
+    }
 }
 
 pub(super) fn is_safe_relative_subpath(raw: &str) -> bool {
@@ -386,6 +412,7 @@ pub(super) fn resolve_scoped_path(
 }
 
 pub(super) fn run_files_loop<R: BufRead, W: Write>(
+    home: &str,
     mut reader: R,
     mut writer: W,
 ) -> Result<(), BoxError> {
@@ -412,7 +439,23 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
         };
 
         let id = req["id"].as_i64().unwrap_or(0);
-        let root = req["root"].as_str().unwrap_or("");
+        // A refused root answers in the request's own reply shape, so the client hears why.
+        let root = match resolve_files_root(&req, home) {
+            Ok(root) => root,
+            Err(ferr) => {
+                let (kind, entries) = match req["type"].as_str() {
+                    Some("oopbot_files_list") => ("oopbot_files_listing", true),
+                    Some("oopbot_files_mkdir") => ("oopbot_files_made", false),
+                    _ => ("oopbot_files_file", false),
+                };
+                let reply = files_err_reply(kind, id, req["path"].as_str(), &ferr, entries);
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+                line.clear();
+                continue;
+            }
+        };
+        let root = root.as_str();
         let path = req["path"].as_str().unwrap_or(".");
 
         match req["type"].as_str() {
