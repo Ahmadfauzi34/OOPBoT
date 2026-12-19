@@ -36,8 +36,28 @@ class CodeHighlightingTest {
     assertEquals(Token.Constant, tokenFor("tag.attribute"))
     assertEquals(Token.Tag, tokenFor("tag.builtin"))
     assertEquals(Token.Constant, tokenFor("string.special.key"))
+    assertEquals(Token.Number, tokenFor("number"))
+    assertEquals(Token.Variable, tokenFor("variable.parameter"))
+    assertEquals(Token.Property, tokenFor("property"))
+    assertEquals(Token.Keyword, tokenFor("punctuation.bracket"))
+    assertEquals(Token.Keyword, tokenFor("operator"))
     assertNull(tokenFor("_function"))
     assertNull(tokenFor("spell"))
+  }
+
+  @Test
+  fun thePaletteIsAhmadsVsCodeHexesExactly() {
+    val palette = syntaxPalette()
+    assertEquals(Color(0xFFE5C07B), palette[Token.Keyword])
+    assertEquals(Color(0xFFE5C07B), palette[Token.Number])
+    assertEquals(Color(0xFFE06C75), palette[Token.String])
+    assertEquals(Color(0xFFE06C75), palette[Token.Property])
+    assertEquals(Color(0xFFE06C75), palette[Token.Tag])
+    assertEquals(Color(0xFF61AFEF), palette[Token.Function])
+    assertEquals(Color(0xFF61AFEF), palette[Token.Variable])
+    assertEquals(Color(0xFF61AFEF), palette[Token.Type])
+    assertEquals(Color(0xFF61AFEF), palette[Token.Constant])
+    assertEquals(Color(0xFF5C6370), palette[Token.Comment])
   }
 
   @Test
