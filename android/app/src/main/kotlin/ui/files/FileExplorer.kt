@@ -66,7 +66,6 @@ import app.oopbot.ui.git.TrustPrompt
 import app.oopbot.ui.git.shownExplorerTab
 import app.oopbot.ui.remote.RemoteConnectDialogs
 import app.oopbot.ui.remote.rememberRemoteConnector
-import app.oopbot.ui.settings.copyToClipboard
 import app.oopbot.ui.sidebar.rememberFolderNames
 import app.oopbot.ui.theme.OopbotFonts
 import app.oopbot.ui.theme.OopbotTokens
@@ -254,28 +253,7 @@ private fun FilesPane(
       state = state,
       entries = entries,
       selectedPath = selectedPath,
-      actions = ExplorerTreeActions(
-        onToggle = { folder -> scope.launch { report(state.toggle(folder)) } },
-        onOpenFile = onOpenFile,
-        onNewFolderHere = { entry ->
-          if (entry.isDirectory && entry.path !in state.expanded) {
-            scope.launch { report(state.toggle(entry)) }
-          }
-          state.creatingFolderIn = newFolderParent(entry)
-        },
-        onNewFileHere = { entry ->
-          if (entry.isDirectory && entry.path !in state.expanded) {
-            scope.launch { report(state.toggle(entry)) }
-          }
-          state.creatingFileIn = newFolderParent(entry)
-        },
-        onRename = { entry, name -> scope.launch { report(state.rename(entry, name)) } },
-        onCopyPath = { entry -> copyToClipboard(context, entry.name, fullPath(state, names, entry)) },
-        fullPath = { entry -> fullPath(state, names, entry) },
-        onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
-        onCreateFile = { parent, name -> scope.launch { report(state.createFile(parent, name)) } },
-        onRetry = { scope.launch { state.refresh() } },
-      ),
+      actions = treeActions(state, scope, report, onOpenFile, context, names),
       modifier = Modifier.weight(1f),
     )
   }

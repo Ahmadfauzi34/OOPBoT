@@ -829,12 +829,24 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                                     false,
                                 )
                             } else {
-                                match std::fs::rename(&lexical, &target) {
+                                match rename_noreplace(&lexical, &target) {
                                     Ok(()) => json!({
                                         "type": "oopbot_files_renamed",
                                         "id": id,
                                         "path": rel_join(parent_rel, name)
                                     }),
+                                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                        // The target appeared after the check above;
+                                        // rename_noreplace refused instead of overwriting.
+                                        let ferr = name_taken_err(name);
+                                        files_err_reply(
+                                            "oopbot_files_renamed",
+                                            id,
+                                            Some(path),
+                                            &ferr,
+                                            false,
+                                        )
+                                    }
                                     Err(e) => {
                                         let ferr = describe_files_io_error(&e);
                                         files_err_reply(
@@ -860,6 +872,48 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
     }
 
     Ok(())
+}
+
+/// Rename that never overwrites: a target appearing after the caller's
+/// existence check is an `AlreadyExists` error, not a silent overwrite.
+/// Linux/Android use renameat2(RENAME_NOREPLACE) so the check and the
+/// rename are one atomic step; where the syscall is unavailable
+/// (ENOSYS/EINVAL, or other platforms) this falls back to check+rename,
+/// which keeps the refusal but reopens the race window on that kernel.
+pub(super) fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let from_c = CString::new(from.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        let to_c = CString::new(to.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        // SAFETY: both C strings outlive the call; AT_FDCWD makes the
+        // absolute paths resolve as themselves.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                from_c.as_ptr(),
+                libc::AT_FDCWD,
+                to_c.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::ENOSYS) | Some(libc::EINVAL) => {}
+            _ => return Err(err),
+        }
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+    }
+    std::fs::rename(from, to)
 }
 
 pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {

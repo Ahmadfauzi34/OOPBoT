@@ -24,6 +24,11 @@ serde_json = "1.0"
 dotenvy = "0.15"
 async-trait = "0.1"
 
+# renameat2(RENAME_NOREPLACE) untuk rename file manager yang atomik
+# menolak overwrite; sudah dependensi transitif (0.2.191 di lock).
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"
+
 [profile.release]
 opt-level = 3
 lto = true

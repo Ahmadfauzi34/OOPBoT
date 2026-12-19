@@ -26,8 +26,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -148,7 +146,11 @@ private fun TreeRows(
           depth = row.depth,
           isDirectory = row.isDirectory,
           onCommit = { name ->
-            if (row.isDirectory) actions.onCreateFolder(row.parent, name) else actions.onCreateFile(row.parent, name)
+            if (row.isDirectory) {
+              actions.create.onCreateFolder(row.parent, name)
+            } else {
+              actions.create.onCreateFile(row.parent, name)
+            }
           },
           onCancel = {
             state.creatingFolderIn = null
@@ -181,8 +183,6 @@ private fun EntryRow(
   actions: ExplorerTreeActions,
 ) {
   var menuOpen by remember { mutableStateOf(false) }
-  var renaming by remember { mutableStateOf(false) }
-  var showingProperties by remember { mutableStateOf(false) }
   val onClick = { if (entry.isDirectory) actions.onToggle(entry) else actions.onOpenFile(entry.path) }
   Box {
     TreeRow(
@@ -211,55 +211,8 @@ private fun EntryRow(
         overflow = TextOverflow.Ellipsis,
       )
     }
-    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-      EntryMenuItem(
-        label = stringResource(
-          if (entry.isDirectory) R.string.files_new_folder_here else R.string.files_new_folder,
-        ),
-      ) {
-        menuOpen = false
-        actions.onNewFolderHere(entry)
-      }
-      EntryMenuItem(
-        label = stringResource(
-          if (entry.isDirectory) R.string.files_new_file_here else R.string.files_new_file,
-        ),
-      ) {
-        menuOpen = false
-        actions.onNewFileHere(entry)
-      }
-      EntryMenuItem(label = stringResource(R.string.files_rename)) {
-        menuOpen = false
-        renaming = true
-      }
-      EntryMenuItem(label = stringResource(R.string.file_copy_path)) {
-        menuOpen = false
-        actions.onCopyPath(entry)
-      }
-      EntryMenuItem(label = stringResource(R.string.files_properties)) {
-        menuOpen = false
-        showingProperties = true
-      }
-    }
-    if (renaming) {
-      RenameDialog(
-        entry = entry,
-        onDismiss = { renaming = false },
-        onRename = { name ->
-          renaming = false
-          actions.onRename(entry, name)
-        },
-      )
-    }
-    if (showingProperties) {
-      PropertiesDialog(entry, actions.fullPath(entry)) { showingProperties = false }
-    }
+    EntryContextMenu(entry, actions.entry, menuOpen) { menuOpen = false }
   }
-}
-
-@Composable
-private fun EntryMenuItem(label: String, onClick: () -> Unit) {
-  DropdownMenuItem(text = { Text(label) }, onClick = onClick)
 }
 
 /**
@@ -314,15 +267,7 @@ private fun NewEntryRow(depth: Int, isDirectory: Boolean, onCommit: (String) -> 
       keyboardActions = KeyboardActions(onDone = { commit() }),
       decorationBox = { field ->
         Box {
-          if (name.isEmpty()) {
-            Text(
-              text = stringResource(
-                if (isDirectory) R.string.files_folder_placeholder else R.string.files_file_placeholder,
-              ),
-              color = colors.foregroundExtraMuted,
-              fontSize = OopbotTokens.FontSize.base,
-            )
-          }
+          if (name.isEmpty()) NewEntryPlaceholder(isDirectory)
           field()
         }
       },

@@ -525,6 +525,26 @@ fn test_files_create_and_rename_refusals() {
 }
 
 #[test]
+fn test_rename_noreplace_refuses_existing_target() {
+    let base = std::env::temp_dir().join(format!("oopbot_rename_noreplace_{}", epoch_ms()));
+    std::fs::create_dir_all(&base).unwrap();
+    let from = base.join("from.txt");
+    let to = base.join("to.txt");
+    std::fs::write(&from, "keep").unwrap();
+    std::fs::write(&to, "taken").unwrap();
+    // The atomic path itself refuses: neither file is touched.
+    let err = rename_noreplace(&from, &to).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(&from).unwrap(), "keep");
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "taken");
+    let free = base.join("free.txt");
+    rename_noreplace(&from, &free).unwrap();
+    assert_eq!(std::fs::read_to_string(&free).unwrap(), "keep");
+    assert!(!from.exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn test_sha256_hex() {
     assert_eq!(
         sha256_hex(b""),

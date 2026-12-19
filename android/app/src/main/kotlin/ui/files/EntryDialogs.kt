@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +30,73 @@ import app.oopbot.ui.theme.oopbotColors
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+
+/** [entry]'s long-press menu while [open], with the rename and properties dialogs it opens. */
+@Composable
+internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boolean, onDismiss: () -> Unit) {
+  var renaming by remember { mutableStateOf(false) }
+  var showingProperties by remember { mutableStateOf(false) }
+  DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+    EntryMenuItem(
+      label = stringResource(
+        if (entry.isDirectory) R.string.files_new_folder_here else R.string.files_new_folder,
+      ),
+    ) {
+      onDismiss()
+      actions.onNewFolderHere(entry)
+    }
+    EntryMenuItem(
+      label = stringResource(
+        if (entry.isDirectory) R.string.files_new_file_here else R.string.files_new_file,
+      ),
+    ) {
+      onDismiss()
+      actions.onNewFileHere(entry)
+    }
+    EntryMenuItem(label = stringResource(R.string.files_rename)) {
+      onDismiss()
+      renaming = true
+    }
+    EntryMenuItem(label = stringResource(R.string.file_copy_path)) {
+      onDismiss()
+      actions.onCopyPath(entry)
+    }
+    EntryMenuItem(label = stringResource(R.string.files_properties)) {
+      onDismiss()
+      showingProperties = true
+    }
+  }
+  if (renaming) {
+    RenameDialog(
+      entry = entry,
+      onDismiss = { renaming = false },
+      onRename = { name ->
+        renaming = false
+        actions.onRename(entry, name)
+      },
+    )
+  }
+  if (showingProperties) {
+    PropertiesDialog(entry, actions.fullPath(entry)) { showingProperties = false }
+  }
+}
+
+@Composable
+private fun EntryMenuItem(label: String, onClick: () -> Unit) {
+  DropdownMenuItem(text = { Text(label) }, onClick = onClick)
+}
+
+/** The hint inside a new entry's empty name field. */
+@Composable
+internal fun NewEntryPlaceholder(isDirectory: Boolean) {
+  Text(
+    text = stringResource(
+      if (isDirectory) R.string.files_folder_placeholder else R.string.files_file_placeholder,
+    ),
+    color = oopbotColors.foregroundExtraMuted,
+    fontSize = OopbotTokens.FontSize.base,
+  )
+}
 
 /** Renames [entry]: the field starts at its name, selected up to the extension so typing replaces the stem. */
 @Composable
