@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.30] - 2026-12-19
+
+### Fixed
+- **Stale sheet decision pinned (#104):** the rule for when a sheet dismisses because its target vanished is one pure function with a matrix test; a widget sheet that vanished stays dismissed by decision.
+- **Held unnamed turn dropped on process close (#105):** a turn held for an unnamed chat no longer outlives its process; main-thread log assertions added.
+
+### Changed
+- **Compose harness spike (#106):** first Compose UI test under Robolectric (Changes sheet expand/collapse), with the native-highlighting boundary documented.
+
 ## [0.5.29] - 2026-12-15
 
 ### Added
