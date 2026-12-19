@@ -109,7 +109,7 @@ internal fun ExplorerTree(
     if (parentIndex < 0) {
       listOf(ExplorerRow.NewFolder(creatingIn, 0)) + entries
     } else {
-      entries.toMutableList().apply {
+      entries.toMutableList<ExplorerRow>().apply {
         add(parentIndex + 1, ExplorerRow.NewFolder(creatingIn, entries[parentIndex].depth + 1))
       }
     }
