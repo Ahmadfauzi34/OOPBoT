@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -166,8 +165,7 @@ private fun DiffChevron(expanded: Boolean, onToggle: () -> Unit) {
   )
   Box(
     modifier = Modifier
-      .minimumInteractiveComponentSize()
-      .size(36.dp)
+      .size(48.dp)
       .semantics { stateDescription = state }
       .clickable(role = Role.Button, onClick = onToggle),
     contentAlignment = Alignment.Center,
