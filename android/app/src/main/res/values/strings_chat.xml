@@ -211,6 +211,8 @@
     <string name="changes_sheet_subtitle">Files the agent edited in this chat</string>
     <string name="changes_expand_diff">Show diff</string>
     <string name="changes_collapse_diff">Hide diff</string>
+    <string name="changes_diff_expanded">Expanded</string>
+    <string name="changes_diff_collapsed">Collapsed</string>
     <!-- %1$d is how many diff lines the sheet left out. -->
     <plurals name="changes_diff_more_lines">
         <item quantity="one">… and %1$d more line</item>

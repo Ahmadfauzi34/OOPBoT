@@ -1,14 +1,18 @@
 package app.oopbot.ui.chat
 
 import android.app.Application
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import app.oopbot.core.model.AppTheme
 import app.oopbot.ui.theme.OopbotTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,7 +53,15 @@ class ChangesSheetTest {
     compose.onNodeWithText("src/notes.zzz").assertIsDisplayed()
     compose.onNodeWithText("new line", substring = true).assertDoesNotExist()
 
+    // L2: collapsed state is announced, and the clickable node is at least 48dp tall.
+    val chevron = compose.onNodeWithContentDescription("Show diff").fetchSemanticsNode()
+    assertEquals("Collapsed", chevron.config[SemanticsProperties.StateDescription])
+    val density = compose.density
+    assertTrue(with(density) { chevron.boundsInRoot.height.toDp() } >= 48.dp)
+
     compose.onNodeWithContentDescription("Show diff").performClick()
+    val expandedChevron = compose.onNodeWithContentDescription("Hide diff").fetchSemanticsNode()
+    assertEquals("Expanded", expandedChevron.config[SemanticsProperties.StateDescription])
     // Diff lines render with a "+ "/"- " marker, so text matching is by substring. Exists, not displayed: the expanded diff can sit below the sheet's visible fold in the test window,
     // and AnimatedVisibility composes it over frames, so wait for the nodes rather than sampling once.
     compose.waitUntil(timeoutMillis = 5_000) {

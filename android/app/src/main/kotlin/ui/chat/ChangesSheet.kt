@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,6 +124,7 @@ private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
+        .clickable(role = Role.Button, onClick = onClick)
         .padding(
           start = OopbotTokens.Spacing.s16,
           end = OopbotTokens.Spacing.s8,
@@ -132,7 +136,7 @@ private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
     ) {
       Text(
         text = file.path,
-        modifier = Modifier.weight(1f).clickable(role = Role.Button, onClick = onClick),
+        modifier = Modifier.weight(1f),
         color = oopbotColors.foreground,
         fontFamily = OopbotFonts.mono,
         fontSize = OopbotTokens.FontSize.base,
@@ -157,9 +161,14 @@ private fun EditedFileRow(file: EditedFile, onClick: () -> Unit) {
 /** The row's expand/collapse chevron: right while the diff is hidden, up while it shows. */
 @Composable
 private fun DiffChevron(expanded: Boolean, onToggle: () -> Unit) {
+  val state = stringResource(
+    if (expanded) R.string.changes_diff_expanded else R.string.changes_diff_collapsed,
+  )
   Box(
     modifier = Modifier
+      .minimumInteractiveComponentSize()
       .size(36.dp)
+      .semantics { stateDescription = state }
       .clickable(role = Role.Button, onClick = onToggle),
     contentAlignment = Alignment.Center,
   ) {
