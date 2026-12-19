@@ -34,6 +34,18 @@ internal enum class Grammar(val id: String, vararg val names: String) {
   TSX("tsx", "tsx"),
   TYPESCRIPT("typescript", "typescript", "ts", "mts", "cts"),
   XML("xml", "xml", "svg", "xsd", "xsl", "xslt", "plist"),
+  CMAKE("cmake", "cmake"),
+  DIFF("diff", "diff", "patch"),
+  ELIXIR("elixir", "elixir", "ex", "exs"),
+  GRAPHQL("graphql", "graphql", "gql"),
+  HASKELL("haskell", "haskell", "hs", "lhs"),
+  MARKDOWN("markdown", "markdown", "md"),
+  PROTO("proto", "proto"),
+  SCALA("scala", "scala", "sc"),
+  SCSS("scss", "scss"),
+  SQL("sql", "sql"),
+  VUE("vue", "vue"),
+  ZIG("zig", "zig"),
   YAML("yaml", "yaml", "yml"),
   ;
 

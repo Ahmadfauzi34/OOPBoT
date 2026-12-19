@@ -26,7 +26,9 @@ class CodeHighlightingTest {
 
   @Test
   fun unknownFencesStayPlain() {
-    assertNull(Grammar.forName("markdown"))
+    assertEquals(Grammar.MARKDOWN, Grammar.forName("markdown"))
+    assertEquals(Grammar.SQL, Grammar.forName("sql"))
+    assertEquals(Grammar.VUE, grammarOf("src/App.vue"))
     assertNull(Grammar.forName("text"))
     assertNull(Grammar.forName(""))
   }
