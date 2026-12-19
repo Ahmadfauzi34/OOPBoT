@@ -121,7 +121,7 @@ internal fun rememberHighlightedCode(code: String, language: String?): Annotated
   val themeColors = oopbotColors
   val cached = remember(code, grammar, themeColors) { HighlightCache.shared.get(grammar, themeColors, code) }
   if (cached != null) return cached
-  val palette = remember(themeColors) { palette(themeColors) }
+  val palette = remember { syntaxPalette() }
   val assets = LocalContext.current.assets
   val latestCode by rememberUpdatedState(code)
   var highlighted by remember(grammar, themeColors) { mutableStateOf<AnnotatedString?>(null) }
@@ -155,11 +155,11 @@ internal fun rememberHighlightedCode(code: String, language: String?): Annotated
 }
 
 /**
- * [code] coloured by [grammar] for the [theme]'s palette, in one parse on the calling thread, for callers that colour
- * many texts off the main thread themselves.
+ * [code] coloured by [grammar] in the fixed syntax palette, in one parse on the calling thread, for callers that
+ * colour many texts off the main thread themselves.
  */
-internal fun highlightCode(code: String, grammar: LoadedGrammar, theme: OopbotColors): AnnotatedString {
-  val colors = captureColors(grammar, palette(theme))
+internal fun highlightCode(code: String, grammar: LoadedGrammar): AnnotatedString {
+  val colors = captureColors(grammar, syntaxPalette())
   return SyntaxSession(grammar).use { session ->
     paint(code, session.captures(code) { colors[it] != null }, colors::get)
   }
@@ -251,7 +251,7 @@ internal fun AnnotatedString.splitLines(): List<AnnotatedString> {
 }
 
 /** How OOPBoT colours a highlight capture. [Plain] takes the text's own colour, even inside a coloured capture. */
-internal enum class Token { Plain, Keyword, String, Constant, Comment, Function, Type, Tag }
+internal enum class Token { Plain, Keyword, String, Constant, Number, Comment, Function, Type, Tag, Variable, Property }
 
 /**
  * The token a capture name colours as: its own entry, else its parent's (`function.method.builtin`, then
@@ -307,9 +307,9 @@ private val TOKENS = mapOf(
   "operator" to Token.Keyword,
   "preproc" to Token.Keyword,
   "punctuation.special" to Token.Keyword,
-  "number" to Token.Constant,
+  "number" to Token.Number,
   "identifier.constant" to Token.Constant,
-  "float" to Token.Constant,
+  "float" to Token.Number,
   "boolean" to Token.Constant,
   "constant" to Token.Constant,
   "attribute" to Token.Constant,
@@ -322,25 +322,33 @@ private val TOKENS = mapOf(
   "module" to Token.Type,
   "namespace" to Token.Type,
   "tag" to Token.Tag,
+  "tag.builtin" to Token.Tag,
   "tag.delimiter" to Token.Plain,
-  "variable" to Token.Plain,
-  "property" to Token.Plain,
-  "field" to Token.Plain,
+  "variable" to Token.Variable,
+  "property" to Token.Property,
+  "field" to Token.Property,
   "label" to Token.Plain,
-  "punctuation" to Token.Plain,
+  "punctuation" to Token.Keyword,
   "delimiter" to Token.Plain,
   "embedded" to Token.Plain,
   "none" to Token.Plain,
 )
 
-/** The syntax palette, by token, from the theme's own roles so code reads as part of the app. */
-private fun palette(colors: OopbotColors) = mapOf(
+/**
+ * The syntax palette, by token: Ahmad's VS Code tokenColorCustomizations, exact hexes — keywords, numbers,
+ * operators and braces #E5C07B; strings, properties and tags #E06C75; functions, variables, types and language
+ * constants #61AFEF; comments #5C6370. Fixed across themes by his decision.
+ */
+internal fun syntaxPalette() = mapOf(
   Token.Plain to Color.Unspecified,
-  Token.Keyword to colors.accent,
-  Token.String to colors.dotSuccess,
-  Token.Constant to colors.info,
-  Token.Comment to colors.codeComment,
-  Token.Function to colors.dotWarning,
-  Token.Type to colors.extension,
-  Token.Tag to colors.dotDanger,
+  Token.Keyword to Color(0xFFE5C07B),
+  Token.String to Color(0xFFE06C75),
+  Token.Constant to Color(0xFF61AFEF),
+  Token.Number to Color(0xFFE5C07B),
+  Token.Comment to Color(0xFF5C6370),
+  Token.Function to Color(0xFF61AFEF),
+  Token.Type to Color(0xFF61AFEF),
+  Token.Tag to Color(0xFFE06C75),
+  Token.Variable to Color(0xFF61AFEF),
+  Token.Property to Color(0xFFE06C75),
 )

@@ -197,7 +197,7 @@ internal fun highlightDiffSection(
     val cached = HighlightCache.shared.get(grammar, theme, text)
     val painted = cached ?: run {
       val active = loaded ?: loadGrammar(grammar, assets).also { loaded = it }
-      highlightCode(text, active, theme).also { HighlightCache.shared.put(grammar, theme, text, it) }
+      highlightCode(text, active).also { HighlightCache.shared.put(grammar, theme, text, it) }
     }
     painted.splitLines()
   }
