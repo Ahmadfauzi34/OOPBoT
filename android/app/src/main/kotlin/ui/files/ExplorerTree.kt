@@ -65,16 +65,6 @@ import app.oopbot.ui.remote.RemoteConnectAction
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
 
-/** What the tree's rows ask for: open or expand an entry, its context menu's actions, create a folder, retry. */
-internal class ExplorerTreeActions(
-  val onToggle: (FileEntry) -> Unit,
-  val onOpenFile: (path: String) -> Unit,
-  val onNewFolderHere: (FileEntry) -> Unit,
-  val onCopyPath: (FileEntry) -> Unit,
-  val onCreateFolder: (parent: String, name: String) -> Unit,
-  val onRetry: () -> Unit,
-)
-
 /**
  * [state]'s tree as [entries], the rows [explorerRows] gives for it: its failure, or a spinner until the top folder is
  * listed and a restored tree is scrolled back, then the rows under the new folder's name field while one is being

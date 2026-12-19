@@ -38,6 +38,19 @@ import kotlinx.coroutines.withContext
 /** Where a tree's listing snapshot persists: the [cache] it is saved to, on [scope]. */
 internal class TreePersistence(val cache: ExplorerCache, val scope: CoroutineScope)
 
+/** The file the explorer highlights: its [path] in the tree of root [kind]. */
+internal class ExplorerSelection(val path: String?, val kind: FilesRootKind = FilesRootKind.Workspace)
+
+/** What the tree's rows ask for: open or expand an entry, its context menu's actions, create a folder, retry. */
+internal class ExplorerTreeActions(
+  val onToggle: (FileEntry) -> Unit,
+  val onOpenFile: (path: String) -> Unit,
+  val onNewFolderHere: (FileEntry) -> Unit,
+  val onCopyPath: (FileEntry) -> Unit,
+  val onCreateFolder: (parent: String, name: String) -> Unit,
+  val onRetry: () -> Unit,
+)
+
 /** The workspace's top folder, as the `files` host spells it. */
 internal const val ROOT_FOLDER = "."
 

@@ -74,9 +74,6 @@ import app.oopbot.ui.theme.oopbotColors
 import app.oopbot.ui.uiGraph
 import kotlinx.coroutines.launch
 
-/** The file the explorer highlights: its [path] in the tree of root [kind]. */
-internal class ExplorerSelection(val path: String?, val kind: FilesRootKind = FilesRootKind.Workspace)
-
 /**
  * The explorer: a full-width panel beside the workspace with the Changes and Files tabs and a close
  * button. Files has a toolbar to collapse every folder, create a folder at the top of the workspace, show or hide dot
@@ -236,9 +233,7 @@ private fun FilesPane(
   val context = LocalContext.current
   val names = rememberFolderNames()
   Column(modifier = modifier) {
-    if (showRootPicker && state != null) {
-      RootPicker(kind = state.kind, onSelect = onSelectRoot)
-    }
+    if (showRootPicker && state != null) RootPicker(kind = state.kind, onSelect = onSelectRoot)
     ExplorerToolbar(
       sort = sort,
       showHidden = showHidden,
