@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performLongClick
 import androidx.compose.ui.unit.dp
 import app.oopbot.core.model.AppTheme
 import app.oopbot.ui.theme.OopbotTheme
@@ -44,9 +45,10 @@ class ChangesSheetTest {
       figure = null,
       diff = listOf("old line" to "new line"),
     )
+    var opened = 0
     compose.setContent {
       OopbotTheme(AppTheme.Stone) {
-        ChangesSheet(files = listOf(file), onOpenTool = {}, onDismiss = {})
+        ChangesSheet(files = listOf(file), onOpenTool = { opened++ }, onDismiss = {})
       }
     }
 
@@ -72,5 +74,14 @@ class ChangesSheetTest {
     compose.onNodeWithContentDescription("Hide diff").performClick()
     compose.waitForIdle()
     compose.onNodeWithText("new line", substring = true).assertDoesNotExist()
+
+    // Tapping the file name toggles the diff too; long-press opens the tool call.
+    compose.onNodeWithText("src/notes.zzz").performClick()
+    compose.waitUntil(timeoutMillis = 5_000) {
+      compose.onAllNodesWithText("new line", substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
+    assertEquals(0, opened)
+    compose.onNodeWithText("src/notes.zzz").performLongClick()
+    assertEquals(1, opened)
   }
 }
