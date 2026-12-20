@@ -39,7 +39,6 @@ internal class FileTab(
   val cwd: String,
   val path: String,
   val kind: FilesRootKind = FilesRootKind.Workspace,
-  private val read: suspend (cwd: String, kind: FilesRootKind, path: String) -> FileContent,
   private val write: suspend (
     cwd: String,
     kind: FilesRootKind,
@@ -48,6 +47,8 @@ internal class FileTab(
     baseHash: String,
     force: Boolean,
   ) -> String = { _, _, _, _, _, _ -> error("not writable") },
+  // Last, so a trailing lambda still binds to the read as it did before the editor.
+  private val read: suspend (cwd: String, kind: FilesRootKind, path: String) -> FileContent,
 ) {
   private val stateFlow = MutableStateFlow<FileState>(FileState.Loading)
 
@@ -171,6 +172,6 @@ internal class FileTabRegistry(private val files: FileHost, private val tabs: Op
     val folder = folderKey(cwd)
     return tabs.tabs.value.firstOrNull {
       it is WorkspaceTab.File && it.cwd == folder && it.file.path == path && it.file.kind == kind
-    } ?: WorkspaceTab.File(FileTab(nextId++, folder, path, kind, files::read, files::write))
+    } ?: WorkspaceTab.File(FileTab(nextId++, folder, path, kind, files::write, files::read))
   }
 }
