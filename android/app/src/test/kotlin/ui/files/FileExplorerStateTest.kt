@@ -11,6 +11,7 @@ import app.oopbot.host.HostText
 import app.oopbot.host.TrashEntry
 import app.oopbot.host.UploadPart
 import app.oopbot.host.WorkspaceFolders
+import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -679,7 +680,7 @@ class FileExplorerStateTest {
 
   @Test
   fun eachShareGetsItsOwnCacheFileAndOldSharesAreSwept() {
-    val cache = createTempDir()
+    val cache = createTempDirectory().toFile()
     try {
       val now = 1_000_000_000_000L
       val first = shareCacheFile(cache, "catatan.txt", now)
