@@ -7,6 +7,7 @@
     <string name="files_new_folder_here">New folder here</string>
     <string name="files_root_workspace">Workspace</string>
     <string name="files_root_home">Termux home</string>
+    <string name="files_root_shared">Shared storage</string>
     <string name="files_collapse_all">Collapse all folders</string>
     <string name="files_folder_placeholder">Folder name</string>
     <string name="files_new_file">New file</string>
@@ -87,4 +88,9 @@
     <string name="files_restore">Restore</string>
     <string name="files_delete_permanently">Delete permanently</string>
     <string name="files_delete_permanently_note">Permanently delete %1$s? This cannot be undone.</string>
+    <string name="files_share">Share</string>
+    <string name="files_open_with">Open with</string>
+    <string name="files_download">Download</string>
+    <string name="files_upload">Upload</string>
+    <string name="files_upload_here">Upload here</string>
 </resources>

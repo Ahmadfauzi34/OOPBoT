@@ -44,14 +44,25 @@ internal class TreePersistence(val cache: ExplorerCache, val scope: CoroutineSco
 /** The file the explorer highlights: its [path] in the tree of root [kind]. */
 internal class ExplorerSelection(val path: String?, val kind: FilesRootKind = FilesRootKind.Workspace)
 
+/** Creating a folder or file in an entry's folder, from its context menu. */
+internal class CreateHereActions(val onNewFolderHere: (FileEntry) -> Unit, val onNewFileHere: (FileEntry) -> Unit)
+
 /** What an entry's context menu asks for, and the full path its properties and copy-path show. */
 internal class EntryActions(
-  val onNewFolderHere: (FileEntry) -> Unit,
-  val onNewFileHere: (FileEntry) -> Unit,
+  val createHere: CreateHereActions,
   val onRename: (entry: FileEntry, name: String) -> Unit,
   val onCopyPath: (FileEntry) -> Unit,
   val fullPath: (FileEntry) -> String,
   val batch: BatchActions = BatchActions(),
+  val transfer: TransferActions = TransferActions(),
+)
+
+/** Leaving/entering Android: share, open with, or download a file; upload into a folder. */
+internal class TransferActions(
+  val onShare: (FileEntry) -> Unit = {},
+  val onOpenWith: (FileEntry) -> Unit = {},
+  val onDownload: (FileEntry) -> Unit = {},
+  val onUploadHere: (FileEntry) -> Unit = {},
 )
 
 /** The batch actions on one entry: select it, cut/copy it, trash it, paste into it. */
@@ -87,6 +98,7 @@ internal fun treeActions(
   onOpenFile: (path: String) -> Unit,
   context: Context,
   names: FolderNames,
+  transfer: TransferActions = TransferActions(),
 ): ExplorerTreeActions {
   fun createHere(entry: FileEntry, folder: Boolean) {
     if (entry.isDirectory && entry.path !in state.expanded) {
@@ -98,8 +110,10 @@ internal fun treeActions(
     onToggle = { folder -> scope.launch { report(state.toggle(folder)) } },
     onOpenFile = onOpenFile,
     entry = EntryActions(
-      onNewFolderHere = { entry -> createHere(entry, folder = true) },
-      onNewFileHere = { entry -> createHere(entry, folder = false) },
+      createHere = CreateHereActions(
+        onNewFolderHere = { entry -> createHere(entry, folder = true) },
+        onNewFileHere = { entry -> createHere(entry, folder = false) },
+      ),
       onRename = { entry, name -> scope.launch { report(state.rename(entry, name)) } },
       onCopyPath = { entry -> copyToClipboard(context, entry.name, fullPath(state, names, entry)) },
       fullPath = { entry -> fullPath(state, names, entry) },
@@ -111,6 +125,7 @@ internal fun treeActions(
         onPasteHere = { entry -> scope.launch { report(state.paste(newFolderParent(entry))) } },
         canPaste = state.clipboard != null,
       ),
+      transfer = transfer,
     ),
     create = CreateActions(
       onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
@@ -209,12 +224,12 @@ internal class ExplorerTrees(private val files: WorkspaceFolders, private val pe
     trees.getOrPut(treeKey(root, kind)) { FileExplorerState(root, files, kind, persistence = persistence) }
 
   companion object {
-    /** The home tree's key, which no workspace folder can spell. */
-    private const val HOME_TREE_KEY = "\u0000home"
-
-    /** A tree's identity: home is one tree whatever workspace shows it, a workspace tree is its folder's. */
-    private fun treeKey(root: String, kind: FilesRootKind): String =
-      if (kind == FilesRootKind.Home) HOME_TREE_KEY else root
+    /** A tree's identity: home and shared are one tree each whatever workspace shows them, a workspace tree is its folder's. */
+    private fun treeKey(root: String, kind: FilesRootKind): String = when (kind) {
+      FilesRootKind.Home -> "\u0000home"
+      FilesRootKind.Shared -> "\u0000shared"
+      FilesRootKind.Workspace -> root
+    }
 
     /**
      * Each workspace tree as `[root, expanded folders, top row's path or null, its offset or null]`, the shape saved
@@ -224,7 +239,7 @@ internal class ExplorerTrees(private val files: WorkspaceFolders, private val pe
       save = { explorer ->
         explorer.trees.values.mapTo(ArrayList()) { tree ->
           val anchor = tree.scrollAnchor()
-          if (tree.kind == FilesRootKind.Home) {
+          if (tree.kind != FilesRootKind.Workspace) {
             arrayListOf(tree.root, tree.kind.name, ArrayList(tree.expanded), anchor?.path, anchor?.offset)
           } else {
             arrayListOf(tree.root, ArrayList(tree.expanded), anchor?.path, anchor?.offset)
@@ -262,7 +277,7 @@ internal class ExplorerTrees(private val files: WorkspaceFolders, private val pe
 @Stable
 internal class FileExplorerState(
   val root: String,
-  private val files: WorkspaceFolders,
+  internal val files: WorkspaceFolders,
   val kind: FilesRootKind = FilesRootKind.Workspace,
   initiallyExpanded: Set<String> = emptySet(),
   savedAnchor: ScrollAnchor? = null,
@@ -271,7 +286,6 @@ internal class FileExplorerState(
   var directories by mutableStateOf(emptyMap<String, List<FileEntry>>())
     private set
   var expanded by mutableStateOf(initiallyExpanded)
-    private set
   var loading by mutableStateOf(emptySet<String>())
     private set
 
@@ -289,8 +303,13 @@ internal class FileExplorerState(
   private var refreshPending = false
   private var lastSyncedAt = 0L
 
-  /** The cache snapshot's key: home's own, so it never reads a workspace's snapshot or the reverse. */
-  private val cacheKey: String get() = if (kind == FilesRootKind.Home) "\u0000home" else root
+  /** The cache snapshot's key: home's and shared's own, so no root reads another's snapshot. */
+  private val cacheKey: String
+    get() = when (kind) {
+      FilesRootKind.Home -> "\u0000home"
+      FilesRootKind.Shared -> "\u0000shared"
+      FilesRootKind.Workspace -> root
+    }
 
   init {
     persistence?.let { it.scope.launch { hydrateFromCache(it.cache) } }
@@ -554,7 +573,7 @@ internal class FileExplorerState(
     directories = directories.entries.associate { (path, entries) -> remap(path) to entries }
   }
 
-  private fun settle(failed: Failure?): String? {
+  internal fun settle(failed: Failure?): String? {
     if (failed == null) {
       persistSnapshot()
       return null
@@ -629,7 +648,7 @@ internal class FileExplorerState(
     runner.launch(Dispatchers.IO) { store.saveFiles(cacheKey, snapshot) }
   }
 
-  private suspend fun attempt(block: suspend () -> Unit): Failure? = try {
+  internal suspend fun attempt(block: suspend () -> Unit): Failure? = try {
     block()
     null
   } catch (error: HostRejected) {
@@ -642,7 +661,7 @@ internal class FileExplorerState(
 
   /** Why a request failed: the host's message, and its machine code — a `remote_*` code when the connection to a
    * remote workspace's host is gone, one of the files host's codes (`files_gone`, ...) when a folder is at fault. */
-  private class Failure(val message: String, val code: String?)
+  internal class Failure(val message: String, val code: String?)
 
   private companion object {
     const val AUTO_REFRESH_COOLDOWN_MS = 3_000L

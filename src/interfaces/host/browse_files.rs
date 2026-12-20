@@ -167,22 +167,28 @@ pub(super) async fn handle_files_mode(
     run_files_loop(home, reader, writer)
 }
 
-/// The root a files request may browse: an allowlist, never a free path for `home`. `workspace` (the
-/// default when `rootKind` is absent, as older clients send) takes the workspace path in `root`; `home`
-/// is this engine's own `$HOME`, resolved here, and a client-sent `root` with it is refused. Any other
-/// `rootKind` is refused.
+/// The root a files request may browse: an allowlist, never a free path for `home`/`shared`.
+/// `workspace` (the default when `rootKind` is absent, as older clients send) takes the workspace
+/// path in `root`; `home` is this engine's own `$HOME` and `shared` is Android's shared storage
+/// (`/sdcard`), both resolved here, and a client-sent `root` with either is refused. Any other
+/// `rootKind` is refused. A shared root the engine can't open (Android storage permission not
+/// granted to Termux) fails at listing time as `files_no_access`, not here.
 pub(super) fn resolve_files_root(req: &Value, home: &str) -> Result<String, FilesErr> {
     match req["rootKind"].as_str() {
         None | Some("workspace") => Ok(req["root"].as_str().unwrap_or("").to_string()),
-        Some("home") => {
+        Some("home") | Some("shared") => {
             if req["root"].as_str().is_some_and(|root| !root.is_empty()) {
                 return Err(FilesErr::simple(
                     "outside_workspace",
                     "files_outside_workspace",
-                    "The home root takes no client path.",
+                    "That root takes no client path.",
                 ));
             }
-            Ok(home.to_string())
+            Ok(if req["rootKind"].as_str() == Some("shared") {
+                "/sdcard".to_string()
+            } else {
+                home.to_string()
+            })
         }
         Some(_) => Err(FilesErr::simple(
             "outside_workspace",
@@ -412,7 +418,7 @@ pub(super) fn resolve_scoped_path(
 }
 
 /// A new entry's name: one path component, never empty, `.`/`..`, or holding a separator.
-fn valid_entry_name(name: &str) -> bool {
+pub(super) fn valid_entry_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."
@@ -443,6 +449,16 @@ pub(super) fn rel_join(parent: &str, name: &str) -> String {
         name.to_string()
     } else {
         format!("{}/{}", parent.trim_end_matches('/'), name)
+    }
+}
+
+/// The allowlisted kind a request named, as `files_ops` spells it; the root
+/// itself was already resolved (and refused) by `resolve_files_root`.
+fn root_kind_of(req: &Value) -> &'static str {
+    match req["rootKind"].as_str() {
+        Some("home") => "home",
+        Some("shared") => "shared",
+        _ => "workspace",
     }
 }
 
@@ -490,6 +506,8 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                     Some("oopbot_files_move") => ("oopbot_files_moved", false),
                     Some("oopbot_files_copy") => ("oopbot_files_copied", false),
                     Some("oopbot_files_write") => ("oopbot_files_written", false),
+                    Some("oopbot_files_read_chunk") => ("oopbot_files_chunk", false),
+                    Some("oopbot_files_upload_chunk") => ("oopbot_files_uploaded", false),
                     _ => ("oopbot_files_file", false),
                 };
                 let reply = files_err_reply(kind, id, req["path"].as_str(), &ferr, entries);
@@ -878,7 +896,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                 writer.flush()?;
             }
             Some("oopbot_files_trash") => {
-                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let kind = root_kind_of(&req);
                 let mut reply = super::files_ops::trash(&req, root, kind, home);
                 reply["type"] = json!("oopbot_files_trashed");
                 reply["id"] = json!(id);
@@ -886,7 +904,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                 writer.flush()?;
             }
             Some("oopbot_files_trash_list") => {
-                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let kind = root_kind_of(&req);
                 let reply = match super::files_ops::trash_list(root, kind, home) {
                     Ok(mut listing) => {
                         listing["type"] = json!("oopbot_files_trash_listing");
@@ -899,7 +917,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                 writer.flush()?;
             }
             Some("oopbot_files_restore") => {
-                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let kind = root_kind_of(&req);
                 let mut reply = super::files_ops::restore(&req, root, kind, home);
                 reply["type"] = json!("oopbot_files_restored");
                 reply["id"] = json!(id);
@@ -907,7 +925,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                 writer.flush()?;
             }
             Some("oopbot_files_purge") => {
-                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let kind = root_kind_of(&req);
                 let mut reply = super::files_ops::purge(&req, root, kind, home);
                 reply["type"] = json!("oopbot_files_purged");
                 reply["id"] = json!(id);
@@ -926,8 +944,34 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                 writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
                 writer.flush()?;
             }
+            Some("oopbot_files_read_chunk") => {
+                let reply = match super::files_ops::read_chunk(&req, root) {
+                    Ok(mut chunk) => {
+                        chunk["type"] = json!("oopbot_files_chunk");
+                        chunk["id"] = json!(id);
+                        chunk
+                    }
+                    Err(ferr) => files_err_reply("oopbot_files_chunk", id, Some(path), &ferr, false),
+                };
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_upload_chunk") => {
+                let reply = match super::files_ops::upload_chunk(&req, root) {
+                    Ok(mut uploaded) => {
+                        uploaded["type"] = json!("oopbot_files_uploaded");
+                        uploaded["id"] = json!(id);
+                        uploaded
+                    }
+                    Err(ferr) => {
+                        files_err_reply("oopbot_files_uploaded", id, Some(path), &ferr, false)
+                    }
+                };
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
             Some("oopbot_files_move") | Some("oopbot_files_copy") => {
-                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let kind = root_kind_of(&req);
                 let copy = req["type"].as_str() == Some("oopbot_files_copy");
                 let mut reply = super::files_ops::transfer(&req, root, kind, home, copy);
                 reply["type"] = json!(if copy { "oopbot_files_copied" } else { "oopbot_files_moved" });

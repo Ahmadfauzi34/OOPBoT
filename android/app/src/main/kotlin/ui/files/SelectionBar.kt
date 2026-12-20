@@ -89,7 +89,7 @@ internal fun ClipboardBar(state: FileExplorerState, report: (String?) -> Unit) {
 }
 
 @Composable
-private fun BarRow(content: @Composable () -> Unit) {
+internal fun BarRow(content: @Composable () -> Unit) {
   Row(
     modifier = Modifier
       .fillMaxWidth()
@@ -101,7 +101,7 @@ private fun BarRow(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BarText(text: String) {
+internal fun BarText(text: String) {
   Text(
     text = text,
     modifier = Modifier.padding(end = OopbotTokens.Spacing.s8),
@@ -112,7 +112,7 @@ private fun BarText(text: String) {
 }
 
 @Composable
-private fun BarAction(label: String, onClick: () -> Unit) {
+internal fun BarAction(label: String, onClick: () -> Unit) {
   Text(
     text = label,
     modifier = Modifier
