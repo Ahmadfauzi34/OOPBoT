@@ -69,7 +69,6 @@ import app.oopbot.ui.theme.oopbotColors
 import app.oopbot.ui.workspace.PaneControls
 import app.oopbot.ui.workspace.PaneHeader
 import app.oopbot.ui.workspace.PublishTabActions
-import app.oopbot.ui.workspace.TabAction
 import app.oopbot.workspace.FileState
 import app.oopbot.workspace.FileTab
 import app.oopbot.workspace.WorkspaceTab
@@ -103,26 +102,8 @@ internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifie
     FileEditorUi(file, scope) { controls.onCloseTab(WorkspaceTab.File(file)) }
   }
   editor.Dialogs()
-  val tabActions = buildList {
-    if (sourceShown) {
-      add(
-        TabAction(
-          label = if (selectionMode) R.string.file_done_selecting else R.string.file_select_text,
-          icon = if (selectionMode) R.drawable.ic_lucide_check else R.drawable.ic_lucide_file_text,
-          onClick = { selectionMode = !selectionMode },
-        ),
-      )
-    }
-    add(
-      TabAction(R.string.file_copy_path, R.drawable.ic_lucide_copy, {
-        copyToClipboard(context, file.name, fullPath)
-      }),
-    )
-    add(
-      TabAction(R.string.file_close, R.drawable.ic_lucide_x, {
-        editor.close()
-      }, destructive = true),
-    )
+  val tabActions = fileTabActions(file, editor, fullPath, sourceShown, selectionMode) {
+    selectionMode = !selectionMode
   }
   PublishTabActions(controls.shownTab, tabActions)
 
@@ -175,15 +156,7 @@ private fun LoadedFile(
     lineCount = lines?.size,
     showsPreview = file.showsPreview.takeIf { previewable && !file.editing },
     onShowPreview = { file.showsPreview = it },
-    editor = EditorBar(
-      editable = content is FileContent.Text,
-      editing = file.editing,
-      dirty = file.dirty,
-      saving = file.saving,
-      onEdit = file::startEdit,
-      onSave = { editor.save() },
-      onDiscard = editor::discard,
-    ),
+    editor = EditorBar(file, content is FileContent.Text, editor),
   )
   when (content) {
     is FileContent.Text -> if (file.editing) {

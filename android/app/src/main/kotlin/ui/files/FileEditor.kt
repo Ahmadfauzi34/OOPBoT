@@ -18,15 +18,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import app.oopbot.R
 import app.oopbot.ui.components.DialogConfirm
 import app.oopbot.ui.components.OopbotDialog
+import app.oopbot.ui.settings.copyToClipboard
 import app.oopbot.ui.theme.OopbotFonts
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
+import app.oopbot.ui.workspace.TabAction
 import app.oopbot.workspace.FileTab
 import app.oopbot.workspace.SaveOutcome
 import kotlinx.coroutines.CoroutineScope
@@ -125,15 +128,14 @@ internal class FileEditorUi(
 }
 
 /** The file bar's editor controls: whether editing is offered, and the actions while it runs. */
-internal class EditorBar(
-  val editable: Boolean,
-  val editing: Boolean,
-  val dirty: Boolean,
-  val saving: Boolean,
-  val onEdit: () -> Unit,
-  val onSave: () -> Unit,
-  val onDiscard: () -> Unit,
-)
+internal class EditorBar(private val file: FileTab, val editable: Boolean, private val editor: FileEditorUi) {
+  val editing: Boolean get() = file.editing
+  val dirty: Boolean get() = file.dirty
+  val saving: Boolean get() = file.saving
+  val onEdit: () -> Unit = file::startEdit
+  val onSave: () -> Unit = { editor.save() }
+  val onDiscard: () -> Unit = editor::discard
+}
 
 /** One small pill action of the file bar: Edit, or Save and Discard while editing. */
 @Composable
@@ -180,4 +182,34 @@ internal fun EditorView(draft: String, onDraft: (String) -> Unit, modifier: Modi
     textStyle = style,
     cursorBrush = SolidColor(colors.accent),
   )
+}
+
+/** A file tab's sheet actions: select text while the source shows, copy path, and close (asking while dirty). */
+@Composable
+internal fun fileTabActions(
+  file: FileTab,
+  editor: FileEditorUi,
+  fullPath: String,
+  sourceShown: Boolean,
+  selectionMode: Boolean,
+  onToggleSelection: () -> Unit,
+): List<TabAction> {
+  val context = LocalContext.current
+  return buildList {
+    if (sourceShown) {
+      add(
+        TabAction(
+          label = if (selectionMode) R.string.file_done_selecting else R.string.file_select_text,
+          icon = if (selectionMode) R.drawable.ic_lucide_check else R.drawable.ic_lucide_file_text,
+          onClick = onToggleSelection,
+        ),
+      )
+    }
+    add(
+      TabAction(R.string.file_copy_path, R.drawable.ic_lucide_copy, {
+        copyToClipboard(context, file.name, fullPath)
+      }),
+    )
+    add(TabAction(R.string.file_close, R.drawable.ic_lucide_x, { editor.close() }, destructive = true))
+  }
 }
