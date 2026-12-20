@@ -147,9 +147,11 @@ class FileExplorerStateTest {
     var searchTruncated = false
     var searchGate: CompletableDeferred<Unit>? = null
     var searched: Triple<FilesRootKind, String, SearchMode>? = null
+    var searchCalls = 0
 
     override suspend fun search(root: String, kind: FilesRootKind, query: String, mode: SearchMode): SearchResults {
       searched = Triple(kind, query, mode)
+      searchCalls++
       val hits = searchHits
       searchGate?.await()
       return SearchResults(hits, searchTruncated)
@@ -769,6 +771,36 @@ class FileExplorerStateTest {
       }
     }
     assertEquals(listOf("new.txt"), state.searchHits.map { it.path })
+  }
+
+  @Test
+  fun queriesTypedDuringASearchCoalesceIntoOnePendingRun() {
+    val folders = Folders(workspace)
+    val gate = CompletableDeferred<Unit>()
+    folders.searchGate = gate
+    val state = FileExplorerState("/work", folders)
+    state.searchQuery = "one"
+    runBlocking {
+      withTimeout(10_000) {
+        val first = launch { state.runSearch() }
+        while (folders.searched == null) yield()
+        // Three more queries while the first walk is in flight: none of
+        // them queues another engine search; only the latest runs after.
+        for (query in listOf("two", "three", "four")) {
+          state.searchQuery = query
+          state.runSearch()
+        }
+        assertEquals(1, folders.searchCalls)
+        folders.searchGate = null
+        folders.searchHits = listOf(SearchHit("four.txt", "four.txt", isDirectory = false))
+        gate.complete(Unit)
+        first.join()
+      }
+    }
+    assertEquals(2, folders.searchCalls)
+    assertEquals("four", folders.searched?.second)
+    assertEquals(listOf("four.txt"), state.searchHits.map { it.path })
+    assertFalse(state.searching)
   }
 
   @Test

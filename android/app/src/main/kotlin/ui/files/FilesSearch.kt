@@ -20,8 +20,10 @@ import app.oopbot.host.SearchMode
 import app.oopbot.ui.components.SearchField
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The Files search row: a field over the active root, a name/content mode
@@ -139,31 +141,52 @@ private fun SearchHitRow(hit: SearchHit, onClick: () -> Unit) {
  * Returns why it couldn't run.
  */
 internal suspend fun FileExplorerState.runSearch(): String? {
-  val query = searchQuery.trim()
-  val mode = searchMode
-  val generation = ++searchGeneration
-  if (query.isEmpty()) {
-    searchHits = emptyList()
-    searchTruncated = false
-    searching = false
+  if (searching) {
+    // One walk in flight: the newest query replaces any pending one
+    // instead of queueing another multi-second search on the engine.
+    searchPending = true
     return null
   }
   val searcher = searcher ?: return null
   searching = true
-  var hits = emptyList<SearchHit>()
-  var truncated = false
-  val failed = attempt {
-    val results = searcher.search(root, kind, query, mode)
-    hits = results.hits
-    truncated = results.truncated
+  try {
+    var failure: String? = null
+    do {
+      searchPending = false
+      val query = searchQuery.trim()
+      val mode = searchMode
+      val generation = ++searchGeneration
+      if (query.isEmpty()) {
+        searchHits = emptyList()
+        searchTruncated = false
+        failure = null
+        continue
+      }
+      var hits = emptyList<SearchHit>()
+      var truncated = false
+      // NonCancellable: the request is already on the engine's sequential
+      // queue; cancelling the wait would only let the next query queue
+      // behind a walk nobody is waiting for.
+      val failed = withContext(NonCancellable) {
+        attempt {
+          val results = searcher.search(root, kind, query, mode)
+          hits = results.hits
+          truncated = results.truncated
+        }
+      }
+      if (generation == searchGeneration && !searchPending) {
+        if (failed == null) {
+          searchHits = hits
+          searchTruncated = truncated
+        }
+        failure = settle(failed)
+      }
+    } while (searchPending)
+    return failure
+  } finally {
+    searching = false
+    searchPending = false
   }
-  if (generation != searchGeneration) return null
-  searching = false
-  if (failed == null) {
-    searchHits = hits
-    searchTruncated = truncated
-  }
-  return settle(failed)
 }
 
 /** Clears the search, back to the tree; an in-flight answer is dropped by the generation bump. */
@@ -172,7 +195,7 @@ internal fun FileExplorerState.clearSearch() {
   searchQuery = ""
   searchHits = emptyList()
   searchTruncated = false
-  searching = false
+  if (searching) searchPending = true
 }
 
 /** Expands every folder down to [path] (a search hit folder) and lists them, keeping the rest of the tree. */

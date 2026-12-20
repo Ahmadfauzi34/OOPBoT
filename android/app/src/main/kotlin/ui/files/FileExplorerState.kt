@@ -13,6 +13,9 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.oopbot.core.model.ExplorerSort
 import app.oopbot.data.ExplorerCache
 import app.oopbot.data.FileTreeSnapshot
@@ -356,6 +359,9 @@ internal class FileExplorerState(
 
   /** Bumped per search, so a slow answer for an old query/root never lands over a newer one. */
   internal var searchGeneration = 0
+
+  /** One search walks the engine at a time; a newer query replaces the pending one instead of queueing. */
+  internal var searchPending = false
 
   fun toggleChecked(path: String) {
     checked = if (path in checked) checked - path else checked + path
@@ -722,13 +728,18 @@ internal fun ExplorerOpenEffects(
   // manual refresh. Refresh only replaces listings — expanded folders,
   // scroll, selection, and any editor draft are untouched — and it stops
   // the moment the panel closes or Changes takes over.
-  LaunchedEffect(state, filesShown) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(state, filesShown, lifecycle) {
     if (!filesShown || state == null) return@LaunchedEffect
-    snapshotFlow(isOpen).distinctUntilChanged().collectLatest { open ->
-      if (!open) return@collectLatest
-      while (true) {
-        delay(POLL_MILLIS)
-        state.refresh(force = false)
+    // Backgrounded, the poll stops with the lifecycle: no listing an
+    // invisible panel, and the files host can idle-close.
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      snapshotFlow(isOpen).distinctUntilChanged().collectLatest { open ->
+        if (!open) return@collectLatest
+        while (true) {
+          delay(POLL_MILLIS)
+          state.refresh(force = false)
+        }
       }
     }
   }

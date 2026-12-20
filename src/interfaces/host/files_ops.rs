@@ -964,10 +964,25 @@ pub(super) fn search_with_limits(
     // (absolute dir, root-relative dir) still to walk; root itself is ".".
     let mut stack: Vec<(PathBuf, String)> = vec![(canonical.clone(), ".".to_string())];
     'walk: while let Some((dir, rel_dir)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        let Ok(read) = std::fs::read_dir(&dir) else {
             continue;
         };
-        let mut entries: Vec<_> = entries.flatten().collect();
+        // The caps bind while iterating: one flat folder of hundreds of
+        // thousands is never collected and sorted whole before the first
+        // visit is counted. Only the entries the caps still allow are kept.
+        let mut entries: Vec<_> = Vec::new();
+        let mut capped = false;
+        for entry in read.flatten() {
+            if visits + entries.len() >= limits.visits {
+                capped = true;
+                break;
+            }
+            entries.push(entry);
+            if entries.len() % 1024 == 0 && std::time::Instant::now() >= deadline {
+                capped = true;
+                break;
+            }
+        }
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
             visits += 1;
@@ -1022,6 +1037,10 @@ pub(super) fn search_with_limits(
                 truncated = true;
                 break 'walk;
             }
+        }
+        if capped {
+            truncated = true;
+            break 'walk;
         }
     }
     results.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));

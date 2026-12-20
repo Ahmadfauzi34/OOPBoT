@@ -3065,5 +3065,21 @@ fn test_files_search_name_content_caps_and_refusals() {
     )
     .unwrap();
     assert_eq!(starved["truncated"], true);
+    // M3: the visit cap binds while iterating one flat folder — with a
+    // budget of 5 visits over 10 matching files, at most 5 are ever kept
+    // or returned, and the walk reports truncated instead of collecting
+    // and sorting the whole folder first.
+    let flat = super::files_ops::search_with_limits(
+        &req,
+        &home_str,
+        super::files_ops::SearchLimits {
+            results: 200,
+            visits: 5,
+            budget: std::time::Duration::from_secs(5),
+        },
+    )
+    .unwrap();
+    assert!(flat["results"].as_array().unwrap().len() <= 5);
+    assert_eq!(flat["truncated"], true);
     let _ = std::fs::remove_dir_all(&base);
 }
