@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Transfer speed (#123):** TCP_NODELAY on both ends of the host socket and upload fsync only on the final chunk (temp+rename stays atomic) — local upload of 32 MiB went from 27.7 to 169 MiB/s; the transfer bar now shows percent and size.
+
 ## [0.5.33] - 2026-12-21
 
 ### Added

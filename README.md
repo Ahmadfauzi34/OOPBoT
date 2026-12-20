@@ -27,6 +27,7 @@ flowchart LR
 
 ### Kemampuan Utama
 - **Zero-Node.js Termux Native Host (`src/interfaces/host/`)**: Menggantikan daemon Node.js lama dengan binary Rust tunggal (`oopbot host ensure`, `rpc`, `providers`, `provider_models`, `sessions`, `files`, `terminal`, `git`, `engine_install`, `engine_login`, `engine_list`, `engine_uninstall`).
+- **File Manager Umum (panel Files)**: Jelajah workspace chat, home Termux, atau storage bersama `/sdcard` (root dari allowlist yang divalidasi engine); multi-select, trash/restore/hapus permanen berkonfirmasi, cut/copy/paste, rename, editor teks dengan deteksi konflik hash, share/download/upload chunked (maks 32 MiB), search nama/isi ber-cap, dan panel segar otomatis saat terlihat.
 - **Multi-Provider LLM & Live Discovery (`src/llm/`, `src/config/`)**: Mendukung Google Gemini (`:generateContent` + sanitasi skema tool), OpenAI Chat Completions, OpenAI Responses (`/responses`), Anthropic Messages (`/v1/messages`), serta OpenRouter, DeepSeek, Z.ai, Kimi, dan endpoint OpenAI-compatible kustom dengan auto-scan katalog model & penyimpanan kredensial `auth.json` (`0o600`).
 - **Agent Harness & Sistem Plugin Modular (`src/agent/`, `src/tools/`, `src/plugins/`)**:
   - **Built-in Tools**: `run_shell` (`bash`), `read_file` (`read`), `write_file` (`write`), `list_dir` (`ls`).
