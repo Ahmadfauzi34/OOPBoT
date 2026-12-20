@@ -290,8 +290,10 @@ internal class FileExplorerState(
   initiallyExpanded: Set<String> = emptySet(),
   savedAnchor: ScrollAnchor? = null,
   private val persistence: TreePersistence? = null,
-  internal val searcher: FilesSearch? = files as? FilesSearch,
 ) {
+  /** The search half of [files], when it has one (the real host does). */
+  internal val searcher: FilesSearch? = files as? FilesSearch
+
   var directories by mutableStateOf(emptyMap<String, List<FileEntry>>())
     private set
   var expanded by mutableStateOf(initiallyExpanded)
