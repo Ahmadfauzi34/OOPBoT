@@ -128,7 +128,7 @@ internal class FileEditorUi(
 }
 
 /** The file bar's editor controls: whether editing is offered, and the actions while it runs. */
-internal class EditorBar(private val file: FileTab, val editable: Boolean, private val editor: FileEditorUi) {
+internal class EditorBar(private val file: FileTab, val editable: Boolean, editor: FileEditorUi) {
   val editing: Boolean get() = file.editing
   val dirty: Boolean get() = file.dirty
   val saving: Boolean get() = file.saving

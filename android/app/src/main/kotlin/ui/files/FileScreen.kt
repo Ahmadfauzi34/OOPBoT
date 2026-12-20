@@ -85,7 +85,6 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifier = Modifier) {
-  val context = LocalContext.current
   val state by file.state.collectAsStateWithLifecycle()
   // On a remote workspace, the path on the remote host, where the user would look for the file.
   val fullPath = rememberFullPath(file)
