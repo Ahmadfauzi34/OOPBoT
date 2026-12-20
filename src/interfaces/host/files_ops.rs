@@ -646,6 +646,18 @@ fn transfer_one(
         }
     }
     let target = dest.join(entry_name(raw));
+    // Cut, then paste back into the folder it already sits in (the
+    // clipboard bar pastes at the top): the target IS the source, judged
+    // by effective location so an alias parent spelling counts too.
+    // That is a no-op success, not a name collision with itself. Copy
+    // onto itself still refuses below.
+    if !copy && effective_path(&source) == target {
+        return json!({
+            "path": raw,
+            "ok": true,
+            "destPath": rel_join(dest_raw, entry_name(raw)),
+        });
+    }
     if std::fs::symlink_metadata(&target).is_ok() {
         return result_err(raw, &name_taken_err(entry_name(raw)));
     }

@@ -60,6 +60,8 @@
     <string name="files_copy">Copy</string>
     <string name="files_paste">Paste</string>
     <string name="files_paste_here">Paste here</string>
+    <string name="files_paste_top">Paste to top</string>
+    <string name="files_paste_hint">Long-press a folder to paste into it</string>
     <string name="files_cut_count">%1$d cut</string>
     <string name="files_copied_count">%1$d copied</string>
     <string name="files_move_to_trash">Move to trash</string>

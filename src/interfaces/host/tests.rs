@@ -2703,6 +2703,27 @@ fn test_files_trash_restore_purge_and_transfer() {
     assert_eq!(by_id(&lines, 9)["results"][0]["ok"], false);
     assert!(!outside.join("a.txt").exists());
 
+    // Move onto itself is a no-op success (cut, then paste back at the
+    // top); copy onto itself still refuses as a name collision.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("self-link.txt")).unwrap();
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_move\",\"id\":20,\"root\":\"{ws_str}\",\"paths\":[\"a.txt\"],\"dest\":\".\"}}\n\
+         {{\"type\":\"oopbot_files_move\",\"id\":21,\"root\":\"{ws_str}\",\"paths\":[\"src\"],\"dest\":\".\"}}\n\
+         {{\"type\":\"oopbot_files_copy\",\"id\":22,\"root\":\"{ws_str}\",\"paths\":[\"a.txt\"],\"dest\":\".\"}}\n\
+         {{\"type\":\"oopbot_files_move\",\"id\":23,\"root\":\"{ws_str}\",\"paths\":[\"self-link.txt\"],\"dest\":\".\"}}\n"
+    ));
+    assert_eq!(by_id(&lines, 20)["results"][0]["ok"], true);
+    assert_eq!(by_id(&lines, 21)["results"][0]["ok"], true);
+    assert_eq!(std::fs::read_to_string(ws.join("a.txt")).unwrap(), "new");
+    assert_eq!(std::fs::read_to_string(ws.join("src/b.txt")).unwrap(), "b");
+    assert_eq!(by_id(&lines, 22)["results"][0]["errorCode"], "files_name_taken");
+    #[cfg(unix)]
+    {
+        assert_eq!(by_id(&lines, 23)["results"][0]["ok"], true);
+        assert!(ws.join("self-link.txt").symlink_metadata().unwrap().file_type().is_symlink());
+    }
+
     // Purge all permanently empties this workspace's trash only.
     let lines = run(format!(
         "{{\"type\":\"oopbot_files_purge\",\"id\":10,\"root\":\"{ws_str}\",\"all\":true}}\n\
