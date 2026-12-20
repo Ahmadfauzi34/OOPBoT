@@ -68,12 +68,32 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
       showingProperties = true
     }
   }
+  EntryDialogs(
+    entry = entry,
+    actions = actions,
+    renaming = renaming,
+    confirmingTrash = confirmingTrash,
+    showingProperties = showingProperties,
+    onClose = { renaming = false; confirmingTrash = false; showingProperties = false },
+  )
+}
+
+/** The dialogs [entry]'s menu opens: rename, trash confirmation, properties. */
+@Composable
+private fun EntryDialogs(
+  entry: FileEntry,
+  actions: EntryActions,
+  renaming: Boolean,
+  confirmingTrash: Boolean,
+  showingProperties: Boolean,
+  onClose: () -> Unit,
+) {
   if (renaming) {
     RenameDialog(
       entry = entry,
-      onDismiss = { renaming = false },
+      onDismiss = onClose,
       onRename = { name ->
-        renaming = false
+        onClose()
         actions.onRename(entry, name)
       },
     )
@@ -86,15 +106,15 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
         entry.name,
       ),
       confirmLabel = stringResource(R.string.files_move_to_trash),
-      onDismiss = { confirmingTrash = false },
+      onDismiss = onClose,
       onConfirm = {
-        confirmingTrash = false
+        onClose()
         actions.batch.onTrash(entry)
       },
     )
   }
   if (showingProperties) {
-    PropertiesDialog(entry, actions.fullPath(entry)) { showingProperties = false }
+    PropertiesDialog(entry, actions.fullPath(entry), onClose)
   }
 }
 

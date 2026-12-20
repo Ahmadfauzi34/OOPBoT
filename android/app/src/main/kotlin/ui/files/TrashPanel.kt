@@ -59,35 +59,16 @@ internal fun TrashPanel(state: FileExplorerState, report: (String?) -> Unit, onD
     onDismiss = onDismiss,
     icon = R.drawable.ic_lucide_trash_2,
   ) {
-    val loaded = entries
-    when {
-      loaded == null -> Text(
-        text = stringResource(R.string.files_loading),
-        color = oopbotColors.foregroundMuted,
-        fontSize = OopbotTokens.FontSize.base,
-      )
-
-      loaded.isEmpty() -> Text(
-        text = stringResource(R.string.files_trash_empty_note),
-        color = oopbotColors.foregroundMuted,
-        fontSize = OopbotTokens.FontSize.base,
-      )
-
-      else -> LazyColumn(modifier = Modifier.fillMaxWidth()) {
-        items(loaded, key = { it.id }) { entry ->
-          TrashRow(
-            entry = entry,
-            onRestore = {
-              scope.launch {
-                report(state.restoreTrash(listOf(entry.id)))
-                reload()
-              }
-            },
-            onPurge = { confirmingPurge = entry },
-          )
+    TrashList(
+      entries = entries,
+      onRestore = { entry ->
+        scope.launch {
+          report(state.restoreTrash(listOf(entry.id)))
+          reload()
         }
-      }
-    }
+      },
+      onPurge = { confirmingPurge = it },
+    )
   }
   TrashConfirmations(
     confirmingPurge = confirmingPurge,
@@ -109,6 +90,35 @@ internal fun TrashPanel(state: FileExplorerState, report: (String?) -> Unit, onD
       }
     },
   )
+}
+
+/** The trash entries list, or its loading/empty note. */
+@Composable
+private fun TrashList(entries: List<TrashEntry>?, onRestore: (TrashEntry) -> Unit, onPurge: (TrashEntry) -> Unit) {
+  val loaded = entries
+  when {
+    loaded == null -> Text(
+      text = stringResource(R.string.files_loading),
+      color = oopbotColors.foregroundMuted,
+      fontSize = OopbotTokens.FontSize.base,
+    )
+
+    loaded.isEmpty() -> Text(
+      text = stringResource(R.string.files_trash_empty_note),
+      color = oopbotColors.foregroundMuted,
+      fontSize = OopbotTokens.FontSize.base,
+    )
+
+    else -> LazyColumn(modifier = Modifier.fillMaxWidth()) {
+      items(loaded, key = { it.id }) { entry ->
+        TrashRow(
+          entry = entry,
+          onRestore = { onRestore(entry) },
+          onPurge = { onPurge(entry) },
+        )
+      }
+    }
+  }
 }
 
 /** The permanent-delete confirmations of the trash panel: one entry, or emptying it all. */
