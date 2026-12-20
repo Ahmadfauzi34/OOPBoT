@@ -2724,3 +2724,98 @@ fn test_files_trash_restore_purge_and_transfer() {
     assert_eq!(by_id(&lines, 13)["results"][0]["errorCode"], "files_trash_refused");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Post-merge audit #115 falsifiers: canonical into-itself (M1), restore
+/// parent symlink out (M2), workspace = home trash guard (M3), FIFO
+/// copy refusing instead of hanging (M4).
+#[test]
+#[cfg(unix)]
+fn test_files_audit_m1_m4_refusals() {
+    let base = std::env::temp_dir().join(format!("oopbot_files_audit_{}", epoch_ms()));
+    let home = base.join("home");
+    let ws = home.join("repo");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(ws.join("a/b")).unwrap();
+    std::fs::create_dir_all(ws.join("dest")).unwrap();
+    std::fs::create_dir_all(ws.join("d/g")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(ws.join("a/b/f.txt"), "f").unwrap();
+    std::fs::write(ws.join("d/g/f.txt"), "g").unwrap();
+    std::os::unix::fs::symlink(ws.join("a"), ws.join("alias")).unwrap();
+    let home_str = home.to_string_lossy().to_string();
+    let ws_str = ws.to_string_lossy().to_string();
+    let run = |reqs: String| -> Vec<Value> {
+        let mut out = Vec::new();
+        run_files_loop(&home_str, Cursor::new(reqs.into_bytes()), &mut out).unwrap();
+        String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect()
+    };
+    let by_id = |lines: &[Value], id: i64| lines.iter().find(|v| v["id"] == id).unwrap().clone();
+
+    // M1: copy into own descendant via ./ spelling and via alias symlink.
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_copy\",\"id\":1,\"root\":\"{ws_str}\",\"paths\":[\"a\"],\"dest\":\"./a/b\"}}\n\
+         {{\"type\":\"oopbot_files_copy\",\"id\":2,\"root\":\"{ws_str}\",\"paths\":[\"a\"],\"dest\":\"alias/b\"}}\n\
+         {{\"type\":\"oopbot_files_move\",\"id\":3,\"root\":\"{ws_str}\",\"paths\":[\"a\"],\"dest\":\"./a/b\"}}\n"
+    ));
+    for id in [1, 2, 3] {
+        assert_eq!(by_id(&lines, id)["results"][0]["errorCode"], "files_into_itself", "id {id}");
+    }
+    assert!(!ws.join("a/b/a").exists());
+
+    // M4: a folder holding a FIFO fails fast per-entry, partial removed.
+    std::fs::create_dir_all(ws.join("pipes")).unwrap();
+    std::fs::write(ws.join("pipes/ok.txt"), "ok").unwrap();
+    let mkfifo = std::process::Command::new("mkfifo")
+        .arg(ws.join("pipes/pipe"))
+        .status()
+        .unwrap();
+    assert!(mkfifo.success());
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_copy\",\"id\":4,\"root\":\"{ws_str}\",\"paths\":[\"pipes\"],\"dest\":\"dest\"}}\n"
+    ));
+    assert_eq!(by_id(&lines, 4)["results"][0]["errorCode"], "files_special_refused");
+    assert!(!ws.join("dest/pipes").exists());
+
+    // M2: restore whose origin parent became a symlink out creates
+    // nothing outside the root.
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_trash\",\"id\":5,\"root\":\"{ws_str}\",\"paths\":[\"d/g/f.txt\"]}}\n"
+    ));
+    let trashed = by_id(&lines, 5)["results"][0]["trashId"].as_str().unwrap().to_string();
+    std::fs::remove_dir_all(ws.join("d")).unwrap();
+    std::os::unix::fs::symlink(&outside, ws.join("d")).unwrap();
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_restore\",\"id\":6,\"root\":\"{ws_str}\",\"ids\":[\"{trashed}\"]}}\n"
+    ));
+    assert_eq!(by_id(&lines, 6)["results"][0]["ok"], false);
+    assert!(!outside.join("g").exists());
+
+    // M3: workspace = home — the trash inside the root is guarded for
+    // the workspace kind too, by canonical location.
+    std::fs::write(home.join("junk.txt"), "junk").unwrap();
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_trash\",\"id\":7,\"root\":\"{home_str}\",\"paths\":[\"junk.txt\"]}}\n"
+    ));
+    assert_eq!(by_id(&lines, 7)["results"][0]["ok"], true);
+    let workspaces = home.join(".oopbot-trash/workspaces");
+    let hash_dir = std::fs::read_dir(&workspaces).unwrap().next().unwrap().unwrap().path();
+    let hash = hash_dir.file_name().unwrap().to_string_lossy().to_string();
+    let entry = std::fs::read_dir(hash_dir.join("files")).unwrap().next().unwrap().unwrap();
+    let entry_rel = format!(
+        ".oopbot-trash/workspaces/{hash}/files/{}",
+        entry.file_name().to_string_lossy()
+    );
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_trash\",\"id\":8,\"root\":\"{home_str}\",\"paths\":[\"{entry_rel}\"]}}\n\
+         {{\"type\":\"oopbot_files_copy\",\"id\":9,\"root\":\"{home_str}\",\"paths\":[\"{entry_rel}\"],\"dest\":\".\"}}\n\
+         {{\"type\":\"oopbot_files_copy\",\"id\":10,\"root\":\"{home_str}\",\"paths\":[\"repo/a/b/f.txt\"],\"dest\":\".oopbot-trash/workspaces/{hash}/files\"}}\n"
+    ));
+    for id in [8, 9, 10] {
+        assert_eq!(by_id(&lines, id)["results"][0]["errorCode"], "files_trash_refused", "id {id}");
+    }
+    assert!(entry.path().exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
