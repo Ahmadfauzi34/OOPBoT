@@ -74,7 +74,11 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
     renaming = renaming,
     confirmingTrash = confirmingTrash,
     showingProperties = showingProperties,
-    onClose = { renaming = false; confirmingTrash = false; showingProperties = false },
+    onClose = {
+      renaming = false
+      confirmingTrash = false
+      showingProperties = false
+    },
   )
 }
 
