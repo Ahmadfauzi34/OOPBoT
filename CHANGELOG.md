@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.32] - 2026-12-20
+
+### Added
+- **Files is a general file manager (#113–#116):** browse the chat workspace or the Termux home folder (root chosen from an engine-validated allowlist, never a client-supplied path for home; remote workspaces refuse the home root). Long-press any entry for a context menu: new folder/file in context, rename (atomic no-replace, overwrite and symlink targets refused), properties. Multi-select with trash, cut, copy and paste within one root; delete moves to a trash outside the repository (workspace trash lives under the Termux home, so git status stays clean) with the origin recorded, restore back to the origin (a conflict is reported, never overwritten), and permanent delete or empty-trash only from the trash panel after confirmation. Symlinks are moved as links, never followed; copy/move into itself, special files in a copied folder, and touching the trash itself are refused.
+
+### Changed
+- **Syntax palette matches the owner's VS Code colors (#111):** keywords, numbers and operators gold `#E5C07B`; strings, properties and tags red `#E06C75`; functions, variables and types blue `#61AFEF`; comments gray `#5C6370` — the same fixed palette in the file viewer, diffs and chat code blocks, across themes.
+
+### Fixed
+- **HTML and twelve more grammars highlight (#112):** html, markdown (block), sql, scss, vue, graphql, proto, cmake, scala, haskell, elixir, zig and diff join the tree-sitter grammar set, so those files no longer render plain. Embedded CSS/JS injections are not supported yet.
+
 ## [0.5.31] - 2026-12-20
 
 ### Changed
