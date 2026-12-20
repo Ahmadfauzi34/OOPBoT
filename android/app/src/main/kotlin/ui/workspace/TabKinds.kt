@@ -29,6 +29,8 @@ internal class CloseWarning(
   @StringRes val title: Int,
   @StringRes val text: Int,
   @StringRes val confirm: Int,
+  /** The one format argument of [text], such as a file's name, when it takes one. */
+  val textArg: String? = null,
 )
 
 /** What closing [this] from the tab menu asks first, or null when it closes without asking. */
@@ -40,7 +42,16 @@ internal fun WorkspaceTab.closeWarning(): CloseWarning? = when (this) {
     confirm = R.string.terminal_close_confirm,
   ).takeIf { session.mayHaveWorkRunning() }
 
-  is WorkspaceTab.File, is WorkspaceTab.Commit -> null
+  // A dirty draft is lost by closing, so every close path asks first, as the file's own Close does.
+  is WorkspaceTab.File -> CloseWarning(
+    icon = R.drawable.ic_lucide_file_text,
+    title = R.string.file_discard_title,
+    text = R.string.file_discard_note,
+    confirm = R.string.file_discard,
+    textArg = file.name,
+  ).takeIf { file.dirty }
+
+  is WorkspaceTab.Commit -> null
 }
 
 /** [tab]'s screen in a pane. */

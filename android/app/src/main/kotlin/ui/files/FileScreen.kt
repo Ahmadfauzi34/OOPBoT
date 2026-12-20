@@ -69,7 +69,6 @@ import app.oopbot.ui.theme.oopbotColors
 import app.oopbot.ui.workspace.PaneControls
 import app.oopbot.ui.workspace.PaneHeader
 import app.oopbot.ui.workspace.PublishTabActions
-import app.oopbot.ui.workspace.TabAction
 import app.oopbot.workspace.FileState
 import app.oopbot.workspace.FileTab
 import app.oopbot.workspace.WorkspaceTab
@@ -86,7 +85,6 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifier = Modifier) {
-  val context = LocalContext.current
   val state by file.state.collectAsStateWithLifecycle()
   // On a remote workspace, the path on the remote host, where the user would look for the file.
   val fullPath = rememberFullPath(file)
@@ -99,26 +97,12 @@ internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifie
   var selectionMode by remember(file) { mutableStateOf(false) }
   LaunchedEffect(sourceShown) { if (!sourceShown) selectionMode = false }
   BackHandler(enabled = selectionMode) { selectionMode = false }
-  val tabActions = buildList {
-    if (sourceShown) {
-      add(
-        TabAction(
-          label = if (selectionMode) R.string.file_done_selecting else R.string.file_select_text,
-          icon = if (selectionMode) R.drawable.ic_lucide_check else R.drawable.ic_lucide_file_text,
-          onClick = { selectionMode = !selectionMode },
-        ),
-      )
-    }
-    add(
-      TabAction(R.string.file_copy_path, R.drawable.ic_lucide_copy, {
-        copyToClipboard(context, file.name, fullPath)
-      }),
-    )
-    add(
-      TabAction(R.string.file_close, R.drawable.ic_lucide_x, {
-        controls.onCloseTab(WorkspaceTab.File(file))
-      }, destructive = true),
-    )
+  val editor = remember(file) {
+    FileEditorUi(file, scope) { controls.onCloseTab(WorkspaceTab.File(file)) }
+  }
+  editor.Dialogs()
+  val tabActions = fileTabActions(file, editor, fullPath, sourceShown, selectionMode) {
+    selectionMode = !selectionMode
   }
   PublishTabActions(controls.shownTab, tabActions)
 
@@ -142,24 +126,41 @@ internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifie
 
       is FileState.Loaded -> {
         // A fresh list per file, so switching files never carries the old one's scroll position over.
-        key(file) { LoadedFile(file, shown.content, selectionMode, Modifier.weight(1f)) }
+        key(file) {
+          LoadedFile(
+            file = file,
+            content = shown.content,
+            selectionMode = selectionMode,
+            editor = editor,
+            modifier = Modifier.weight(1f),
+          )
+        }
       }
     }
   }
 }
 
 @Composable
-private fun LoadedFile(file: FileTab, content: FileContent, selectionMode: Boolean, modifier: Modifier) {
+private fun LoadedFile(
+  file: FileTab,
+  content: FileContent,
+  selectionMode: Boolean,
+  editor: FileEditorUi,
+  modifier: Modifier,
+) {
   val lines = (content as? FileContent.Text)?.let { rememberSourceLines(it.text, file.name) }
   val previewable = content is FileContent.Text && isMarkdownFile(file.name) && content.size <= PREVIEW_LIMIT
   FileBar(
     size = content.size,
     lineCount = lines?.size,
-    showsPreview = file.showsPreview.takeIf { previewable },
+    showsPreview = file.showsPreview.takeIf { previewable && !file.editing },
     onShowPreview = { file.showsPreview = it },
+    editor = EditorBar(file, content is FileContent.Text, editor),
   )
   when (content) {
-    is FileContent.Text -> if (previewable && file.showsPreview) {
+    is FileContent.Text -> if (file.editing) {
+      EditorView(file.draft.orEmpty(), file::updateDraft, modifier)
+    } else if (previewable && file.showsPreview) {
       MarkdownPreview(content.text, modifier)
     } else {
       SourceView(lines.orEmpty(), selectionMode, modifier)
@@ -178,7 +179,13 @@ private fun LoadedFile(file: FileTab, content: FileContent, selectionMode: Boole
  * switch at its end, [showsPreview] saying which is selected.
  */
 @Composable
-private fun FileBar(size: Long, lineCount: Int?, showsPreview: Boolean?, onShowPreview: (Boolean) -> Unit) {
+private fun FileBar(
+  size: Long,
+  lineCount: Int?,
+  showsPreview: Boolean?,
+  onShowPreview: (Boolean) -> Unit,
+  editor: EditorBar,
+) {
   val colors = oopbotColors
   val context = LocalContext.current
   Row(
@@ -203,8 +210,27 @@ private fun FileBar(size: Long, lineCount: Int?, showsPreview: Boolean?, onShowP
         style = LocalTextStyle.current.copy(fontFeatureSettings = OopbotFonts.TABULAR),
       )
     }
+    if (editor.dirty) {
+      Text(
+        text = stringResource(R.string.file_edited),
+        color = colors.accent,
+        fontSize = OopbotTokens.FontSize.sm,
+        fontWeight = FontWeight.SemiBold,
+      )
+    }
+    Spacer(Modifier.weight(1f))
+    if (editor.editing) {
+      BarAction(stringResource(R.string.file_discard), editor.onDiscard, enabled = !editor.saving)
+      BarAction(
+        label = stringResource(if (editor.saving) R.string.file_saving else R.string.file_save),
+        onClick = editor.onSave,
+        enabled = editor.dirty && !editor.saving,
+        emphasized = true,
+      )
+    } else if (editor.editable) {
+      BarAction(stringResource(R.string.file_edit), editor.onEdit)
+    }
     if (showsPreview != null) {
-      Spacer(Modifier.weight(1f))
       SegmentedControl(options = listOf(true, false), selected = showsPreview, onSelect = onShowPreview) {
           preview,
           selected,
