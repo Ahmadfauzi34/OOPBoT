@@ -7,6 +7,7 @@ import app.oopbot.host.FileChunk
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
+import app.oopbot.host.FilesSearch
 import app.oopbot.host.HostText
 import app.oopbot.host.SearchHit
 import app.oopbot.host.SearchMode
@@ -40,7 +41,9 @@ class FileExplorerStateTest {
    * the host's `files_gone` code, as the real `FileHost` sends it — a codeless failure would take a different path
    * through the state. [createFailure] fails creating a folder the same way.
    */
-  private class Folders(var folders: Map<String, List<FileEntry>>) : WorkspaceFolders {
+  private class Folders(var folders: Map<String, List<FileEntry>>) :
+    WorkspaceFolders,
+    FilesSearch {
     var stalled = emptySet<String>()
     var createFailure: FileError? = null
 
@@ -439,8 +442,6 @@ class FileExplorerStateTest {
     override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long) = error("unused")
 
     override suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart) = error("unused")
-
-    override suspend fun search(root: String, kind: FilesRootKind, query: String, mode: SearchMode) = error("unused")
   }
 
   @Test
@@ -491,8 +492,6 @@ class FileExplorerStateTest {
     override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long) = error("unused")
 
     override suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart) = error("unused")
-
-    override suspend fun search(root: String, kind: FilesRootKind, query: String, mode: SearchMode) = error("unused")
   }
 
   @Test

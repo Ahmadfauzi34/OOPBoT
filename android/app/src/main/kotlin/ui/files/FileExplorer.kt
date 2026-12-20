@@ -71,7 +71,6 @@ import app.oopbot.ui.theme.OopbotFonts
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
 import app.oopbot.ui.uiGraph
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -256,7 +255,6 @@ private fun FilesPane(
         },
       ),
     )
-    if (state != null) FilesSearchBar(state)
     if (transfer != null) TransferBar(transfer.first)
     if (state != null && state.checked.isNotEmpty()) SelectionBar(state, report)
     if (state != null && state.clipboard != null) ClipboardBar(state, report)
@@ -265,25 +263,7 @@ private fun FilesPane(
     LaunchedEffect(state, entries, state.relisted, state.refreshing) {
       if (!state.refreshing) state.restoreScroll(entries)
     }
-    // Debounced search: a query/root/mode change cancels the pending run,
-    // and the state's generation drops any answer that still lands late.
-    LaunchedEffect(state, state.searchQuery, state.searchMode) {
-      if (state.searchQuery.isBlank()) return@LaunchedEffect
-      delay(SEARCH_DEBOUNCE_MILLIS)
-      report(state.runSearch())
-    }
-    if (state.searchQuery.isNotBlank()) {
-      SearchResults(
-        state = state,
-        onOpenFile = onOpenFile,
-        onOpenFolder = { path ->
-          state.clearSearch()
-          scope.launch { state.expandTo(path) }
-        },
-        modifier = Modifier.weight(1f),
-      )
-      return@Column
-    }
+    if (FilesSearchSection(state, report, onOpenFile, Modifier.weight(1f))) return@Column
     ExplorerTree(
       state = state,
       entries = entries,
@@ -546,6 +526,3 @@ private fun sortKeyLabel(key: SortKey): String = stringResource(
 )
 
 private val TOOLBAR_BUTTON_SIZE = 32.dp
-
-/** How long typing pauses before a search walks the root. */
-private const val SEARCH_DEBOUNCE_MILLIS = 300L

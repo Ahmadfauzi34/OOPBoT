@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -18,6 +20,8 @@ import app.oopbot.host.SearchMode
 import app.oopbot.ui.components.SearchField
 import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * The Files search row: a field over the active root, a name/content mode
@@ -128,3 +132,89 @@ private fun SearchHitRow(hit: SearchHit, onClick: () -> Unit) {
     }
   }
 }
+
+/**
+ * Runs the search for the current query/mode in this root. An answer that
+ * arrives after the query, mode, or root moved on is dropped, never shown.
+ * Returns why it couldn't run.
+ */
+internal suspend fun FileExplorerState.runSearch(): String? {
+  val query = searchQuery.trim()
+  val mode = searchMode
+  val generation = ++searchGeneration
+  if (query.isEmpty()) {
+    searchHits = emptyList()
+    searchTruncated = false
+    searching = false
+    return null
+  }
+  val searcher = searcher ?: return null
+  searching = true
+  var hits = emptyList<SearchHit>()
+  var truncated = false
+  val failed = attempt {
+    val results = searcher.search(root, kind, query, mode)
+    hits = results.hits
+    truncated = results.truncated
+  }
+  if (generation != searchGeneration) return null
+  searching = false
+  if (failed == null) {
+    searchHits = hits
+    searchTruncated = truncated
+  }
+  return settle(failed)
+}
+
+/** Clears the search, back to the tree; an in-flight answer is dropped by the generation bump. */
+internal fun FileExplorerState.clearSearch() {
+  searchGeneration++
+  searchQuery = ""
+  searchHits = emptyList()
+  searchTruncated = false
+  searching = false
+}
+
+/** Expands every folder down to [path] (a search hit folder) and lists them, keeping the rest of the tree. */
+internal suspend fun FileExplorerState.expandTo(path: String) {
+  val parts = path.split('/')
+  expanded += parts.indices.map { parts.take(it + 1).joinToString("/") }
+  refresh()
+}
+
+/**
+ * The search section of the Files pane: the bar, the debounced run, and
+ * the hits while a query stands. Returns whether hits are showing, so
+ * the pane hides the tree under them.
+ */
+@Composable
+internal fun FilesSearchSection(
+  state: FileExplorerState,
+  report: (String?) -> Unit,
+  onOpenFile: (path: String) -> Unit,
+  modifier: Modifier = Modifier,
+): Boolean {
+  val scope = rememberCoroutineScope()
+  FilesSearchBar(state)
+  // Debounced search: a query/root/mode change cancels the pending run,
+  // and the state's generation drops any answer that still lands late.
+  LaunchedEffect(state, state.searchQuery, state.searchMode) {
+    if (state.searchQuery.isBlank()) return@LaunchedEffect
+    delay(SEARCH_DEBOUNCE_MILLIS)
+    report(state.runSearch())
+  }
+  if (state.searchQuery.isBlank()) return false
+  SearchResults(
+    state = state,
+    onOpenFile = onOpenFile,
+    onOpenFolder = { path ->
+      state.clearSearch()
+      scope.launch { state.expandTo(path) }
+    },
+    modifier = modifier,
+  )
+  return true
+}
+
+/** How long typing pauses before a search walks the root. */
+private const val SEARCH_DEBOUNCE_MILLIS = 300L

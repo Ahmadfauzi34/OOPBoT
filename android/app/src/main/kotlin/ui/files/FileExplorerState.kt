@@ -20,6 +20,7 @@ import app.oopbot.host.BatchResult
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
+import app.oopbot.host.FilesSearch
 import app.oopbot.host.GitCommit
 import app.oopbot.host.HostRejected
 import app.oopbot.host.SearchHit
@@ -289,6 +290,7 @@ internal class FileExplorerState(
   initiallyExpanded: Set<String> = emptySet(),
   savedAnchor: ScrollAnchor? = null,
   private val persistence: TreePersistence? = null,
+  internal val searcher: FilesSearch? = files as? FilesSearch,
 ) {
   var directories by mutableStateOf(emptyMap<String, List<FileEntry>>())
     private set
@@ -341,17 +343,17 @@ internal class FileExplorerState(
   var searchMode by mutableStateOf(SearchMode.Name)
 
   var searchHits by mutableStateOf(emptyList<SearchHit>())
-    private set
+    internal set
 
   /** The engine stopped the search walk at a bound; more may match than [searchHits] shows. */
   var searchTruncated by mutableStateOf(false)
-    private set
+    internal set
 
   var searching by mutableStateOf(false)
-    private set
+    internal set
 
   /** Bumped per search, so a slow answer for an old query/root never lands over a newer one. */
-  private var searchGeneration = 0
+  internal var searchGeneration = 0
 
   fun toggleChecked(path: String) {
     checked = if (path in checked) checked - path else checked + path
@@ -564,53 +566,6 @@ internal class FileExplorerState(
       refresh()
     }
     return settle(failed) ?: failuresOf(results)
-  }
-
-  /**
-   * Runs the search for the current [searchQuery]/[searchMode] in this root. An answer that arrives after
-   * the query, mode, or root moved on is dropped, never shown. Returns why it couldn't run.
-   */
-  suspend fun runSearch(): String? {
-    val query = searchQuery.trim()
-    val mode = searchMode
-    val generation = ++searchGeneration
-    if (query.isEmpty()) {
-      searchHits = emptyList()
-      searchTruncated = false
-      searching = false
-      return null
-    }
-    searching = true
-    var hits = emptyList<SearchHit>()
-    var truncated = false
-    val failed = attempt {
-      val results = files.search(root, kind, query, mode)
-      hits = results.hits
-      truncated = results.truncated
-    }
-    if (generation != searchGeneration) return null
-    searching = false
-    if (failed == null) {
-      searchHits = hits
-      searchTruncated = truncated
-    }
-    return settle(failed)
-  }
-
-  /** Clears the search, back to the tree; an in-flight answer is dropped by the generation bump. */
-  fun clearSearch() {
-    searchGeneration++
-    searchQuery = ""
-    searchHits = emptyList()
-    searchTruncated = false
-    searching = false
-  }
-
-  /** Expands every folder down to [path] (a search hit folder) and lists them, keeping the rest of the tree. */
-  suspend fun expandTo(path: String) {
-    val parts = path.split('/')
-    expanded += parts.indices.map { parts.take(it + 1).joinToString("/") }
-    refresh()
   }
 
   /** The trash entries of this root, or null with [error] set by the caller through [trashEntries]. */

@@ -116,8 +116,10 @@ internal interface WorkspaceFolders {
 
   /** One sequential [UploadPart] of an upload; returns the bytes the engine holds. */
   suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart): Long
+}
 
-  /** Name/content substring search under the root, bounded by the engine; see [SearchResults]. */
+/** Name/content substring search under a root, bounded by the engine; see [SearchResults]. */
+internal interface FilesSearch {
   suspend fun search(root: String, kind: FilesRootKind, query: String, mode: SearchMode): SearchResults
 }
 
@@ -152,7 +154,8 @@ internal class FileHost(
   hostClient: HostClient,
   scope: CoroutineScope,
   private val isRemote: (root: String) -> Boolean = { false },
-) : WorkspaceFolders {
+) : WorkspaceFolders,
+  FilesSearch {
   private val host = SharedHost(scope, IDLE_MILLIS, hostClient::openFiles)
 
   override suspend fun list(root: String, kind: FilesRootKind, path: String): List<FileEntry> {
