@@ -115,6 +115,9 @@
     <string name="host_files_name_taken">A file or folder named <xliff:g id="name" example="src">%1$s</xliff:g> already exists.</string>
     <string name="host_files_name_invalid">Names can\'t be empty, contain <xliff:g id="slash">/</xliff:g> or be <xliff:g id="dot">.</xliff:g> or <xliff:g id="dots">..</xliff:g></string>
     <string name="host_files_rename_refused">This can\'t be renamed.</string>
+    <string name="host_files_trash_refused">The trash is managed from Trash.</string>
+    <string name="host_files_into_itself">A folder can\'t be moved or copied into itself.</string>
+    <string name="host_files_link_refused">Links can\'t be copied here.</string>
     <string name="host_browse_no_access">Termux can\'t open this folder.</string>
     <string name="host_browse_folder_missing">This folder doesn\'t exist.</string>
     <!-- "~" is Termux's home folder. -->

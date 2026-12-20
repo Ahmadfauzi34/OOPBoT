@@ -226,13 +226,13 @@ pub(super) fn nearest_existing_canonical(path: &Path) -> Option<PathBuf> {
 
 #[derive(Debug, Clone)]
 pub(super) struct FilesErr {
-    code: &'static str,
-    msg: String,
-    i18n: Value,
+    pub(super) code: &'static str,
+    pub(super) msg: String,
+    pub(super) i18n: Value,
 }
 
 impl FilesErr {
-    fn simple(code: &'static str, i18n_key: &'static str, msg: impl Into<String>) -> Self {
+    pub(super) fn simple(code: &'static str, i18n_key: &'static str, msg: impl Into<String>) -> Self {
         Self {
             code,
             msg: msg.into(),
@@ -241,7 +241,7 @@ impl FilesErr {
     }
 }
 
-fn describe_files_io_error(e: &std::io::Error) -> FilesErr {
+pub(super) fn describe_files_io_error(e: &std::io::Error) -> FilesErr {
     use std::io::ErrorKind;
     match e.kind() {
         ErrorKind::PermissionDenied => {
@@ -429,7 +429,7 @@ fn invalid_name_err() -> FilesErr {
     )
 }
 
-fn name_taken_err(name: &str) -> FilesErr {
+pub(super) fn name_taken_err(name: &str) -> FilesErr {
     FilesErr {
         code: "files_name_taken",
         msg: format!("A file or folder named {} already exists.", name),
@@ -438,7 +438,7 @@ fn name_taken_err(name: &str) -> FilesErr {
 }
 
 /// [name] under the root-relative folder [parent], spelled as the client spells paths.
-fn rel_join(parent: &str, name: &str) -> String {
+pub(super) fn rel_join(parent: &str, name: &str) -> String {
     if parent == "." || parent.is_empty() {
         name.to_string()
     } else {
@@ -483,6 +483,12 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                     Some("oopbot_files_mkdir") => ("oopbot_files_made", false),
                     Some("oopbot_files_create") => ("oopbot_files_created", false),
                     Some("oopbot_files_rename") => ("oopbot_files_renamed", false),
+                    Some("oopbot_files_trash") => ("oopbot_files_trashed", false),
+                    Some("oopbot_files_trash_list") => ("oopbot_files_trash_listing", true),
+                    Some("oopbot_files_restore") => ("oopbot_files_restored", false),
+                    Some("oopbot_files_purge") => ("oopbot_files_purged", false),
+                    Some("oopbot_files_move") => ("oopbot_files_moved", false),
+                    Some("oopbot_files_copy") => ("oopbot_files_copied", false),
                     _ => ("oopbot_files_file", false),
                 };
                 let reply = files_err_reply(kind, id, req["path"].as_str(), &ferr, entries);
@@ -862,6 +868,52 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                         }
                     }
                 };
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_trash") => {
+                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let mut reply = super::files_ops::trash(&req, root, kind, home);
+                reply["type"] = json!("oopbot_files_trashed");
+                reply["id"] = json!(id);
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_trash_list") => {
+                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let reply = match super::files_ops::trash_list(root, kind, home) {
+                    Ok(mut listing) => {
+                        listing["type"] = json!("oopbot_files_trash_listing");
+                        listing["id"] = json!(id);
+                        listing
+                    }
+                    Err(ferr) => files_err_reply("oopbot_files_trash_listing", id, None, &ferr, true),
+                };
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_restore") => {
+                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let mut reply = super::files_ops::restore(&req, root, kind, home);
+                reply["type"] = json!("oopbot_files_restored");
+                reply["id"] = json!(id);
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_purge") => {
+                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let mut reply = super::files_ops::purge(&req, root, kind, home);
+                reply["type"] = json!("oopbot_files_purged");
+                reply["id"] = json!(id);
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_move") | Some("oopbot_files_copy") => {
+                let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
+                let copy = req["type"].as_str() == Some("oopbot_files_copy");
+                let mut reply = super::files_ops::transfer(&req, root, kind, copy);
+                reply["type"] = json!(if copy { "oopbot_files_copied" } else { "oopbot_files_moved" });
+                reply["id"] = json!(id);
                 writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
                 writer.flush()?;
             }

@@ -164,6 +164,7 @@ private fun TreeRows(
           expanded = row.entry.path in state.expanded,
           loading = row.entry.path in state.loading,
           selected = row.entry.path == selectedPath,
+          checked = if (state.checked.isEmpty()) null else row.entry.path in state.checked,
           actions = actions,
         )
       }
@@ -180,10 +181,17 @@ private fun EntryRow(
   expanded: Boolean,
   loading: Boolean,
   selected: Boolean,
+  checked: Boolean?,
   actions: ExplorerTreeActions,
 ) {
   var menuOpen by remember { mutableStateOf(false) }
-  val onClick = { if (entry.isDirectory) actions.onToggle(entry) else actions.onOpenFile(entry.path) }
+  val onClick = {
+    when {
+      checked != null -> actions.entry.onSelect(entry)
+      entry.isDirectory -> actions.onToggle(entry)
+      else -> actions.onOpenFile(entry.path)
+    }
+  }
   Box {
     TreeRow(
       depth,
@@ -191,6 +199,15 @@ private fun EntryRow(
         .background(if (selected) oopbotColors.accentSoft else Color.Transparent)
         .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true }),
     ) {
+      if (checked != null) {
+        LucideIcon(
+          icon = if (checked) R.drawable.ic_lucide_circle_check else R.drawable.ic_lucide_check,
+          contentDescription = stringResource(
+            if (checked) R.string.files_selected else R.string.files_select,
+          ),
+          tint = if (checked) oopbotColors.accent else oopbotColors.foregroundMuted,
+        )
+      }
       when {
         !entry.isDirectory -> Image(
           painter = painterResource(fileIcon(entry.name)),

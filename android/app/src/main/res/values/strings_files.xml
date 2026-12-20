@@ -53,4 +53,24 @@
     <string name="file_done_selecting">Done selecting</string>
     <string name="file_copy_path">Copy path</string>
     <string name="file_close">Close file</string>
+    <string name="files_select">Select</string>
+    <string name="files_selected">Selected</string>
+    <string name="files_selected_count">%1$d selected</string>
+    <string name="files_cut">Cut</string>
+    <string name="files_copy">Copy</string>
+    <string name="files_paste">Paste</string>
+    <string name="files_paste_here">Paste here</string>
+    <string name="files_cut_count">%1$d cut</string>
+    <string name="files_copied_count">%1$d copied</string>
+    <string name="files_move_to_trash">Move to trash</string>
+    <string name="files_trash">Trash</string>
+    <string name="files_trash_file_note">Move %1$s to trash? You can restore it from Trash.</string>
+    <string name="files_trash_folder_note">Move folder %1$s and everything in it to trash? You can restore it from Trash.</string>
+    <string name="files_trash_selected_note">Move %1$d selected entries, folders with everything in them, to trash?</string>
+    <string name="files_trash_empty">Empty trash</string>
+    <string name="files_trash_empty_note">Trash is empty.</string>
+    <string name="files_trash_empty_confirm">Permanently delete everything in trash? This cannot be undone.</string>
+    <string name="files_restore">Restore</string>
+    <string name="files_delete_permanently">Delete permanently</string>
+    <string name="files_delete_permanently_note">Permanently delete %1$s? This cannot be undone.</string>
 </resources>

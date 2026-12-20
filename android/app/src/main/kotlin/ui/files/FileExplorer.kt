@@ -231,6 +231,7 @@ private fun FilesPane(
   val anyShownExpanded = state != null && !state.restoringScroll && showsExpandedFolder(entries, state.expanded)
   val context = LocalContext.current
   val names = rememberFolderNames()
+  var trashOpen by remember { mutableStateOf(false) }
   Column(modifier = modifier) {
     if (showRootPicker && state != null) RootPicker(kind = state.kind, onSelect = onSelectRoot)
     ExplorerToolbar(
@@ -244,7 +245,11 @@ private fun FilesPane(
         if (isDirectory) state?.creatingFolderIn = ROOT_FOLDER else state?.creatingFileIn = ROOT_FOLDER
       },
       onRefresh = onRefresh,
+      onOpenTrash = { trashOpen = true },
     )
+    if (state != null && state.checked.isNotEmpty()) SelectionBar(state, report)
+    if (state != null && state.clipboard != null) ClipboardBar(state, report)
+    if (state != null && trashOpen) TrashPanel(state, report) { trashOpen = false }
     if (state == null) return@Column
     LaunchedEffect(state, entries, state.relisted, state.refreshing) {
       if (!state.refreshing) state.restoreScroll(entries)
@@ -389,6 +394,7 @@ private fun ExplorerToolbar(
   onCollapseAll: () -> Unit,
   onNew: (isDirectory: Boolean) -> Unit,
   onRefresh: () -> Unit,
+  onOpenTrash: () -> Unit = {},
 ) {
   val colors = oopbotColors
   val preferences = LocalContext.current.appGraph.preferences
@@ -419,6 +425,7 @@ private fun ExplorerToolbar(
       enabled,
     )
     ToolbarButton(R.drawable.ic_lucide_file_pen, stringResource(R.string.files_new_file), { onNew(false) }, enabled)
+    ToolbarButton(R.drawable.ic_lucide_trash_2, stringResource(R.string.files_trash), onOpenTrash, enabled)
     ToolbarButton(
       icon = if (showHidden) R.drawable.ic_lucide_eye else R.drawable.ic_lucide_eye_off,
       contentDescription = stringResource(if (showHidden) R.string.files_hide_hidden else R.string.files_show_hidden),

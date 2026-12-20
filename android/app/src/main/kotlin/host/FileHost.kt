@@ -3,6 +3,7 @@ package app.oopbot.host
 import java.io.IOException
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** One entry of a workspace folder. [path] is relative to the workspace, `/`-separated; [modified] in epoch millis. */
@@ -43,6 +44,18 @@ internal class FileError(private val reason: HostText, val code: String? = null)
  */
 internal enum class FilesRootKind(val wire: String) { Workspace("workspace"), Home("home") }
 
+/** One batch entry's outcome: [path] succeeded, or [error] says why not, in the app's language. */
+internal data class BatchResult(val path: String, val ok: Boolean, val error: String? = null)
+
+/** One trashed entry: where it came from ([originalPath], root-relative) and when it was deleted. */
+internal data class TrashEntry(
+  val id: String,
+  val name: String,
+  val originalPath: String,
+  val isDirectory: Boolean,
+  val deletedAt: Long,
+)
+
 /** A root's folders as the file explorer lists and adds to them. [root] is the workspace path, unused for home. */
 internal interface WorkspaceFolders {
   /** The entries of folder [path] in [root] of [kind], folders first; hidden ones included. */
@@ -56,6 +69,27 @@ internal interface WorkspaceFolders {
 
   /** Renames the entry at [path] to [name] in the same folder; refuses overwrite and links. Returns its path. */
   suspend fun rename(root: String, kind: FilesRootKind, path: String, name: String): String
+
+  /** Moves [paths] into the root's trash; per-entry results, one failure never stops the batch. */
+  suspend fun trash(root: String, kind: FilesRootKind, paths: List<String>): List<BatchResult>
+
+  /** The root's trash entries, newest first. */
+  suspend fun trashList(root: String, kind: FilesRootKind): List<TrashEntry>
+
+  /** Restores trash [ids] to their origins; an occupied origin fails per entry, never overwrites. */
+  suspend fun restore(root: String, kind: FilesRootKind, ids: List<String>): List<BatchResult>
+
+  /** Permanently deletes trash [ids], or every entry when [all]. */
+  suspend fun purge(root: String, kind: FilesRootKind, ids: List<String>, all: Boolean): List<BatchResult>
+
+  /** Moves or copies [paths] into folder [dest] of the same root; refuses overwrite and into-itself. */
+  suspend fun transfer(
+    root: String,
+    kind: FilesRootKind,
+    paths: List<String>,
+    dest: String,
+    copy: Boolean,
+  ): List<BatchResult>
 }
 
 /**
@@ -117,6 +151,52 @@ internal class FileHost(
     return request(message, listTimeout(root, kind)).optString("path")
   }
 
+  override suspend fun trash(root: String, kind: FilesRootKind, paths: List<String>): List<BatchResult> =
+    batch(message(TRASH, root, kind).put("paths", JSONArray(paths)), root, kind)
+
+  override suspend fun trashList(root: String, kind: FilesRootKind): List<TrashEntry> {
+    val reply = request(message(TRASH_LIST, root, kind), listTimeout(root, kind))
+    return reply.optJSONArray("entries").objects().map {
+      TrashEntry(
+        id = it.optString("id"),
+        name = it.optString("name"),
+        originalPath = it.optString("originalPath"),
+        isDirectory = it.optBoolean("isDirectory"),
+        deletedAt = it.optLong("deletedAt"),
+      )
+    }
+  }
+
+  override suspend fun restore(root: String, kind: FilesRootKind, ids: List<String>): List<BatchResult> =
+    batch(message(RESTORE, root, kind).put("ids", JSONArray(ids)), root, kind)
+
+  override suspend fun purge(root: String, kind: FilesRootKind, ids: List<String>, all: Boolean) =
+    batch(message(PURGE, root, kind).put("ids", JSONArray(ids)).put("all", all), root, kind)
+
+  override suspend fun transfer(
+    root: String,
+    kind: FilesRootKind,
+    paths: List<String>,
+    dest: String,
+    copy: Boolean,
+  ): List<BatchResult> = batch(
+    message(if (copy) COPY else MOVE, root, kind).put("paths", JSONArray(paths)).put("dest", dest),
+    root,
+    kind,
+  )
+
+  /** One batch request's per-entry results; a whole-request failure still throws as [request] does. */
+  private suspend fun batch(message: JSONObject, root: String, kind: FilesRootKind): List<BatchResult> {
+    val reply = request(message, listTimeout(root, kind))
+    return reply.optJSONArray("results").objects().map {
+      BatchResult(
+        path = it.optString("path"),
+        ok = it.optBoolean("ok"),
+        error = HostText.field(it, "error")?.resolve(),
+      )
+    }
+  }
+
   /**
    * One request's root fields. Home sends no path — the engine resolves its own `$HOME` — and a remote
    * workspace refuses home outright: its engine's home is another machine's, not this Termux's.
@@ -145,6 +225,12 @@ internal class FileHost(
     const val MKDIR = "oopbot_files_mkdir"
     const val CREATE = "oopbot_files_create"
     const val RENAME = "oopbot_files_rename"
+    const val TRASH = "oopbot_files_trash"
+    const val TRASH_LIST = "oopbot_files_trash_list"
+    const val RESTORE = "oopbot_files_restore"
+    const val PURGE = "oopbot_files_purge"
+    const val MOVE = "oopbot_files_move"
+    const val COPY = "oopbot_files_copy"
     const val LIST_TIMEOUT_MILLIS = 15_000L
 
     /** A 2 MiB text file or 8 MiB image crosses Termux's socket as one JSON line. */
