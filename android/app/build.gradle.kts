@@ -597,6 +597,8 @@ android {
     // Compose UI tests under Robolectric read real resources (strings, drawables).
     unitTests.isIncludeAndroidResources = true
     unitTests.all { test ->
+      // A hung test must fail visibly, not hold the CI job until the runner gives up.
+      test.timeout.set(java.time.Duration.ofMinutes(10))
       providers.systemProperty("robolectric.dependency.repo.url").orNull?.let { url ->
         test.systemProperty("robolectric.dependency.repo.url", url)
       }
