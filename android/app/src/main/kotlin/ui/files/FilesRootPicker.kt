@@ -29,7 +29,7 @@ import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
 import app.oopbot.workspace.FileTab
 
-/** The root the Files tree browses: this workspace, or Termux's home. */
+/** The root the Files tree browses: this workspace, Termux's home, or shared storage. */
 @Composable
 internal fun RootPicker(kind: FilesRootKind, onSelect: (FilesRootKind) -> Unit) {
   val colors = oopbotColors
@@ -59,6 +59,7 @@ internal fun RootPicker(kind: FilesRootKind, onSelect: (FilesRootKind) -> Unit) 
             when (option) {
               FilesRootKind.Workspace -> R.string.files_root_workspace
               FilesRootKind.Home -> R.string.files_root_home
+              FilesRootKind.Shared -> R.string.files_root_shared
             },
           ),
           color = if (active) colors.foreground else colors.foregroundMuted,
@@ -71,11 +72,17 @@ internal fun RootPicker(kind: FilesRootKind, onSelect: (FilesRootKind) -> Unit) 
   }
 }
 
-/** [file]'s full path: under `~/` for a Termux-home file, else its workspace path resolved. */
+/** [file]'s full path: under `~/` for Termux home, `/sdcard/` for shared, else its workspace path resolved. */
 @Composable
-internal fun rememberFullPath(file: FileTab): String =
-  if (file.kind == FilesRootKind.Home) "~/" + file.path else rememberFolderNames().absolutePath(file.cwd, file.path)
+internal fun rememberFullPath(file: FileTab): String = when (file.kind) {
+  FilesRootKind.Home -> "~/" + file.path
+  FilesRootKind.Shared -> "/sdcard/" + file.path
+  FilesRootKind.Workspace -> rememberFolderNames().absolutePath(file.cwd, file.path)
+}
 
-/** [entry]'s full path in [state]'s root: under `~/` for Termux home, else resolved by [names]. */
-internal fun fullPath(state: FileExplorerState, names: FolderNames, entry: FileEntry): String =
-  if (state.kind == FilesRootKind.Home) "~/" + entry.path else names.absolutePath(state.root, entry.path)
+/** [entry]'s full path in [state]'s root: under `~/` or `/sdcard/`, else resolved by [names]. */
+internal fun fullPath(state: FileExplorerState, names: FolderNames, entry: FileEntry): String = when (state.kind) {
+  FilesRootKind.Home -> "~/" + entry.path
+  FilesRootKind.Shared -> "/sdcard/" + entry.path
+  FilesRootKind.Workspace -> names.absolutePath(state.root, entry.path)
+}

@@ -29,6 +29,16 @@
         <!-- Opened by name from notifications and from Termux, so it stays enabled. The launcher entries are the
              aliases below, one per theme's icon, of which LauncherIcon keeps exactly one enabled. They open
              LauncherActivity, which opens this, because Android closes what an alias opened when it's disabled. -->
+        <!-- Shares/downloads stream a file into cache/shared and hand it out through this provider. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

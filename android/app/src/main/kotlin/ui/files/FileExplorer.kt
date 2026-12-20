@@ -232,6 +232,7 @@ private fun FilesPane(
   val context = LocalContext.current
   val names = rememberFolderNames()
   var trashOpen by remember { mutableStateOf(false) }
+  val transfer = if (state == null) null else rememberFileTransfer(state, scope, report)
   Column(modifier = modifier) {
     if (showRootPicker && state != null) RootPicker(kind = state.kind, onSelect = onSelectRoot)
     ExplorerToolbar(
@@ -247,8 +248,14 @@ private fun FilesPane(
         },
         onRefresh = onRefresh,
         onOpenTrash = { trashOpen = true },
+        onUpload = {
+          transfer?.second?.onUploadHere?.invoke(
+            app.oopbot.host.FileEntry("", ROOT_FOLDER, isDirectory = true, size = 0, modified = 0),
+          )
+        },
       ),
     )
+    if (transfer != null) TransferBar(transfer.first)
     if (state != null && state.checked.isNotEmpty()) SelectionBar(state, report)
     if (state != null && state.clipboard != null) ClipboardBar(state, report)
     if (state != null && trashOpen) TrashPanel(state, report) { trashOpen = false }
@@ -260,7 +267,7 @@ private fun FilesPane(
       state = state,
       entries = entries,
       selectedPath = selectedPath,
-      actions = treeActions(state, scope, report, onOpenFile, context, names),
+      actions = treeActions(state, scope, report, onOpenFile, context, names, transfer?.second ?: TransferActions()),
       modifier = Modifier.weight(1f),
     )
   }
@@ -391,6 +398,7 @@ private class ToolbarActions(
   val onNew: (isDirectory: Boolean) -> Unit,
   val onRefresh: () -> Unit,
   val onOpenTrash: () -> Unit,
+  val onUpload: () -> Unit,
 )
 
 @Composable
@@ -440,6 +448,7 @@ private fun ExplorerToolbar(
       { actions.onNew(false) },
       enabled,
     )
+    ToolbarButton(R.drawable.ic_lucide_upload, stringResource(R.string.files_upload), actions.onUpload, enabled)
     ToolbarButton(R.drawable.ic_lucide_trash_2, stringResource(R.string.files_trash), actions.onOpenTrash, enabled)
     ToolbarButton(
       icon = if (showHidden) R.drawable.ic_lucide_eye else R.drawable.ic_lucide_eye_off,

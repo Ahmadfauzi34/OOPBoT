@@ -2896,3 +2896,79 @@ fn test_files_audit_m1_m4_refusals() {
     assert!(entry.path().exists());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn test_files_chunk_roundtrip_and_refusals() {
+    let base = std::env::temp_dir().join(format!("oopbot_files_chunk_{}", epoch_ms()));
+    let home = base.join("home");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(home.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    // Bigger than one chunk, patterned so a swapped chunk changes the hash.
+    let payload: Vec<u8> = (0..(600 * 1024)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(home.join("big.bin"), &payload).unwrap();
+    std::fs::write(home.join("taken.txt"), "taken").unwrap();
+    std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+    let home_str = home.to_string_lossy();
+    let b64 = |bytes: &[u8]| super::browse_files::encode_base64(bytes);
+    let reqs = format!(
+        "{{\"type\":\"oopbot_files_read_chunk\",\"id\":1,\"rootKind\":\"home\",\"path\":\"big.bin\",\"offset\":0,\"limit\":524288}}\n\
+         {{\"type\":\"oopbot_files_read_chunk\",\"id\":2,\"rootKind\":\"home\",\"path\":\"big.bin\",\"offset\":524288,\"limit\":524288}}\n\
+         {{\"type\":\"oopbot_files_read_chunk\",\"id\":3,\"rootKind\":\"home\",\"path\":\"../outside/secret.txt\",\"offset\":0}}\n\
+         {{\"type\":\"oopbot_files_read_chunk\",\"id\":4,\"rootKind\":\"home\",\"path\":\"sub\",\"offset\":0}}\n\
+         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":5,\"rootKind\":\"home\",\"path\":\"sub\",\"name\":\"up.bin\",\"uploadId\":\"u1\",\"offset\":0,\"content\":\"{}\"}}\n\
+         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":6,\"rootKind\":\"home\",\"path\":\"sub\",\"name\":\"up.bin\",\"uploadId\":\"u1\",\"offset\":524288,\"content\":\"{}\",\"final\":true}}\n\
+         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":7,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"taken.txt\",\"uploadId\":\"u2\",\"offset\":0,\"content\":\"{}\",\"final\":true}}\n\
+         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":8,\"rootKind\":\"home\",\"path\":\"../outside\",\"name\":\"bad.bin\",\"uploadId\":\"u3\",\"offset\":0,\"content\":\"{}\",\"final\":true}}\n\
+         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":9,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"huge.bin\",\"uploadId\":\"u4\",\"offset\":{},\"content\":\"{}\",\"final\":true}}\n\
+         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":10,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"gap.bin\",\"uploadId\":\"u5\",\"offset\":10,\"content\":\"{}\",\"final\":true}}\n\
+         {{\"type\":\"oopbot_files_list\",\"id\":11,\"rootKind\":\"shared\",\"root\":\"{}\",\"path\":\".\"}}\n\
+         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":12,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"empty.bin\",\"uploadId\":\"u6\",\"offset\":0,\"content\":\"\",\"final\":true}}\n",
+        b64(&payload[..524288]),
+        b64(&payload[524288..]),
+        b64(b"x"),
+        b64(b"x"),
+        32 * 1024 * 1024,
+        b64(b"x"),
+        b64(b"x"),
+        outside.to_string_lossy(),
+    );
+    let mut out = Vec::new();
+    run_files_loop(&home_str, Cursor::new(reqs.into_bytes()), &mut out).unwrap();
+    let lines: Vec<Value> = String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    let by_id = |id: i64| lines.iter().find(|v| v["id"] == id).unwrap().clone();
+    // Download roundtrip: the two chunks reassemble to the file, hash intact.
+    let mut downloaded = super::browse_files::decode_base64(by_id(1)["content"].as_str().unwrap()).unwrap();
+    assert_eq!(by_id(1)["eof"], false);
+    assert_eq!(by_id(1)["size"], payload.len() as u64);
+    downloaded.extend(super::browse_files::decode_base64(by_id(2)["content"].as_str().unwrap()).unwrap());
+    assert_eq!(by_id(2)["eof"], true);
+    assert_eq!(super::git::sha256_hex(&downloaded), super::git::sha256_hex(&payload));
+    assert_eq!(by_id(3)["errorCode"], "outside_workspace");
+    assert_eq!(by_id(4)["errorCode"], "files_not_regular");
+    // Upload roundtrip lands whole, no temp left behind.
+    assert_eq!(by_id(5)["received"], 524288);
+    assert_eq!(by_id(6)["done"], true);
+    assert_eq!(by_id(6)["path"], "sub/up.bin");
+    assert_eq!(
+        super::git::sha256_hex(&std::fs::read(home.join("sub/up.bin")).unwrap()),
+        super::git::sha256_hex(&payload)
+    );
+    assert!(!home.join("sub/.oopbot-upload-u1.tmp").exists());
+    assert_eq!(by_id(7)["errorCode"], "files_name_taken");
+    assert_eq!(std::fs::read_to_string(home.join("taken.txt")).unwrap(), "taken");
+    assert_eq!(by_id(8)["errorCode"], "outside_workspace");
+    assert!(!outside.join("bad.bin").exists());
+    assert_eq!(by_id(9)["errorCode"], "files_upload_too_large");
+    assert!(!home.join("huge.bin").exists());
+    assert_eq!(by_id(10)["errorCode"], "files_upload_refused");
+    assert!(!home.join("gap.bin").exists());
+    // Shared takes no client path, exactly like home.
+    assert_eq!(by_id(11)["errorCode"], "outside_workspace");
+    assert_eq!(by_id(12)["done"], true);
+    assert_eq!(std::fs::read(home.join("empty.bin")).unwrap().len(), 0);
+    let _ = std::fs::remove_dir_all(&base);
+}

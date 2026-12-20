@@ -17,11 +17,13 @@ import app.oopbot.core.model.ExplorerSort
 import app.oopbot.data.ExplorerCache
 import app.oopbot.data.FileTreeSnapshot
 import app.oopbot.host.BatchResult
+import app.oopbot.host.CHUNK_BYTES
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
 import app.oopbot.host.GitCommit
 import app.oopbot.host.HostRejected
+import app.oopbot.host.UPLOAD_LIMIT_BYTES
 import app.oopbot.host.WorkspaceFolders
 import app.oopbot.ui.components.SnackbarStackState
 import app.oopbot.ui.git.ChangesPane
@@ -52,6 +54,15 @@ internal class EntryActions(
   val onCopyPath: (FileEntry) -> Unit,
   val fullPath: (FileEntry) -> String,
   val batch: BatchActions = BatchActions(),
+  val transfer: TransferActions = TransferActions(),
+)
+
+/** Leaving/entering Android: share, open with, or download a file; upload into a folder. */
+internal class TransferActions(
+  val onShare: (FileEntry) -> Unit = {},
+  val onOpenWith: (FileEntry) -> Unit = {},
+  val onDownload: (FileEntry) -> Unit = {},
+  val onUploadHere: (FileEntry) -> Unit = {},
 )
 
 /** The batch actions on one entry: select it, cut/copy it, trash it, paste into it. */
@@ -87,6 +98,7 @@ internal fun treeActions(
   onOpenFile: (path: String) -> Unit,
   context: Context,
   names: FolderNames,
+  transfer: TransferActions = TransferActions(),
 ): ExplorerTreeActions {
   fun createHere(entry: FileEntry, folder: Boolean) {
     if (entry.isDirectory && entry.path !in state.expanded) {
@@ -111,6 +123,7 @@ internal fun treeActions(
         onPasteHere = { entry -> scope.launch { report(state.paste(newFolderParent(entry))) } },
         canPaste = state.clipboard != null,
       ),
+      transfer = transfer,
     ),
     create = CreateActions(
       onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
@@ -209,12 +222,12 @@ internal class ExplorerTrees(private val files: WorkspaceFolders, private val pe
     trees.getOrPut(treeKey(root, kind)) { FileExplorerState(root, files, kind, persistence = persistence) }
 
   companion object {
-    /** The home tree's key, which no workspace folder can spell. */
-    private const val HOME_TREE_KEY = "\u0000home"
-
-    /** A tree's identity: home is one tree whatever workspace shows it, a workspace tree is its folder's. */
-    private fun treeKey(root: String, kind: FilesRootKind): String =
-      if (kind == FilesRootKind.Home) HOME_TREE_KEY else root
+    /** A tree's identity: home and shared are one tree each whatever workspace shows them, a workspace tree is its folder's. */
+    private fun treeKey(root: String, kind: FilesRootKind): String = when (kind) {
+      FilesRootKind.Home -> "\u0000home"
+      FilesRootKind.Shared -> "\u0000shared"
+      FilesRootKind.Workspace -> root
+    }
 
     /**
      * Each workspace tree as `[root, expanded folders, top row's path or null, its offset or null]`, the shape saved
@@ -224,7 +237,7 @@ internal class ExplorerTrees(private val files: WorkspaceFolders, private val pe
       save = { explorer ->
         explorer.trees.values.mapTo(ArrayList()) { tree ->
           val anchor = tree.scrollAnchor()
-          if (tree.kind == FilesRootKind.Home) {
+          if (tree.kind != FilesRootKind.Workspace) {
             arrayListOf(tree.root, tree.kind.name, ArrayList(tree.expanded), anchor?.path, anchor?.offset)
           } else {
             arrayListOf(tree.root, ArrayList(tree.expanded), anchor?.path, anchor?.offset)
@@ -289,8 +302,13 @@ internal class FileExplorerState(
   private var refreshPending = false
   private var lastSyncedAt = 0L
 
-  /** The cache snapshot's key: home's own, so it never reads a workspace's snapshot or the reverse. */
-  private val cacheKey: String get() = if (kind == FilesRootKind.Home) "\u0000home" else root
+  /** The cache snapshot's key: home's and shared's own, so no root reads another's snapshot. */
+  private val cacheKey: String
+    get() = when (kind) {
+      FilesRootKind.Home -> "\u0000home"
+      FilesRootKind.Shared -> "\u0000shared"
+      FilesRootKind.Workspace -> root
+    }
 
   init {
     persistence?.let { it.scope.launch { hydrateFromCache(it.cache) } }
@@ -542,6 +560,77 @@ internal class FileExplorerState(
     var results: List<BatchResult> = emptyList()
     val failed = attempt { results = files.purge(root, kind, ids, all) }
     return settle(failed) ?: failuresOf(results)
+  }
+
+  /**
+   * Streams [entry] out of the root chunk by chunk into [write] (a SAF document or a cache file the
+   * caller owns), reporting bytes done of the file's size; returns why it couldn't. Cancellation
+   * propagates, so the caller's cancel button stops between chunks.
+   */
+  suspend fun download(
+    entry: FileEntry,
+    write: (ByteArray) -> Unit,
+    onProgress: (done: Long, total: Long) -> Unit = { _, _ -> },
+  ): String? {
+    var offset = 0L
+    while (true) {
+      var chunk: app.oopbot.host.FileChunk? = null
+      val failed = attempt { chunk = files.readChunk(root, kind, entry.path, offset) }
+      if (failed != null) return settle(failed)
+      val landed = chunk ?: return null
+      if (landed.bytes.isNotEmpty()) write(landed.bytes)
+      offset += landed.bytes.size
+      onProgress(offset, landed.size)
+      if (landed.eof) return null
+      if (landed.bytes.isEmpty()) return settle(Failure("The file stopped arriving.", code = null))
+    }
+  }
+
+  /**
+   * Uploads [name] into [parent] from [read], which hands over the next chunk (at most [CHUNK_BYTES])
+   * or null at the end; [total] is the source's size when known, refused past [UPLOAD_LIMIT_BYTES]
+   * before a byte moves. The engine renames into place on the final chunk, refusing overwrite; any
+   * failure or cancellation aborts the engine-side temp. Returns why it couldn't.
+   */
+  suspend fun upload(
+    parent: String,
+    name: String,
+    total: Long,
+    read: () -> ByteArray?,
+    onProgress: (done: Long, total: Long) -> Unit = { _, _ -> },
+  ): String? {
+    if (total > UPLOAD_LIMIT_BYTES) {
+      return "Uploads are limited to 32 MiB."
+    }
+    val uploadId = "u${System.currentTimeMillis()}-${(0..999999).random()}"
+    var offset = 0L
+    try {
+      while (true) {
+        val bytes = read()
+        val final = bytes == null || bytes.size < CHUNK_BYTES
+        val chunk = bytes ?: ByteArray(0)
+        val failed = attempt {
+          files.uploadChunk(root, kind, parent, name, uploadId, offset, chunk, final)
+        }
+        if (failed != null) {
+          abortUpload(parent, name, uploadId)
+          return settle(failed)
+        }
+        offset += chunk.size
+        onProgress(offset, total)
+        if (final) break
+      }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+      abortUpload(parent, name, uploadId)
+      throw cancelled
+    }
+    if (parent != ROOT_FOLDER) expanded += parent
+    refresh()
+    return null
+  }
+
+  private suspend fun abortUpload(parent: String, name: String, uploadId: String) {
+    attempt { files.uploadChunk(root, kind, parent, name, uploadId, 0, ByteArray(0), final = false, abort = true) }
   }
 
   private fun remapPaths(old: String, new: String) {

@@ -63,6 +63,7 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
       actions.onCopyPath(entry)
     }
     BatchMenuItems(entry, actions.batch, onDismiss) { confirmingTrash = true }
+    TransferMenuItems(entry, actions.transfer, onDismiss)
     EntryMenuItem(label = stringResource(R.string.files_properties)) {
       onDismiss()
       showingProperties = true
@@ -262,3 +263,30 @@ internal fun formatSize(bytes: Long): String {
 
 private fun formatModified(millis: Long): String =
   DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
+
+/** Leaving/entering Android: share, open with, and download for a file; upload into its folder. */
+@Composable
+private fun TransferMenuItems(entry: FileEntry, transfer: TransferActions, onDismiss: () -> Unit) {
+  if (!entry.isDirectory) {
+    EntryMenuItem(label = stringResource(R.string.files_share)) {
+      onDismiss()
+      transfer.onShare(entry)
+    }
+    EntryMenuItem(label = stringResource(R.string.files_open_with)) {
+      onDismiss()
+      transfer.onOpenWith(entry)
+    }
+    EntryMenuItem(label = stringResource(R.string.files_download)) {
+      onDismiss()
+      transfer.onDownload(entry)
+    }
+  }
+  EntryMenuItem(
+    label = stringResource(
+      if (entry.isDirectory) R.string.files_upload_here else R.string.files_upload,
+    ),
+  ) {
+    onDismiss()
+    transfer.onUploadHere(entry)
+  }
+}

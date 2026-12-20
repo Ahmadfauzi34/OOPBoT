@@ -40,10 +40,14 @@ internal class FileError(private val reason: HostText, val code: String? = null)
 
 /**
  * Which root a files request browses, as the engine's allowlist spells it: the chat's [Workspace], whose
- * path the client sends, or Termux's [Home], which the engine resolves from its own `$HOME` — the client
- * sends no path for it, and the engine refuses one.
+ * path the client sends, Termux's [Home], which the engine resolves from its own `$HOME`, or Android's
+ * [Shared] storage (`/sdcard`), which the engine resolves itself too — the client sends no path for
+ * either, and the engine refuses one.
  */
-internal enum class FilesRootKind(val wire: String) { Workspace("workspace"), Home("home") }
+internal enum class FilesRootKind(val wire: String) { Workspace("workspace"), Home("home"), Shared("shared") }
+
+/** One chunk of a file leaving its root: [bytes] at [offset], the file's [size], and whether it ends there. */
+internal class FileChunk(val bytes: ByteArray, val offset: Long, val size: Long, val eof: Boolean)
 
 /** One batch entry's outcome: [path] succeeded, or [error] says why not, in the app's language. */
 internal data class BatchResult(val path: String, val ok: Boolean, val error: String? = null)
@@ -91,7 +95,33 @@ internal interface WorkspaceFolders {
     dest: String,
     copy: Boolean,
   ): List<BatchResult>
+
+  /** The chunk of the file at [path] from [offset], for download/share/open out of the root. */
+  suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long): FileChunk
+
+  /**
+   * One sequential chunk of an upload of [name] into folder [parent], under client-chosen [uploadId]:
+   * [offset] must be what the engine already holds, [final] renames it into place refusing overwrite,
+   * [abort] drops it. Returns the bytes the engine holds. Uploads are bounded at [UPLOAD_LIMIT_BYTES].
+   */
+  suspend fun uploadChunk(
+    root: String,
+    kind: FilesRootKind,
+    parent: String,
+    name: String,
+    uploadId: String,
+    offset: Long,
+    bytes: ByteArray,
+    final: Boolean,
+    abort: Boolean = false,
+  ): Long
 }
+
+/** The upload bound, decided before tahap 4 (grill condition 7): 32 MiB, in [CHUNK_BYTES] chunks. */
+internal const val UPLOAD_LIMIT_BYTES = 32L * 1024 * 1024
+
+/** One download/upload chunk's raw size; the engine caps it at the same bound. */
+internal const val CHUNK_BYTES = 512 * 1024
 
 /**
  * Workspace files through one long-lived `files` host shared by every workspace, so expanding a folder or opening a
@@ -207,6 +237,39 @@ internal class FileHost(
     kind,
   )
 
+  override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long): FileChunk {
+    val message = message(READ_CHUNK, root, kind).put("path", path).put("offset", offset).put("limit", CHUNK_BYTES)
+    val reply = request(message, listTimeout(root, kind))
+    return FileChunk(
+      bytes = Base64.getDecoder().decode(reply.optString("content")),
+      offset = reply.optLong("offset"),
+      size = reply.optLong("size"),
+      eof = reply.optBoolean("eof"),
+    )
+  }
+
+  override suspend fun uploadChunk(
+    root: String,
+    kind: FilesRootKind,
+    parent: String,
+    name: String,
+    uploadId: String,
+    offset: Long,
+    bytes: ByteArray,
+    final: Boolean,
+    abort: Boolean,
+  ): Long {
+    val message = message(UPLOAD_CHUNK, root, kind)
+      .put("path", parent)
+      .put("name", name)
+      .put("uploadId", uploadId)
+      .put("offset", offset)
+      .put("content", Base64.getEncoder().encodeToString(bytes))
+      .put("final", final)
+      .put("abort", abort)
+    return request(message, listTimeout(root, kind)).optLong("received")
+  }
+
   /** One batch request's per-entry results; a whole-request failure still throws as [request] does. */
   private suspend fun batch(message: JSONObject, root: String, kind: FilesRootKind): List<BatchResult> {
     val reply = request(message, listTimeout(root, kind))
@@ -220,11 +283,12 @@ internal class FileHost(
   }
 
   /**
-   * One request's root fields. Home sends no path — the engine resolves its own `$HOME` — and a remote
-   * workspace refuses home outright: its engine's home is another machine's, not this Termux's.
+   * One request's root fields. Home and shared send no path — the engine resolves its own `$HOME` and
+   * `/sdcard` — and a remote workspace refuses both outright: its engine's home and storage are another
+   * machine's, not this phone's.
    */
   private fun message(type: String, root: String, kind: FilesRootKind): JSONObject {
-    require(kind == FilesRootKind.Workspace || !isRemote(root)) { "Home isn't available for a remote workspace." }
+    require(kind == FilesRootKind.Workspace || !isRemote(root)) { "That root isn't available for a remote workspace." }
     val message = JSONObject().put("type", type).put("rootKind", kind.wire)
     if (kind == FilesRootKind.Workspace) message.put("root", root)
     return message
@@ -254,6 +318,8 @@ internal class FileHost(
     const val PURGE = "oopbot_files_purge"
     const val MOVE = "oopbot_files_move"
     const val COPY = "oopbot_files_copy"
+    const val READ_CHUNK = "oopbot_files_read_chunk"
+    const val UPLOAD_CHUNK = "oopbot_files_upload_chunk"
     const val LIST_TIMEOUT_MILLIS = 15_000L
 
     /** A 2 MiB text file or 8 MiB image crosses Termux's socket as one JSON line. */

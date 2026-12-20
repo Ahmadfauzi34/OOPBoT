@@ -3,6 +3,7 @@ package app.oopbot.ui.files
 import androidx.compose.runtime.saveable.SaverScope
 import app.oopbot.core.model.ExplorerSort
 import app.oopbot.host.BatchResult
+import app.oopbot.host.FileChunk
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
@@ -107,6 +108,36 @@ class FileExplorerStateTest {
       transferred = Triple(paths, dest, copy)
       onTransfer?.invoke()
       return paths.map { BatchResult(it, ok = it != batchFailure, error = "nope".takeIf { _ -> it == batchFailure }) }
+    }
+
+    var chunkSource = ByteArray(0)
+    var uploaded = mutableListOf<ByteArray>()
+    var uploadAborted = false
+    var uploadFailure: FileError? = null
+
+    override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long): FileChunk {
+      val slice = chunkSource.drop(offset.toInt()).take(4).toByteArray()
+      return FileChunk(slice, offset, chunkSource.size.toLong(), offset + slice.size >= chunkSource.size)
+    }
+
+    override suspend fun uploadChunk(
+      root: String,
+      kind: FilesRootKind,
+      parent: String,
+      name: String,
+      uploadId: String,
+      offset: Long,
+      bytes: ByteArray,
+      final: Boolean,
+      abort: Boolean,
+    ): Long {
+      if (abort) {
+        uploadAborted = true
+        return 0
+      }
+      uploadFailure?.let { throw it }
+      uploaded += bytes
+      return offset + bytes.size
     }
   }
 
@@ -392,6 +423,20 @@ class FileExplorerStateTest {
       dest: String,
       copy: Boolean,
     ) = error("unused")
+
+    override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long) = error("unused")
+
+    override suspend fun uploadChunk(
+      root: String,
+      kind: FilesRootKind,
+      parent: String,
+      name: String,
+      uploadId: String,
+      offset: Long,
+      bytes: ByteArray,
+      final: Boolean,
+      abort: Boolean,
+    ) = error("unused")
   }
 
   @Test
@@ -437,6 +482,20 @@ class FileExplorerStateTest {
       paths: List<String>,
       dest: String,
       copy: Boolean,
+    ) = error("unused")
+
+    override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long) = error("unused")
+
+    override suspend fun uploadChunk(
+      root: String,
+      kind: FilesRootKind,
+      parent: String,
+      name: String,
+      uploadId: String,
+      offset: Long,
+      bytes: ByteArray,
+      final: Boolean,
+      abort: Boolean,
     ) = error("unused")
   }
 
@@ -587,5 +646,58 @@ class FileExplorerStateTest {
       }
     }
     assertTrue(state.directories.getValue(ROOT_FOLDER).none { it.path == "README.md" })
+  }
+
+  @Test
+  fun downloadStreamsEveryChunkInOrder() {
+    val folders = Folders(workspace)
+    folders.chunkSource = "abcdefghij".toByteArray()
+    val state = FileExplorerState("/work", folders)
+    val written = mutableListOf<Byte>()
+    val progress = mutableListOf<Long>()
+    val failed = runBlocking {
+      state.download(file("README.md"), { written += it.toList() }) { done, _ -> progress += done }
+    }
+    assertNull(failed)
+    assertEquals("abcdefghij", String(written.toByteArray()))
+    assertEquals(listOf(4L, 8L, 10L), progress)
+  }
+
+  @Test
+  fun uploadSendsChunksThenFinalAndRefusesOversizeBeforeMoving() {
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders)
+    val chunks = ArrayDeque(listOf("abc".toByteArray(), "de".toByteArray()))
+    val failed = runBlocking { state.upload("docs", "up.txt", 5, read = { chunks.removeFirstOrNull() }) }
+    assertNull(failed)
+    assertEquals("abcde", folders.uploaded.fold("") { acc, bytes -> acc + String(bytes) })
+
+    val oversize = runBlocking {
+      state.upload("docs", "huge.bin", 33L * 1024 * 1024, read = { "x".toByteArray() })
+    }
+    assertTrue(oversize!!.contains("32 MiB"))
+  }
+
+  @Test
+  fun aFailedUploadAbortsTheEngineTemp() {
+    val folders = Folders(workspace)
+    folders.uploadFailure = FileError(HostText("nope"), "files_name_taken")
+    val state = FileExplorerState("/work", folders)
+    val failed = runBlocking { state.upload("docs", "up.txt", 3, read = { "abc".toByteArray() }) }
+    assertEquals("nope", failed)
+    assertTrue(folders.uploadAborted)
+  }
+
+  @Test
+  fun sharedTreeIsItsOwnTreeAndSavesWithItsKind() {
+    val folders = Folders(workspace)
+    val trees = ExplorerTrees(folders)
+    val shared = trees["/work", FilesRootKind.Shared]
+    assertTrue(shared === trees["/elsewhere", FilesRootKind.Shared])
+    assertTrue(shared !== trees["/work", FilesRootKind.Home])
+    val saver = ExplorerTrees.saver(folders)
+    val saved = with(saver) { SaverScope { true }.save(trees) }!!
+    val restored = saver.restore(saved)!!
+    assertEquals(FilesRootKind.Shared, restored["/work", FilesRootKind.Shared].kind)
   }
 }
