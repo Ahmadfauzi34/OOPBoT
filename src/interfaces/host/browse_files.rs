@@ -911,7 +911,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
             Some("oopbot_files_move") | Some("oopbot_files_copy") => {
                 let kind = if req["rootKind"].as_str() == Some("home") { "home" } else { "workspace" };
                 let copy = req["type"].as_str() == Some("oopbot_files_copy");
-                let mut reply = super::files_ops::transfer(&req, root, kind, copy);
+                let mut reply = super::files_ops::transfer(&req, root, kind, home, copy);
                 reply["type"] = json!(if copy { "oopbot_files_copied" } else { "oopbot_files_moved" });
                 reply["id"] = json!(id);
                 writeln!(writer, "{}", serde_json::to_string(&reply)?)?;

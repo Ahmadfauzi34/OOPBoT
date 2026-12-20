@@ -64,6 +64,40 @@ fn is_trash_path(raw: &str) -> bool {
     raw == ".oopbot-trash" || raw.starts_with(".oopbot-trash/")
 }
 
+/// The trash area itself (`$HOME/.oopbot-trash`), canonicalized where it
+/// exists. When the workspace is home (or an ancestor of home) the trash
+/// sits inside the root, so the guard must judge by this location, not
+/// by root kind or spelling: an alias symlink into the trash is the
+/// trash all the same.
+fn trash_base(home: &str) -> Option<PathBuf> {
+    let home_path = Path::new(home);
+    if home.trim().is_empty() || !home_path.is_absolute() {
+        return None;
+    }
+    let base = std::fs::canonicalize(home_path)
+        .unwrap_or_else(|_| home_path.to_path_buf())
+        .join(".oopbot-trash");
+    Some(std::fs::canonicalize(&base).unwrap_or(base))
+}
+
+/// [lexical]'s effective location: parent canonicalized (intermediate
+/// symlinks resolved), final component kept as the entry itself, so a
+/// symlink entry is judged by where the link sits, not its target.
+fn effective_path(lexical: &Path) -> PathBuf {
+    match (lexical.parent(), lexical.file_name()) {
+        (Some(parent), Some(name)) => std::fs::canonicalize(parent)
+            .unwrap_or_else(|_| parent.to_path_buf())
+            .join(name),
+        _ => lexical.to_path_buf(),
+    }
+}
+
+/// Whether operating on [effective] would touch the trash area: inside
+/// it, the area itself, or an ancestor holding it.
+fn touches_trash(effective: &Path, base: Option<&Path>) -> bool {
+    base.is_some_and(|base| effective.starts_with(base) || base.starts_with(effective))
+}
+
 /// Where a root's trash lives: home's own `.oopbot-trash/`, and a
 /// workspace's under home per workspace hash — outside the repo, so it
 /// never appears in git status or Changes.
@@ -108,9 +142,9 @@ fn move_noreplace(from: &Path, to: &Path) -> Result<(), FilesErr> {
             copy_recursive(from, to)?;
             remove_recursive(from).map_err(|e| describe_files_io_error(&e))
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(name_taken_err(&to.file_name().unwrap_or_default().to_string_lossy()))
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(name_taken_err(
+            &to.file_name().unwrap_or_default().to_string_lossy(),
+        )),
         Err(e) => Err(describe_files_io_error(&e)),
     }
 }
@@ -124,7 +158,9 @@ fn copy_recursive(from: &Path, to: &Path) -> Result<(), FilesErr> {
         #[cfg(unix)]
         {
             if std::fs::symlink_metadata(to).is_ok() {
-                return Err(name_taken_err(&to.file_name().unwrap_or_default().to_string_lossy()));
+                return Err(name_taken_err(
+                    &to.file_name().unwrap_or_default().to_string_lossy(),
+                ));
             }
             return std::os::unix::fs::symlink(&target, to)
                 .map_err(|e| describe_files_io_error(&e));
@@ -154,6 +190,14 @@ fn copy_recursive(from: &Path, to: &Path) -> Result<(), FilesErr> {
             let _ = remove_recursive(to);
         }
         return result;
+    }
+    if !meta.is_file() {
+        // FIFO/socket/device: opening a FIFO blocks until a writer
+        // appears, hanging the sequential files loop. Refuse outright.
+        return Err(refused(
+            "files_special_refused",
+            "Special files like FIFOs can't be copied.",
+        ));
     }
     // create_new: an existing entry, symlink included, is never overwritten.
     let mut src = std::fs::File::open(from).map_err(|e| describe_files_io_error(&e))?;
@@ -234,21 +278,39 @@ pub(super) fn trash(req: &Value, root: &str, kind: &str, home: &str) -> Value {
             })
         }
     };
+    let base = trash_base(home);
     let mut results = Vec::new();
     for (index, raw) in paths.iter().enumerate() {
-        results.push(trash_one(&canonical, &dir, kind, raw, index));
+        results.push(trash_one(
+            &canonical,
+            &dir,
+            base.as_deref(),
+            kind,
+            raw,
+            index,
+        ));
     }
     json!({ "results": results })
 }
 
-fn trash_one(canonical: &Path, dir: &Path, kind: &str, raw: &str, index: usize) -> Value {
-    if kind == "home" && is_trash_path(raw) {
-        return result_err(raw, &refused("files_trash_refused", "The trash can't be trashed."));
-    }
+fn trash_one(
+    canonical: &Path,
+    dir: &Path,
+    base: Option<&Path>,
+    kind: &str,
+    raw: &str,
+    index: usize,
+) -> Value {
     let source = match lexical_entry(canonical, raw) {
         Ok(path) => path,
         Err(ferr) => return result_err(raw, &ferr),
     };
+    if touches_trash(&effective_path(&source), base) {
+        return result_err(
+            raw,
+            &refused("files_trash_refused", "The trash can't be trashed."),
+        );
+    }
     let meta = match std::fs::symlink_metadata(&source) {
         Ok(meta) => meta,
         Err(e) => return result_err(raw, &describe_files_io_error(&e)),
@@ -260,7 +322,11 @@ fn trash_one(canonical: &Path, dir: &Path, kind: &str, raw: &str, index: usize) 
     let (id, sidecar) = loop {
         let id = format!("{deleted_at}-{}-{index}-{attempt}", std::process::id());
         let sidecar = dir.join("meta").join(format!("{id}.json"));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&sidecar) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&sidecar)
+        {
             Ok(_) => break (id, sidecar),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
             Err(e) => return result_err(raw, &describe_files_io_error(&e)),
@@ -341,9 +407,8 @@ pub(super) fn restore(req: &Value, root: &str, kind: &str, home: &str) -> Value 
                 .collect()
         })
         .unwrap_or_default();
-    let prepared = canonical_root(root).and_then(|canonical| {
-        trash_dir(root, kind, home).map(|dir| (canonical, dir))
-    });
+    let prepared = canonical_root(root)
+        .and_then(|canonical| trash_dir(root, kind, home).map(|dir| (canonical, dir)));
     let (canonical, dir) = match prepared {
         Ok(pair) => pair,
         Err(ferr) => {
@@ -353,35 +418,92 @@ pub(super) fn restore(req: &Value, root: &str, kind: &str, home: &str) -> Value 
         }
     };
     let records = read_records(&dir);
+    let base = trash_base(home);
     let mut results = Vec::new();
     for id in &ids {
-        results.push(restore_one(&canonical, &dir, kind, &records, id));
+        results.push(restore_one(&canonical, &dir, base.as_deref(), &records, id));
     }
     json!({ "results": results })
 }
 
-fn restore_one(canonical: &Path, dir: &Path, kind: &str, records: &[Value], id: &str) -> Value {
+/// Recreates [parent] under [canonical] one level at a time, refusing
+/// before creating anything when an existing level is a symlink or
+/// canonicalizes outside the root — `create_dir_all` on a parent whose
+/// component was swapped for a symlink out would create directories
+/// outside the root before any later check could refuse.
+fn ensure_parent(canonical: &Path, parent: &str) -> Result<(), FilesErr> {
+    if !is_safe_relative_subpath(parent) {
+        return Err(outside());
+    }
+    let mut current = canonical.to_path_buf();
+    for component in parent.replace('\\', "/").split('/') {
+        if component.is_empty() || component == "." {
+            continue;
+        }
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err(outside());
+                }
+            }
+            Err(_) => {
+                std::fs::create_dir(&current).map_err(|e| describe_files_io_error(&e))?;
+            }
+        }
+        let canon = std::fs::canonicalize(&current).map_err(|e| describe_files_io_error(&e))?;
+        if !canon.starts_with(canonical) {
+            return Err(outside());
+        }
+        current = canon;
+    }
+    Ok(())
+}
+
+fn restore_one(
+    canonical: &Path,
+    dir: &Path,
+    base: Option<&Path>,
+    records: &[Value],
+    id: &str,
+) -> Value {
     if !valid_trash_id(id) {
-        return result_err(id, &refused("files_trash_refused", "That trash entry is not valid."));
+        return result_err(
+            id,
+            &refused("files_trash_refused", "That trash entry is not valid."),
+        );
     }
     let Some(record) = records.iter().find(|r| r["id"].as_str() == Some(id)) else {
-        return result_err(id, &refused("files_gone", "This trash entry no longer exists."));
+        return result_err(
+            id,
+            &refused("files_gone", "This trash entry no longer exists."),
+        );
     };
     let original = record["originalPath"].as_str().unwrap_or("");
-    if kind == "home" && is_trash_path(original) {
-        return result_err(id, &refused("files_trash_refused", "That origin is inside the trash."));
+    if is_trash_path(original) {
+        return result_err(
+            id,
+            &refused("files_trash_refused", "That origin is inside the trash."),
+        );
     }
     // The origin's parent may have been trashed or deleted meanwhile:
-    // recreate it inside the root, then judge the entry lexically.
+    // recreate it level by level inside the root (never through a
+    // symlink out), then judge the entry lexically.
     if let Some((parent, _)) = original.rsplit_once('/') {
-        if is_safe_relative_subpath(parent) {
-            let _ = std::fs::create_dir_all(canonical.join(parent.replace('\\', "/")));
+        if let Err(ferr) = ensure_parent(canonical, parent) {
+            return result_err(id, &ferr);
         }
     }
     let dest = match lexical_entry(canonical, original) {
         Ok(path) => path,
         Err(ferr) => return result_err(id, &ferr),
     };
+    if touches_trash(&effective_path(&dest), base) {
+        return result_err(
+            id,
+            &refused("files_trash_refused", "That origin is inside the trash."),
+        );
+    }
     if std::fs::symlink_metadata(&dest).is_ok() {
         return result_err(id, &name_taken_err(entry_name(original)));
     }
@@ -447,7 +569,7 @@ pub(super) fn purge(req: &Value, root: &str, kind: &str, home: &str) -> Value {
 /// `dest` of the same root, refusing overwrite and a move/copy into the
 /// entry's own descendant. Cross-root paste never reaches here: the
 /// client holds one root's clipboard and the request names one root.
-pub(super) fn transfer(req: &Value, root: &str, kind: &str, copy: bool) -> Value {
+pub(super) fn transfer(req: &Value, root: &str, _kind: &str, home: &str, copy: bool) -> Value {
     let paths = paths_of(req);
     let dest_raw = req["dest"].as_str().unwrap_or(".");
     let prepared = canonical_root(root).and_then(|canonical| {
@@ -465,9 +587,17 @@ pub(super) fn transfer(req: &Value, root: &str, kind: &str, copy: bool) -> Value
             })
         }
     };
+    let base = trash_base(home);
     let mut results = Vec::new();
     for raw in &paths {
-        results.push(transfer_one(&canonical, &dest, dest_raw, kind, raw, copy));
+        results.push(transfer_one(
+            &canonical,
+            &dest,
+            dest_raw,
+            base.as_deref(),
+            raw,
+            copy,
+        ));
     }
     json!({ "results": results })
 }
@@ -476,31 +606,44 @@ fn transfer_one(
     canonical: &Path,
     dest: &Path,
     dest_raw: &str,
-    kind: &str,
+    base: Option<&Path>,
     raw: &str,
     copy: bool,
 ) -> Value {
-    if kind == "home" && (is_trash_path(raw) || is_trash_path(dest_raw)) {
-        return result_err(raw, &refused("files_trash_refused", "The trash is managed from Trash."));
-    }
-    // Into itself or its own descendant, judged on the spelled paths.
-    let raw_norm = raw.trim_end_matches('/');
-    let dest_norm = dest_raw.trim_end_matches('/');
-    if dest_norm == raw_norm || dest_norm.starts_with(&format!("{raw_norm}/")) {
-        return result_err(
-            raw,
-            &refused(
-                "files_into_itself",
-                "A folder can't be moved or copied into itself.",
-            ),
-        );
-    }
     let source = match lexical_entry(canonical, raw) {
         Ok(path) => path,
         Err(ferr) => return result_err(raw, &ferr),
     };
-    if std::fs::symlink_metadata(&source).is_err() {
-        return result_err(raw, &refused("files_gone", "This file or folder no longer exists."));
+    let Ok(meta) = std::fs::symlink_metadata(&source) else {
+        return result_err(
+            raw,
+            &refused("files_gone", "This file or folder no longer exists."),
+        );
+    };
+    if touches_trash(&effective_path(&source), base)
+        || base.is_some_and(|base| dest.starts_with(base))
+    {
+        return result_err(
+            raw,
+            &refused("files_trash_refused", "The trash is managed from Trash."),
+        );
+    }
+    // Into itself or its own descendant, judged canonically: dest is
+    // already canonical (resolve_scoped_path), so a `./a/b` spelling or
+    // an alias symlink into the source cannot slip past the spelling.
+    // A symlink source moves as a link, so only a real folder recurses.
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        if let Ok(canon_source) = std::fs::canonicalize(&source) {
+            if dest.starts_with(&canon_source) {
+                return result_err(
+                    raw,
+                    &refused(
+                        "files_into_itself",
+                        "A folder can't be moved or copied into itself.",
+                    ),
+                );
+            }
+        }
     }
     let target = dest.join(entry_name(raw));
     if std::fs::symlink_metadata(&target).is_ok() {
