@@ -2,10 +2,12 @@ package app.oopbot.ui.files
 
 import androidx.compose.runtime.saveable.SaverScope
 import app.oopbot.core.model.ExplorerSort
+import app.oopbot.host.BatchResult
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
 import app.oopbot.host.HostText
+import app.oopbot.host.TrashEntry
 import app.oopbot.host.WorkspaceFolders
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -62,6 +64,35 @@ class FileExplorerStateTest {
       createFailure?.let { throw it }
       val parent = path.substringBeforeLast('/', ROOT_FOLDER)
       return if (parent == ROOT_FOLDER) name else "$parent/$name"
+    }
+
+    var trashed: List<String>? = null
+    var batchFailure: String? = null
+
+    override suspend fun trash(root: String, kind: FilesRootKind, paths: List<String>): List<BatchResult> {
+      trashed = paths
+      return paths.map { BatchResult(it, ok = it != batchFailure, error = "nope".takeIf { _ -> it == batchFailure }) }
+    }
+
+    override suspend fun trashList(root: String, kind: FilesRootKind): List<TrashEntry> = emptyList()
+
+    override suspend fun restore(root: String, kind: FilesRootKind, ids: List<String>): List<BatchResult> =
+      ids.map { BatchResult(it, ok = true) }
+
+    override suspend fun purge(root: String, kind: FilesRootKind, ids: List<String>, all: Boolean) =
+      ids.map { BatchResult(it, ok = true) }
+
+    var transferred: Triple<List<String>, String, Boolean>? = null
+
+    override suspend fun transfer(
+      root: String,
+      kind: FilesRootKind,
+      paths: List<String>,
+      dest: String,
+      copy: Boolean,
+    ): List<BatchResult> {
+      transferred = Triple(paths, dest, copy)
+      return paths.map { BatchResult(it, ok = it != batchFailure, error = "nope".takeIf { _ -> it == batchFailure }) }
     }
   }
 
@@ -330,6 +361,23 @@ class FileExplorerStateTest {
     override suspend fun createFile(root: String, kind: FilesRootKind, parent: String, name: String) = error("unused")
 
     override suspend fun rename(root: String, kind: FilesRootKind, path: String, name: String) = error("unused")
+
+    override suspend fun trash(root: String, kind: FilesRootKind, paths: List<String>) = error("unused")
+
+    override suspend fun trashList(root: String, kind: FilesRootKind) = error("unused")
+
+    override suspend fun restore(root: String, kind: FilesRootKind, ids: List<String>) = error("unused")
+
+    override suspend fun purge(root: String, kind: FilesRootKind, ids: List<String>, all: Boolean): List<BatchResult> =
+      error("unused")
+
+    override suspend fun transfer(
+      root: String,
+      kind: FilesRootKind,
+      paths: List<String>,
+      dest: String,
+      copy: Boolean,
+    ) = error("unused")
   }
 
   @Test
@@ -359,6 +407,23 @@ class FileExplorerStateTest {
     override suspend fun createFile(root: String, kind: FilesRootKind, parent: String, name: String) = error("unused")
 
     override suspend fun rename(root: String, kind: FilesRootKind, path: String, name: String) = error("unused")
+
+    override suspend fun trash(root: String, kind: FilesRootKind, paths: List<String>) = error("unused")
+
+    override suspend fun trashList(root: String, kind: FilesRootKind) = error("unused")
+
+    override suspend fun restore(root: String, kind: FilesRootKind, ids: List<String>) = error("unused")
+
+    override suspend fun purge(root: String, kind: FilesRootKind, ids: List<String>, all: Boolean): List<BatchResult> =
+      error("unused")
+
+    override suspend fun transfer(
+      root: String,
+      kind: FilesRootKind,
+      paths: List<String>,
+      dest: String,
+      copy: Boolean,
+    ) = error("unused")
   }
 
   @Test
@@ -438,5 +503,35 @@ class FileExplorerStateTest {
     assertFalse(shows(setOf(".git"), showHidden = false))
     assertTrue(shows(setOf(".git"), showHidden = true))
     assertFalse(shows(emptySet(), showHidden = true))
+  }
+
+  @Test
+  fun checkingTogglesAndTrashReportsBatchFailuresPerEntry() {
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders)
+    runBlocking { state.refresh() }
+    state.toggleChecked("README.md")
+    state.toggleChecked("docs")
+    state.toggleChecked("docs")
+    assertEquals(setOf("README.md"), state.checked)
+    folders.batchFailure = "README.md"
+    val reported = runBlocking { state.trash(listOf("README.md", "docs")) }
+    assertEquals(listOf("README.md", "docs"), folders.trashed)
+    assertEquals("README.md: nope", reported)
+  }
+
+  @Test
+  fun cutPasteClearsClipboardOnlyWhenEveryEntryMoved() {
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders)
+    runBlocking { state.refresh() }
+    state.clipboard = Clipboard(listOf("README.md"), copy = false)
+    folders.batchFailure = "README.md"
+    assertEquals("README.md: nope", runBlocking { state.paste("docs") })
+    assertEquals(Triple(listOf("README.md"), "docs", false), folders.transferred)
+    assertTrue(state.clipboard != null)
+    folders.batchFailure = null
+    assertNull(runBlocking { state.paste("docs") })
+    assertNull(state.clipboard)
   }
 }

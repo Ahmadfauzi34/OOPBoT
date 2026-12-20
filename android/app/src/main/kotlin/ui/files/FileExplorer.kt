@@ -231,6 +231,7 @@ private fun FilesPane(
   val anyShownExpanded = state != null && !state.restoringScroll && showsExpandedFolder(entries, state.expanded)
   val context = LocalContext.current
   val names = rememberFolderNames()
+  var trashOpen by remember { mutableStateOf(false) }
   Column(modifier = modifier) {
     if (showRootPicker && state != null) RootPicker(kind = state.kind, onSelect = onSelectRoot)
     ExplorerToolbar(
@@ -239,12 +240,18 @@ private fun FilesPane(
       refreshing = state?.refreshing == true,
       enabled = state?.directories?.isNotEmpty() == true,
       canCollapseAll = anyShownExpanded,
-      onCollapseAll = { state?.collapseAll(showHidden, sort) },
-      onNew = { isDirectory ->
-        if (isDirectory) state?.creatingFolderIn = ROOT_FOLDER else state?.creatingFileIn = ROOT_FOLDER
-      },
-      onRefresh = onRefresh,
+      actions = ToolbarActions(
+        onCollapseAll = { state?.collapseAll(showHidden, sort) },
+        onNew = { isDirectory ->
+          if (isDirectory) state?.creatingFolderIn = ROOT_FOLDER else state?.creatingFileIn = ROOT_FOLDER
+        },
+        onRefresh = onRefresh,
+        onOpenTrash = { trashOpen = true },
+      ),
     )
+    if (state != null && state.checked.isNotEmpty()) SelectionBar(state, report)
+    if (state != null && state.clipboard != null) ClipboardBar(state, report)
+    if (state != null && trashOpen) TrashPanel(state, report) { trashOpen = false }
     if (state == null) return@Column
     LaunchedEffect(state, entries, state.relisted, state.refreshing) {
       if (!state.refreshing) state.restoreScroll(entries)
@@ -379,6 +386,13 @@ private fun TabCount(count: Int) {
  * Refresh. Collapse all comes and goes at the start of that group, so the buttons after it stay put. The sort and
  * dot-file choices are saved to preferences directly.
  */
+private class ToolbarActions(
+  val onCollapseAll: () -> Unit,
+  val onNew: (isDirectory: Boolean) -> Unit,
+  val onRefresh: () -> Unit,
+  val onOpenTrash: () -> Unit,
+)
+
 @Composable
 private fun ExplorerToolbar(
   sort: ExplorerSort,
@@ -386,9 +400,7 @@ private fun ExplorerToolbar(
   refreshing: Boolean,
   enabled: Boolean,
   canCollapseAll: Boolean,
-  onCollapseAll: () -> Unit,
-  onNew: (isDirectory: Boolean) -> Unit,
-  onRefresh: () -> Unit,
+  actions: ToolbarActions,
 ) {
   val colors = oopbotColors
   val preferences = LocalContext.current.appGraph.preferences
@@ -410,15 +422,25 @@ private fun ExplorerToolbar(
     )
     Spacer(modifier = Modifier.weight(1f))
     if (canCollapseAll) {
-      ToolbarButton(R.drawable.ic_lucide_chevrons_down_up, stringResource(R.string.files_collapse_all), onCollapseAll)
+      ToolbarButton(
+        R.drawable.ic_lucide_chevrons_down_up,
+        stringResource(R.string.files_collapse_all),
+        actions.onCollapseAll,
+      )
     }
     ToolbarButton(
       R.drawable.ic_lucide_folder_plus,
       stringResource(R.string.files_new_folder),
-      { onNew(true) },
+      { actions.onNew(true) },
       enabled,
     )
-    ToolbarButton(R.drawable.ic_lucide_file_pen, stringResource(R.string.files_new_file), { onNew(false) }, enabled)
+    ToolbarButton(
+      R.drawable.ic_lucide_file_pen,
+      stringResource(R.string.files_new_file),
+      { actions.onNew(false) },
+      enabled,
+    )
+    ToolbarButton(R.drawable.ic_lucide_trash_2, stringResource(R.string.files_trash), actions.onOpenTrash, enabled)
     ToolbarButton(
       icon = if (showHidden) R.drawable.ic_lucide_eye else R.drawable.ic_lucide_eye_off,
       contentDescription = stringResource(if (showHidden) R.string.files_hide_hidden else R.string.files_show_hidden),
@@ -430,7 +452,7 @@ private fun ExplorerToolbar(
         Spinner(OopbotTokens.IconSize.md, stringResource(R.string.files_refreshing))
       }
     } else {
-      ToolbarButton(R.drawable.ic_lucide_refresh_cw, stringResource(R.string.files_refresh), onRefresh, enabled)
+      ToolbarButton(R.drawable.ic_lucide_refresh_cw, stringResource(R.string.files_refresh), actions.onRefresh, enabled)
     }
   }
 }

@@ -2593,3 +2593,134 @@ async fn gate_host_engine_login_emits_auth_url_and_manual_code_prompt_and_marks_
 
 
 
+
+#[test]
+fn test_files_trash_restore_purge_and_transfer() {
+    let base = std::env::temp_dir().join(format!("oopbot_files_trash_{}", epoch_ms()));
+    let home = base.join("home");
+    let ws = home.join("repo");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(ws.join("src/nested")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(ws.join("a.txt"), "a").unwrap();
+    std::fs::write(ws.join("src/b.txt"), "b").unwrap();
+    std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+    // A folder holding a symlink out of the root, and a link entry itself.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("src/escape")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("link.txt")).unwrap();
+    }
+    let home_str = home.to_string_lossy().to_string();
+    let ws_str = ws.to_string_lossy().to_string();
+    let run = |reqs: String| -> Vec<Value> {
+        let mut out = Vec::new();
+        run_files_loop(&home_str, Cursor::new(reqs.into_bytes()), &mut out).unwrap();
+        String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect()
+    };
+    let by_id = |lines: &[Value], id: i64| {
+        lines.iter().find(|v| v["id"] == id).unwrap().clone()
+    };
+
+    // Batch trash: one traversal fails per-entry, the rest succeed; the
+    // symlink entry and the folder with an escaping link move as links.
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_trash\",\"id\":1,\"root\":\"{ws_str}\",\"paths\":[\"a.txt\",\"../outside/secret.txt\",\"src\",\"link.txt\",\"missing.txt\"]}}\n"
+    ));
+    let results = by_id(&lines, 1)["results"].as_array().unwrap().clone();
+    assert_eq!(results[0]["ok"], true);
+    assert_eq!(results[1]["ok"], false);
+    assert_eq!(results[1]["errorCode"], "outside_workspace");
+    assert_eq!(results[2]["ok"], true);
+    #[cfg(unix)]
+    assert_eq!(results[3]["ok"], true);
+    assert_eq!(results[4]["ok"], false);
+    assert!(!ws.join("a.txt").exists());
+    assert!(!ws.join("src").exists());
+    // The link's target is untouched, and the workspace itself holds no
+    // trash: it lives under home, outside the repo (git status stays clean).
+    assert_eq!(std::fs::read_to_string(outside.join("secret.txt")).unwrap(), "secret");
+    assert!(!ws.join(".oopbot-trash").exists());
+    assert!(home.join(".oopbot-trash/workspaces").is_dir());
+
+    // Trash list shows origins; restore brings a.txt and src back.
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_trash_list\",\"id\":2,\"root\":\"{ws_str}\"}}\n"
+    ));
+    let entries = by_id(&lines, 2)["entries"].as_array().unwrap().clone();
+    assert!(entries.iter().any(|e| e["originalPath"] == "a.txt"));
+    let id_of = |origin: &str| {
+        entries
+            .iter()
+            .find(|e| e["originalPath"] == origin)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_restore\",\"id\":3,\"root\":\"{ws_str}\",\"ids\":[\"{}\",\"{}\"]}}\n",
+        id_of("a.txt"),
+        id_of("src")
+    ));
+    let results = by_id(&lines, 3)["results"].as_array().unwrap().clone();
+    assert_eq!(results[0]["ok"], true);
+    assert_eq!(results[1]["ok"], true);
+    assert_eq!(std::fs::read_to_string(ws.join("a.txt")).unwrap(), "a");
+    assert_eq!(std::fs::read_to_string(ws.join("src/b.txt")).unwrap(), "b");
+    #[cfg(unix)]
+    assert!(ws.join("src/escape").symlink_metadata().unwrap().file_type().is_symlink());
+
+    // Restore conflict: trash a.txt, recreate it, restore refuses.
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_trash\",\"id\":4,\"root\":\"{ws_str}\",\"paths\":[\"a.txt\"]}}\n"
+    ));
+    let trashed_id = by_id(&lines, 4)["results"][0]["trashId"].as_str().unwrap().to_string();
+    std::fs::write(ws.join("a.txt"), "new").unwrap();
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_restore\",\"id\":5,\"root\":\"{ws_str}\",\"ids\":[\"{trashed_id}\"]}}\n"
+    ));
+    assert_eq!(by_id(&lines, 5)["results"][0]["ok"], false);
+    assert_eq!(by_id(&lines, 5)["results"][0]["errorCode"], "files_name_taken");
+    assert_eq!(std::fs::read_to_string(ws.join("a.txt")).unwrap(), "new");
+
+    // Move into own descendant and copy overwrite refuse; move/copy work.
+    std::fs::create_dir_all(ws.join("dest")).unwrap();
+    std::fs::write(ws.join("dest/b.txt"), "taken").unwrap();
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_move\",\"id\":6,\"root\":\"{ws_str}\",\"paths\":[\"src\"],\"dest\":\"src/nested\"}}\n\
+         {{\"type\":\"oopbot_files_copy\",\"id\":7,\"root\":\"{ws_str}\",\"paths\":[\"src/b.txt\"],\"dest\":\"dest\"}}\n\
+         {{\"type\":\"oopbot_files_copy\",\"id\":8,\"root\":\"{ws_str}\",\"paths\":[\"a.txt\"],\"dest\":\"dest\"}}\n\
+         {{\"type\":\"oopbot_files_move\",\"id\":9,\"root\":\"{ws_str}\",\"paths\":[\"dest/a.txt\"],\"dest\":\"../outside\"}}\n"
+    ));
+    assert_eq!(by_id(&lines, 6)["results"][0]["errorCode"], "files_into_itself");
+    assert_eq!(by_id(&lines, 7)["results"][0]["errorCode"], "files_name_taken");
+    assert_eq!(std::fs::read_to_string(ws.join("dest/b.txt")).unwrap(), "taken");
+    assert_eq!(by_id(&lines, 8)["results"][0]["ok"], true);
+    assert_eq!(by_id(&lines, 9)["results"][0]["ok"], false);
+    assert!(!outside.join("a.txt").exists());
+
+    // Purge all permanently empties this workspace's trash only.
+    let lines = run(format!(
+        "{{\"type\":\"oopbot_files_purge\",\"id\":10,\"root\":\"{ws_str}\",\"all\":true}}\n\
+         {{\"type\":\"oopbot_files_trash_list\",\"id\":11,\"root\":\"{ws_str}\"}}\n"
+    ));
+    assert!(by_id(&lines, 10)["results"].as_array().unwrap().iter().all(|r| r["ok"] == true));
+    assert_eq!(by_id(&lines, 11)["entries"].as_array().unwrap().len(), 0);
+    assert_eq!(std::fs::read_to_string(outside.join("secret.txt")).unwrap(), "secret");
+
+    // Home root: trash is home's own .oopbot-trash, and trashing it refuses.
+    std::fs::write(home.join("junk.txt"), "junk").unwrap();
+    let lines = run(
+        "{\"type\":\"oopbot_files_trash\",\"id\":12,\"rootKind\":\"home\",\"paths\":[\"junk.txt\"]}\n\
+         {\"type\":\"oopbot_files_trash\",\"id\":13,\"rootKind\":\"home\",\"paths\":[\".oopbot-trash\"]}\n"
+            .to_string(),
+    );
+    assert_eq!(by_id(&lines, 12)["results"][0]["ok"], true);
+    assert!(!home.join("junk.txt").exists());
+    assert_eq!(by_id(&lines, 13)["results"][0]["errorCode"], "files_trash_refused");
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -36,6 +36,7 @@ import java.util.Locale
 internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boolean, onDismiss: () -> Unit) {
   var renaming by remember { mutableStateOf(false) }
   var showingProperties by remember { mutableStateOf(false) }
+  var confirmingTrash by remember { mutableStateOf(false) }
   DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
     EntryMenuItem(
       label = stringResource(
@@ -61,23 +62,94 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
       onDismiss()
       actions.onCopyPath(entry)
     }
+    BatchMenuItems(entry, actions.batch, onDismiss) { confirmingTrash = true }
     EntryMenuItem(label = stringResource(R.string.files_properties)) {
       onDismiss()
       showingProperties = true
     }
   }
+  EntryDialogs(
+    entry = entry,
+    actions = actions,
+    renaming = renaming,
+    confirmingTrash = confirmingTrash,
+    showingProperties = showingProperties,
+    onClose = {
+      renaming = false
+      confirmingTrash = false
+      showingProperties = false
+    },
+  )
+}
+
+/** The dialogs [entry]'s menu opens: rename, trash confirmation, properties. */
+@Composable
+private fun EntryDialogs(
+  entry: FileEntry,
+  actions: EntryActions,
+  renaming: Boolean,
+  confirmingTrash: Boolean,
+  showingProperties: Boolean,
+  onClose: () -> Unit,
+) {
   if (renaming) {
     RenameDialog(
       entry = entry,
-      onDismiss = { renaming = false },
+      onDismiss = onClose,
       onRename = { name ->
-        renaming = false
+        onClose()
         actions.onRename(entry, name)
       },
     )
   }
+  if (confirmingTrash) {
+    ConfirmDialog(
+      title = stringResource(R.string.files_move_to_trash),
+      body = stringResource(
+        if (entry.isDirectory) R.string.files_trash_folder_note else R.string.files_trash_file_note,
+        entry.name,
+      ),
+      confirmLabel = stringResource(R.string.files_move_to_trash),
+      onDismiss = onClose,
+      onConfirm = {
+        onClose()
+        actions.batch.onTrash(entry)
+      },
+    )
+  }
   if (showingProperties) {
-    PropertiesDialog(entry, actions.fullPath(entry)) { showingProperties = false }
+    PropertiesDialog(entry, actions.fullPath(entry), onClose)
+  }
+}
+
+/** The batch items of [entry]'s menu: paste, select, cut, copy, move to trash (confirmed by the caller). */
+@Composable
+private fun BatchMenuItems(entry: FileEntry, batch: BatchActions, onDismiss: () -> Unit, onTrash: () -> Unit) {
+  if (batch.canPaste) {
+    EntryMenuItem(
+      label = stringResource(
+        if (entry.isDirectory) R.string.files_paste_here else R.string.files_paste,
+      ),
+    ) {
+      onDismiss()
+      batch.onPasteHere(entry)
+    }
+  }
+  EntryMenuItem(label = stringResource(R.string.files_select)) {
+    onDismiss()
+    batch.onSelect(entry)
+  }
+  EntryMenuItem(label = stringResource(R.string.files_cut)) {
+    onDismiss()
+    batch.onCut(entry)
+  }
+  EntryMenuItem(label = stringResource(R.string.files_copy)) {
+    onDismiss()
+    batch.onCopy(entry)
+  }
+  EntryMenuItem(label = stringResource(R.string.files_move_to_trash)) {
+    onDismiss()
+    onTrash()
   }
 }
 

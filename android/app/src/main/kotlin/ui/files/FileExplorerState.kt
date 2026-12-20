@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import app.oopbot.core.model.ExplorerSort
 import app.oopbot.data.ExplorerCache
 import app.oopbot.data.FileTreeSnapshot
+import app.oopbot.host.BatchResult
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
@@ -51,6 +52,17 @@ internal class EntryActions(
   val onRename: (entry: FileEntry, name: String) -> Unit,
   val onCopyPath: (FileEntry) -> Unit,
   val fullPath: (FileEntry) -> String,
+  val batch: BatchActions = BatchActions(),
+)
+
+/** The batch actions on one entry: select it, cut/copy it, trash it, paste into it. */
+internal class BatchActions(
+  val onSelect: (FileEntry) -> Unit = {},
+  val onCut: (FileEntry) -> Unit = {},
+  val onCopy: (FileEntry) -> Unit = {},
+  val onTrash: (FileEntry) -> Unit = {},
+  val onPasteHere: (FileEntry) -> Unit = {},
+  val canPaste: Boolean = false,
 )
 
 /** Creating an entry by name in a parent folder, from the name field the tree shows there. */
@@ -92,6 +104,14 @@ internal fun treeActions(
       onRename = { entry, name -> scope.launch { report(state.rename(entry, name)) } },
       onCopyPath = { entry -> copyToClipboard(context, entry.name, fullPath(state, names, entry)) },
       fullPath = { entry -> fullPath(state, names, entry) },
+      batch = BatchActions(
+        onSelect = { entry -> state.toggleChecked(entry.path) },
+        onCut = { entry -> state.clipboard = Clipboard(listOf(entry.path), copy = false) },
+        onCopy = { entry -> state.clipboard = Clipboard(listOf(entry.path), copy = true) },
+        onTrash = { entry -> scope.launch { report(state.trash(listOf(entry.path))) } },
+        onPasteHere = { entry -> scope.launch { report(state.paste(newFolderParent(entry))) } },
+        canPaste = state.clipboard != null,
+      ),
     ),
     create = CreateActions(
       onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
@@ -100,6 +120,9 @@ internal fun treeActions(
     onRetry = { scope.launch { state.refresh() } },
   )
 }
+
+/** Entries cut or copied in one root, waiting to paste into a folder of that same root. */
+internal data class Clipboard(val paths: List<String>, val copy: Boolean)
 
 /** The workspace's top folder, as the `files` host spells it. */
 internal const val ROOT_FOLDER = "."
@@ -272,6 +295,21 @@ internal class FileExplorerState(
   /** The folder a new file's name field creates in, or null while none is being created. */
   var creatingFileIn by mutableStateOf<String?>(null)
 
+  /** Paths checked in multi-select; non-empty means the selection bar shows. */
+  var checked by mutableStateOf(emptySet<String>())
+    private set
+
+  /** Cut/copied entries of this root waiting for a paste, or null. */
+  var clipboard by mutableStateOf<Clipboard?>(null)
+
+  fun toggleChecked(path: String) {
+    checked = if (path in checked) checked - path else checked + path
+  }
+
+  fun clearChecked() {
+    checked = emptySet()
+  }
+
   /** The tree's list, kept with it so each workspace keeps its own scroll position. */
   val list = LazyListState()
 
@@ -416,6 +454,56 @@ internal class FileExplorerState(
     }
     return settle(failed)
   }
+
+  /** Moves [paths] to trash; returns the failures as one message, or null when all moved. */
+  suspend fun trash(paths: List<String>): String? {
+    var results: List<BatchResult> = emptyList()
+    val failed = attempt { results = files.trash(root, kind, paths) }
+    if (failed == null) {
+      checked -= paths.toSet()
+      refresh()
+    }
+    return settle(failed) ?: failuresOf(results)
+  }
+
+  /** Pastes the [clipboard] into [dest]; a cut clipboard clears once every entry moved. */
+  suspend fun paste(dest: String): String? {
+    val clip = clipboard ?: return null
+    var results: List<BatchResult> = emptyList()
+    val failed = attempt { results = files.transfer(root, kind, clip.paths, dest, clip.copy) }
+    if (failed == null) {
+      if (!clip.copy && results.all { it.ok }) clipboard = null
+      if (dest != ROOT_FOLDER) expanded += dest
+      refresh()
+    }
+    return settle(failed) ?: failuresOf(results)
+  }
+
+  /** The trash entries of this root, or null with [error] set by the caller through [trashEntries]. */
+  suspend fun trashEntries(): Pair<List<app.oopbot.host.TrashEntry>, String?> {
+    var entries: List<app.oopbot.host.TrashEntry> = emptyList()
+    val failed = attempt { entries = files.trashList(root, kind) }
+    return entries to settle(failed)
+  }
+
+  /** Restores trash [ids] to their origins; failures as one message. */
+  suspend fun restoreTrash(ids: List<String>): String? {
+    var results: List<BatchResult> = emptyList()
+    val failed = attempt { results = files.restore(root, kind, ids) }
+    if (failed == null) refresh()
+    return settle(failed) ?: failuresOf(results)
+  }
+
+  /** Permanently deletes trash [ids], or all when [all]; failures as one message. */
+  suspend fun purgeTrash(ids: List<String>, all: Boolean): String? {
+    var results: List<BatchResult> = emptyList()
+    val failed = attempt { results = files.purge(root, kind, ids, all) }
+    return settle(failed) ?: failuresOf(results)
+  }
+
+  private fun failuresOf(results: List<BatchResult>): String? = results.filter { !it.ok }
+    .takeIf { it.isNotEmpty() }
+    ?.joinToString("\n") { "${it.path}: ${it.error.orEmpty()}" }
 
   private fun remapPaths(old: String, new: String) {
     fun remap(path: String) = when {
