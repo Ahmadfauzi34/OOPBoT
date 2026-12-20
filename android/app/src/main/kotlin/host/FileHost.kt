@@ -103,15 +103,15 @@ internal interface WorkspaceFolders {
   suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart): Long
 }
 
+/** Where an upload lands: [name] in folder [parent], under client-chosen [uploadId]. */
+internal class UploadTarget(val parent: String, val name: String, val uploadId: String)
+
 /**
- * One chunk of an upload of [name] into folder [parent], under client-chosen [uploadId]: [offset] must
- * be what the engine already holds, [final] renames it into place refusing overwrite, [abort] drops it.
- * Uploads are bounded at [UPLOAD_LIMIT_BYTES].
+ * One chunk of an upload to [target]: [offset] must be what the engine already holds, [final] renames
+ * it into place refusing overwrite, [abort] drops it. Uploads are bounded at [UPLOAD_LIMIT_BYTES].
  */
 internal class UploadPart(
-  val parent: String,
-  val name: String,
-  val uploadId: String,
+  val target: UploadTarget,
   val offset: Long,
   val bytes: ByteArray,
   val final: Boolean,
@@ -251,9 +251,9 @@ internal class FileHost(
 
   override suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart): Long {
     val message = message(UPLOAD_CHUNK, root, kind)
-      .put("path", part.parent)
-      .put("name", part.name)
-      .put("uploadId", part.uploadId)
+      .put("path", part.target.parent)
+      .put("name", part.target.name)
+      .put("uploadId", part.target.uploadId)
       .put("offset", part.offset)
       .put("content", Base64.getEncoder().encodeToString(part.bytes))
       .put("final", part.final)

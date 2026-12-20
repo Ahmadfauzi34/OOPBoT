@@ -3,6 +3,7 @@ package app.oopbot.ui.files
 import app.oopbot.host.FileEntry
 import app.oopbot.host.UPLOAD_LIMIT_BYTES
 import app.oopbot.host.UploadPart
+import app.oopbot.host.UploadTarget
 
 /**
  * Streams [entry] out of the root chunk by chunk into [write] (a SAF document or a cache file the
@@ -53,7 +54,7 @@ internal suspend fun FileExplorerState.upload(
     while (true) {
       val next = if (pending == null) null else read()
       val chunk = pending ?: ByteArray(0)
-      val part = UploadPart(parent, name, uploadId, offset, chunk, final = next == null)
+      val part = UploadPart(UploadTarget(parent, name, uploadId), offset, chunk, final = next == null)
       val failed = attempt { files.uploadChunk(root, kind, part) }
       if (failed != null) {
         abortUpload(parent, name, uploadId)
@@ -74,6 +75,6 @@ internal suspend fun FileExplorerState.upload(
 }
 
 private suspend fun FileExplorerState.abortUpload(parent: String, name: String, uploadId: String) {
-  val part = UploadPart(parent, name, uploadId, 0, ByteArray(0), final = false, abort = true)
+  val part = UploadPart(UploadTarget(parent, name, uploadId), 0, ByteArray(0), final = false, abort = true)
   attempt { files.uploadChunk(root, kind, part) }
 }
