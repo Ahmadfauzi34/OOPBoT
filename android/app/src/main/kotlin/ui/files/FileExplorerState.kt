@@ -393,13 +393,21 @@ internal class FileExplorerState(
     val paths = listOf(ROOT_FOLDER) + expanded
     loading += paths
     val listed = try {
-      coroutineScope { paths.map { async { it to fetch(it, merge = false) } }.awaitAll() }.toMap()
+      coroutineScope {
+        val pending = paths.map { async { it to fetch(it, merge = false) } }
+        // Merged as each listing lands, root first: a stalled folder must not
+        // hold back the folders that already listed, and merging here (not
+        // inside concurrent fetches) keeps two finishes from overwriting
+        // each other's listing.
+        pending.map { deferred ->
+          val (path, result) = deferred.await()
+          result.second?.let { directories += path to it }
+          path to result
+        }.toMap()
+      }
     } finally {
       loading -= paths.toSet()
     }
-    // Merged here, once, not inside each concurrent fetch: two fetches
-    // finishing together must not overwrite each other's listing.
-    directories += listed.mapNotNull { (path, result) -> result.second?.let { path to it } }
     if (listed[ROOT_FOLDER]?.second != null) {
       failure = null
       failureCode = null
