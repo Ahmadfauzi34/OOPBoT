@@ -14,6 +14,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -575,13 +576,15 @@ class FileExplorerStateTest {
     val gate = CompletableDeferred<Unit>()
     folders.listGate = gate
     runBlocking {
-      val first = launch { state.refresh() }
-      while (folders.listCalls == 0) yield()
-      // The paste lands while the first pass still holds pre-paste listings.
-      folders.folders = workspace + (ROOT_FOLDER to workspace.getValue(ROOT_FOLDER).filter { it.path != "README.md" })
-      state.refresh()
-      gate.complete(Unit)
-      first.join()
+      withTimeout(10_000) {
+        val first = launch { state.refresh() }
+        while (folders.listCalls == 0) yield()
+        // The paste lands while the first pass still holds pre-paste listings.
+        folders.folders = workspace + (ROOT_FOLDER to workspace.getValue(ROOT_FOLDER).filter { it.path != "README.md" })
+        state.refresh()
+        gate.complete(Unit)
+        first.join()
+      }
     }
     assertTrue(state.directories.getValue(ROOT_FOLDER).none { it.path == "README.md" })
   }

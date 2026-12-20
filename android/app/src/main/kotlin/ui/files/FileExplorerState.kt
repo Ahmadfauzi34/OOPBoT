@@ -393,7 +393,7 @@ internal class FileExplorerState(
     val paths = listOf(ROOT_FOLDER) + expanded
     loading += paths
     val listed = try {
-      coroutineScope { paths.map { async { it to fetchListing(it) } }.awaitAll() }.toMap()
+      coroutineScope { paths.map { async { it to fetch(it, merge = false) } }.awaitAll() }.toMap()
     } finally {
       loading -= paths.toSet()
     }
@@ -433,7 +433,7 @@ internal class FileExplorerState(
       return null
     }
     expanded += folder.path
-    val failed = fetch(folder.path)
+    val failed = fetch(folder.path).first
     if (failed == null) {
       persistSnapshot()
       return null
@@ -464,7 +464,7 @@ internal class FileExplorerState(
   suspend fun createFolder(parent: String, name: String): String? {
     creatingFolderIn = null
     if (parent != ROOT_FOLDER) expanded += parent
-    val failed = attempt { files.createFolder(root, kind, parent, name) } ?: fetch(parent)
+    val failed = attempt { files.createFolder(root, kind, parent, name) } ?: fetch(parent).first
     return settle(failed)
   }
 
@@ -472,7 +472,7 @@ internal class FileExplorerState(
   suspend fun createFile(parent: String, name: String): String? {
     creatingFileIn = null
     if (parent != ROOT_FOLDER) expanded += parent
-    val failed = attempt { files.createFile(root, kind, parent, name) } ?: fetch(parent)
+    val failed = attempt { files.createFile(root, kind, parent, name) } ?: fetch(parent).first
     return settle(failed)
   }
 
@@ -486,7 +486,7 @@ internal class FileExplorerState(
     var renamed: String? = null
     val failed = attempt { renamed = files.rename(root, kind, entry.path, name) } ?: run {
       remapPaths(entry.path, renamed ?: return@run null)
-      fetch(parent)
+      fetch(parent).first
     }
     return settle(failed)
   }
@@ -582,28 +582,26 @@ internal class FileExplorerState(
     directories -= path
   }
 
-  private suspend fun fetch(path: String): Failure? {
+  /**
+   * Lists [path], merging its entries into the tree unless [merge] is false — a refresh merges its concurrent
+   * listings once itself, so two fetches finishing together can't overwrite each other's listing.
+   */
+  private suspend fun fetch(path: String, merge: Boolean = true): Pair<Failure?, List<FileEntry>?> {
     loading += path
     try {
-      val (failed, entries) = fetchListing(path)
-      if (entries != null) {
+      var entries: List<FileEntry>? = null
+      val failed = attempt { entries = files.list(root, kind, path) }
+      if (merge && entries != null) {
         directories += path to entries
         if (path == ROOT_FOLDER) {
           failure = null
           failureCode = null
         }
       }
-      return failed
+      return failed to entries
     } finally {
       loading -= path
     }
-  }
-
-  /** Lists [path] without touching the tree; the caller merges the entries, so concurrent listings can't clash. */
-  private suspend fun fetchListing(path: String): Pair<Failure?, List<FileEntry>?> {
-    var entries: List<FileEntry>? = null
-    val failed = attempt { entries = files.list(root, kind, path) }
-    return failed to entries
   }
 
   private suspend fun hydrateFromCache(store: ExplorerCache) {
