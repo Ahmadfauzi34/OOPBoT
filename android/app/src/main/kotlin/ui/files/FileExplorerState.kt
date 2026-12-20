@@ -22,6 +22,8 @@ import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
 import app.oopbot.host.GitCommit
 import app.oopbot.host.HostRejected
+import app.oopbot.host.SearchHit
+import app.oopbot.host.SearchMode
 import app.oopbot.host.WorkspaceFolders
 import app.oopbot.ui.components.SnackbarStackState
 import app.oopbot.ui.git.ChangesPane
@@ -33,6 +35,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -145,6 +149,9 @@ internal data class Clipboard(val paths: List<String>, val copy: Boolean)
 
 /** The workspace's top folder, as the `files` host spells it. */
 internal const val ROOT_FOLDER = "."
+
+/** How often the open Files panel re-lists its expanded folders (tahap 5 segar otomatis). */
+internal const val POLL_MILLIS = 5_000L
 
 /** The lazy-list key of the new folder's name field, which can't clash with a path. */
 internal const val NEW_FOLDER_KEY = "/new-folder"
@@ -327,6 +334,24 @@ internal class FileExplorerState(
 
   /** Cut/copied entries of this root waiting for a paste, or null. */
   var clipboard by mutableStateOf<Clipboard?>(null)
+
+  /** The search field's text; non-blank shows [searchHits] in place of the tree. */
+  var searchQuery by mutableStateOf("")
+
+  var searchMode by mutableStateOf(SearchMode.Name)
+
+  var searchHits by mutableStateOf(emptyList<SearchHit>())
+    private set
+
+  /** The engine stopped the search walk at a bound; more may match than [searchHits] shows. */
+  var searchTruncated by mutableStateOf(false)
+    private set
+
+  var searching by mutableStateOf(false)
+    private set
+
+  /** Bumped per search, so a slow answer for an old query/root never lands over a newer one. */
+  private var searchGeneration = 0
 
   fun toggleChecked(path: String) {
     checked = if (path in checked) checked - path else checked + path
@@ -541,6 +566,53 @@ internal class FileExplorerState(
     return settle(failed) ?: failuresOf(results)
   }
 
+  /**
+   * Runs the search for the current [searchQuery]/[searchMode] in this root. An answer that arrives after
+   * the query, mode, or root moved on is dropped, never shown. Returns why it couldn't run.
+   */
+  suspend fun runSearch(): String? {
+    val query = searchQuery.trim()
+    val mode = searchMode
+    val generation = ++searchGeneration
+    if (query.isEmpty()) {
+      searchHits = emptyList()
+      searchTruncated = false
+      searching = false
+      return null
+    }
+    searching = true
+    var hits = emptyList<SearchHit>()
+    var truncated = false
+    val failed = attempt {
+      val results = files.search(root, kind, query, mode)
+      hits = results.hits
+      truncated = results.truncated
+    }
+    if (generation != searchGeneration) return null
+    searching = false
+    if (failed == null) {
+      searchHits = hits
+      searchTruncated = truncated
+    }
+    return settle(failed)
+  }
+
+  /** Clears the search, back to the tree; an in-flight answer is dropped by the generation bump. */
+  fun clearSearch() {
+    searchGeneration++
+    searchQuery = ""
+    searchHits = emptyList()
+    searchTruncated = false
+    searching = false
+  }
+
+  /** Expands every folder down to [path] (a search hit folder) and lists them, keeping the rest of the tree. */
+  suspend fun expandTo(path: String) {
+    val parts = path.split('/')
+    expanded += parts.indices.map { parts.take(it + 1).joinToString("/") }
+    refresh()
+  }
+
   /** The trash entries of this root, or null with [error] set by the caller through [trashEntries]. */
   suspend fun trashEntries(): Pair<List<app.oopbot.host.TrashEntry>, String?> {
     var entries: List<app.oopbot.host.TrashEntry> = emptyList()
@@ -687,6 +759,21 @@ internal fun ExplorerOpenEffects(
       .distinctUntilChanged()
       .filter { it }
       .collect { scope.launch { state?.refresh(force = false) } }
+  }
+  // Segar otomatis: while Files is actually showing, re-list the expanded
+  // folders every few seconds so a file the agent writes appears without a
+  // manual refresh. Refresh only replaces listings — expanded folders,
+  // scroll, selection, and any editor draft are untouched — and it stops
+  // the moment the panel closes or Changes takes over.
+  LaunchedEffect(state, filesShown) {
+    if (!filesShown || state == null) return@LaunchedEffect
+    snapshotFlow(isOpen).distinctUntilChanged().collectLatest { open ->
+      if (!open) return@collectLatest
+      while (true) {
+        delay(POLL_MILLIS)
+        state.refresh(force = false)
+      }
+    }
   }
   LaunchedEffect(repository) {
     snapshotFlow(isOpen)

@@ -2972,3 +2972,98 @@ fn test_files_chunk_roundtrip_and_refusals() {
     assert_eq!(std::fs::read(home.join("empty.bin")).unwrap().len(), 0);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn test_files_search_name_content_caps_and_refusals() {
+    let base = std::env::temp_dir().join(format!("oopbot_files_search_{}", epoch_ms()));
+    let home = base.join("home");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(home.join("sub/deep")).unwrap();
+    std::fs::create_dir_all(home.join(".oopbot-trash/home")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(home.join("Catatan.txt"), "baris satu\nKucing Oren tidur\n").unwrap();
+    std::fs::write(home.join("sub/deep/kucing.md"), "# kucing\n").unwrap();
+    std::fs::write(home.join("sub/binary.bin"), b"\x00\x01kucing\x00").unwrap();
+    std::fs::write(
+        home.join(".oopbot-trash/home/kucing-trashed.txt"),
+        "kucing\n",
+    )
+    .unwrap();
+    std::fs::write(outside.join("kucing-secret.txt"), "kucing\n").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            outside.join("kucing-secret.txt"),
+            home.join("kucing-link.txt"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&outside, home.join("outside-link")).unwrap();
+    }
+    let home_str = home.to_string_lossy();
+    let reqs = concat!(
+        "{\"type\":\"oopbot_files_search\",\"id\":1,\"rootKind\":\"home\",\"query\":\"KUCING\",\"mode\":\"name\"}\n",
+        "{\"type\":\"oopbot_files_search\",\"id\":2,\"rootKind\":\"home\",\"query\":\"kucing oren\",\"mode\":\"content\"}\n",
+        "{\"type\":\"oopbot_files_search\",\"id\":3,\"rootKind\":\"home\",\"query\":\"kucing\",\"mode\":\"content\"}\n",
+        "{\"type\":\"oopbot_files_search\",\"id\":4,\"rootKind\":\"home\",\"root\":\"/etc\",\"query\":\"kucing\"}\n",
+        "{\"type\":\"oopbot_files_search\",\"id\":5,\"rootKind\":\"home\",\"query\":\"kucing\",\"mode\":\"regex\"}\n",
+    );
+    let mut out = Vec::new();
+    run_files_loop(&home_str, Cursor::new(reqs.as_bytes().to_vec()), &mut out).unwrap();
+    let lines: Vec<Value> = String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    let by_id = |id: i64| lines.iter().find(|v| v["id"] == id).unwrap().clone();
+    let paths = |id: i64| -> Vec<String> {
+        by_id(id)["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["path"].as_str().unwrap().to_string())
+            .collect()
+    };
+    // Name: case-insensitive, nested found; trash and the link out of the
+    // root never appear, and the linked folder is not descended into.
+    assert_eq!(paths(1), vec!["sub/deep/kucing.md".to_string()]);
+    assert_eq!(by_id(1)["truncated"], false);
+    // Content: snippet + line from the text file only.
+    assert_eq!(paths(2), vec!["Catatan.txt".to_string()]);
+    assert_eq!(by_id(2)["results"][0]["line"], 2);
+    assert_eq!(by_id(2)["results"][0]["snippet"], "Kucing Oren tidur");
+    // Content skips binary and links: only the two real text files match.
+    assert_eq!(
+        paths(3),
+        vec!["Catatan.txt".to_string(), "sub/deep/kucing.md".to_string()]
+    );
+    assert_eq!(by_id(4)["errorCode"], "outside_workspace");
+    assert_eq!(by_id(5)["errorCode"], "files_search_refused");
+    // Caps: result cap and visit budget both stop the walk, truncated.
+    for i in 0..10 {
+        std::fs::write(home.join(format!("cap-{i}.txt")), "cap\n").unwrap();
+    }
+    let req = serde_json::json!({"query": "cap-", "mode": "name"});
+    let capped = super::files_ops::search_with_limits(
+        &req,
+        &home_str,
+        super::files_ops::SearchLimits {
+            results: 3,
+            visits: 20_000,
+            budget: std::time::Duration::from_secs(5),
+        },
+    )
+    .unwrap();
+    assert_eq!(capped["results"].as_array().unwrap().len(), 3);
+    assert_eq!(capped["truncated"], true);
+    let starved = super::files_ops::search_with_limits(
+        &req,
+        &home_str,
+        super::files_ops::SearchLimits {
+            results: 200,
+            visits: 2,
+            budget: std::time::Duration::ZERO,
+        },
+    )
+    .unwrap();
+    assert_eq!(starved["truncated"], true);
+    let _ = std::fs::remove_dir_all(&base);
+}

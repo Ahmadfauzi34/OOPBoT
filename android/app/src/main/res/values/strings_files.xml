@@ -35,6 +35,12 @@
     <string name="files_sort_ascending">Ascending order</string>
     <string name="files_sort_descending">Descending order</string>
     <string name="files_loading">Loading files…</string>
+    <string name="files_search_placeholder">Search this root</string>
+    <string name="files_search_name">Name</string>
+    <string name="files_search_content">Content</string>
+    <string name="files_search_empty">No matches</string>
+    <string name="files_search_truncated">Showing first %1$d matches — more may exist</string>
+    <string name="files_search_snippet">%1$d: %2$s</string>
     <string name="files_empty">No files</string>
     <string name="files_empty_visible">No visible files</string>
     <string name="files_retry">Retry</string>
