@@ -46,6 +46,21 @@ internal class FileError(private val reason: HostText, val code: String? = null)
  */
 internal enum class FilesRootKind(val wire: String) { Workspace("workspace"), Home("home"), Shared("shared") }
 
+/** How a files search matches: by entry [Name], or by text [Content] inside files. */
+internal enum class SearchMode(val wire: String) { Name("name"), Content("content") }
+
+/** One search hit: root-relative [path]; content hits carry the first matching [line] and its [snippet]. */
+internal data class SearchHit(
+  val name: String,
+  val path: String,
+  val isDirectory: Boolean,
+  val line: Int? = null,
+  val snippet: String? = null,
+)
+
+/** A search's [hits]; [truncated] when the engine's result/visit/time bound stopped the walk early. */
+internal class SearchResults(val hits: List<SearchHit>, val truncated: Boolean)
+
 /** One chunk of a file leaving its root: [bytes] at [offset], the file's [size], and whether it ends there. */
 internal class FileChunk(val bytes: ByteArray, val offset: Long, val size: Long, val eof: Boolean)
 
@@ -103,6 +118,11 @@ internal interface WorkspaceFolders {
   suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart): Long
 }
 
+/** Name/content substring search under a root, bounded by the engine; see [SearchResults]. */
+internal interface FilesSearch {
+  suspend fun search(root: String, kind: FilesRootKind, query: String, mode: SearchMode): SearchResults
+}
+
 /** Where an upload lands: [name] in folder [parent], under client-chosen [uploadId]. */
 internal class UploadTarget(val parent: String, val name: String, val uploadId: String)
 
@@ -134,7 +154,8 @@ internal class FileHost(
   hostClient: HostClient,
   scope: CoroutineScope,
   private val isRemote: (root: String) -> Boolean = { false },
-) : WorkspaceFolders {
+) : WorkspaceFolders,
+  FilesSearch {
   private val host = SharedHost(scope, IDLE_MILLIS, hostClient::openFiles)
 
   override suspend fun list(root: String, kind: FilesRootKind, path: String): List<FileEntry> {
@@ -261,6 +282,28 @@ internal class FileHost(
     return request(message, listTimeout(root, kind)).optLong("received")
   }
 
+  override suspend fun search(root: String, kind: FilesRootKind, query: String, mode: SearchMode): SearchResults {
+    val message = message(SEARCH, root, kind).put("query", query).put("mode", mode.wire)
+    // The engine bounds its own walk (5s); the client waits past it, and
+    // past a remote workspace's connect, before calling it unreachable.
+    val timeout = if (kind == FilesRootKind.Workspace && isRemote(root)) {
+      REMOTE_LIST_TIMEOUT_MILLIS
+    } else {
+      SEARCH_TIMEOUT_MILLIS
+    }
+    val reply = request(message, timeout)
+    val hits = reply.optJSONArray("results").objects().map {
+      SearchHit(
+        name = it.optString("name"),
+        path = it.optString("path"),
+        isDirectory = it.optString("kind") == "directory",
+        line = it.optInt("line").takeIf { line -> line > 0 },
+        snippet = it.optString("snippet").takeIf(String::isNotEmpty),
+      )
+    }
+    return SearchResults(hits, reply.optBoolean("truncated"))
+  }
+
   /** One batch request's per-entry results; a whole-request failure still throws as [request] does. */
   private suspend fun batch(message: JSONObject, root: String, kind: FilesRootKind): List<BatchResult> {
     val reply = request(message, listTimeout(root, kind))
@@ -311,7 +354,9 @@ internal class FileHost(
     const val COPY = "oopbot_files_copy"
     const val READ_CHUNK = "oopbot_files_read_chunk"
     const val UPLOAD_CHUNK = "oopbot_files_upload_chunk"
+    const val SEARCH = "oopbot_files_search"
     const val LIST_TIMEOUT_MILLIS = 15_000L
+    const val SEARCH_TIMEOUT_MILLIS = 15_000L
 
     /** A 2 MiB text file or 8 MiB image crosses Termux's socket as one JSON line. */
     const val READ_TIMEOUT_MILLIS = 30_000L

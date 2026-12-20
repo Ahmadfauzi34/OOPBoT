@@ -7,7 +7,11 @@ import app.oopbot.host.FileChunk
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
+import app.oopbot.host.FilesSearch
 import app.oopbot.host.HostText
+import app.oopbot.host.SearchHit
+import app.oopbot.host.SearchMode
+import app.oopbot.host.SearchResults
 import app.oopbot.host.TrashEntry
 import app.oopbot.host.UploadPart
 import app.oopbot.host.WorkspaceFolders
@@ -37,7 +41,9 @@ class FileExplorerStateTest {
    * the host's `files_gone` code, as the real `FileHost` sends it — a codeless failure would take a different path
    * through the state. [createFailure] fails creating a folder the same way.
    */
-  private class Folders(var folders: Map<String, List<FileEntry>>) : WorkspaceFolders {
+  private class Folders(var folders: Map<String, List<FileEntry>>) :
+    WorkspaceFolders,
+    FilesSearch {
     var stalled = emptySet<String>()
     var createFailure: FileError? = null
 
@@ -135,6 +141,20 @@ class FileExplorerStateTest {
       uploadFailure?.let { throw it }
       uploaded += part.bytes
       return part.offset + part.bytes.size
+    }
+
+    var searchHits = emptyList<SearchHit>()
+    var searchTruncated = false
+    var searchGate: CompletableDeferred<Unit>? = null
+    var searched: Triple<FilesRootKind, String, SearchMode>? = null
+    var searchCalls = 0
+
+    override suspend fun search(root: String, kind: FilesRootKind, query: String, mode: SearchMode): SearchResults {
+      searched = Triple(kind, query, mode)
+      searchCalls++
+      val hits = searchHits
+      searchGate?.await()
+      return SearchResults(hits, searchTruncated)
     }
   }
 
@@ -710,5 +730,105 @@ class FileExplorerStateTest {
     val saved = with(saver) { SaverScope { true }.save(trees) }!!
     val restored = saver.restore(saved)!!
     assertEquals(FilesRootKind.Shared, restored["/work", FilesRootKind.Shared].kind)
+  }
+
+  @Test
+  fun searchRunsInTheActiveRootAndMode() {
+    val folders = Folders(workspace)
+    folders.searchHits = listOf(SearchHit("app.ts", "src/app.ts", isDirectory = false))
+    folders.searchTruncated = true
+    val state = FileExplorerState("/work", folders, FilesRootKind.Home)
+    state.searchQuery = " app "
+    state.searchMode = SearchMode.Content
+
+    assertNull(runBlocking { state.runSearch() })
+
+    assertEquals(Triple(FilesRootKind.Home, "app", SearchMode.Content), folders.searched)
+    assertEquals(listOf("src/app.ts"), state.searchHits.map { it.path })
+    assertTrue(state.searchTruncated)
+    assertFalse(state.searching)
+  }
+
+  @Test
+  fun aStaleSearchAnswerNeverLandsOverANewerQuery() {
+    val folders = Folders(workspace)
+    val gate = CompletableDeferred<Unit>()
+    folders.searchGate = gate
+    folders.searchHits = listOf(SearchHit("old.txt", "old.txt", isDirectory = false))
+    val state = FileExplorerState("/work", folders)
+    state.searchQuery = "old"
+    runBlocking {
+      withTimeout(10_000) {
+        val first = launch { state.runSearch() }
+        while (folders.searched == null) yield()
+        // The query moved on while the first search was still walking.
+        folders.searchGate = null
+        folders.searchHits = listOf(SearchHit("new.txt", "new.txt", isDirectory = false))
+        state.searchQuery = "new"
+        state.runSearch()
+        gate.complete(Unit)
+        first.join()
+      }
+    }
+    assertEquals(listOf("new.txt"), state.searchHits.map { it.path })
+  }
+
+  @Test
+  fun queriesTypedDuringASearchCoalesceIntoOnePendingRun() {
+    val folders = Folders(workspace)
+    val gate = CompletableDeferred<Unit>()
+    folders.searchGate = gate
+    val state = FileExplorerState("/work", folders)
+    state.searchQuery = "one"
+    runBlocking {
+      withTimeout(10_000) {
+        val first = launch { state.runSearch() }
+        while (folders.searched == null) yield()
+        // Three more queries while the first walk is in flight: none of
+        // them queues another engine search; only the latest runs after.
+        for (query in listOf("two", "three", "four")) {
+          state.searchQuery = query
+          state.runSearch()
+        }
+        assertEquals(1, folders.searchCalls)
+        folders.searchGate = null
+        folders.searchHits = listOf(SearchHit("four.txt", "four.txt", isDirectory = false))
+        gate.complete(Unit)
+        first.join()
+      }
+    }
+    assertEquals(2, folders.searchCalls)
+    assertEquals("four", folders.searched?.second)
+    assertEquals(listOf("four.txt"), state.searchHits.map { it.path })
+    assertFalse(state.searching)
+  }
+
+  @Test
+  fun expandingToASearchFolderOpensEveryFolderDownToIt() {
+    val state = FileExplorerState("/work", Folders(workspace))
+    runBlocking { state.refresh() }
+
+    runBlocking { state.expandTo("src/main") }
+
+    assertEquals(setOf("src", "src/main"), state.expanded)
+    assertTrue(state.directories.containsKey("src/main"))
+  }
+
+  @Test
+  fun aPollRefreshShowsAnAgentWrittenFileAndKeepsState() {
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders, initiallyExpanded = setOf("src"))
+    runBlocking { state.refresh() }
+    state.toggleChecked("src/app.ts")
+    state.clipboard = Clipboard(listOf("README.md"), copy = true)
+    // The agent writes into the expanded folder while the panel is open.
+    folders.folders = workspace + ("src" to workspace.getValue("src") + file("src/agent.txt"))
+
+    runBlocking { state.refresh() }
+
+    assertTrue(state.directories.getValue("src").any { it.path == "src/agent.txt" })
+    assertEquals(setOf("src"), state.expanded)
+    assertEquals(setOf("src/app.ts"), state.checked)
+    assertEquals(listOf("README.md"), state.clipboard?.paths)
   }
 }

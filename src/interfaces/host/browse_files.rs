@@ -508,6 +508,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                     Some("oopbot_files_write") => ("oopbot_files_written", false),
                     Some("oopbot_files_read_chunk") => ("oopbot_files_chunk", false),
                     Some("oopbot_files_upload_chunk") => ("oopbot_files_uploaded", false),
+                    Some("oopbot_files_search") => ("oopbot_files_search_results", false),
                     _ => ("oopbot_files_file", false),
                 };
                 let reply = files_err_reply(kind, id, req["path"].as_str(), &ferr, entries);
@@ -965,6 +966,20 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                     }
                     Err(ferr) => {
                         files_err_reply("oopbot_files_uploaded", id, Some(path), &ferr, false)
+                    }
+                };
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_search") => {
+                let reply = match super::files_ops::search(&req, root) {
+                    Ok(mut found) => {
+                        found["type"] = json!("oopbot_files_search_results");
+                        found["id"] = json!(id);
+                        found
+                    }
+                    Err(ferr) => {
+                        files_err_reply("oopbot_files_search_results", id, None, &ferr, false)
                     }
                 };
                 writeln!(writer, "{}", serde_json::to_string(&reply)?)?;

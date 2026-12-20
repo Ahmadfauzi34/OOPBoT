@@ -263,6 +263,7 @@ private fun FilesPane(
     LaunchedEffect(state, entries, state.relisted, state.refreshing) {
       if (!state.refreshing) state.restoreScroll(entries)
     }
+    if (FilesSearchSection(state, report, onOpenFile, Modifier.weight(1f))) return@Column
     ExplorerTree(
       state = state,
       entries = entries,

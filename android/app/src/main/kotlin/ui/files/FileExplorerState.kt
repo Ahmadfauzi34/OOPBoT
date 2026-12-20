@@ -13,6 +13,9 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.oopbot.core.model.ExplorerSort
 import app.oopbot.data.ExplorerCache
 import app.oopbot.data.FileTreeSnapshot
@@ -20,8 +23,11 @@ import app.oopbot.host.BatchResult
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
+import app.oopbot.host.FilesSearch
 import app.oopbot.host.GitCommit
 import app.oopbot.host.HostRejected
+import app.oopbot.host.SearchHit
+import app.oopbot.host.SearchMode
 import app.oopbot.host.WorkspaceFolders
 import app.oopbot.ui.components.SnackbarStackState
 import app.oopbot.ui.git.ChangesPane
@@ -33,6 +39,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -145,6 +153,9 @@ internal data class Clipboard(val paths: List<String>, val copy: Boolean)
 
 /** The workspace's top folder, as the `files` host spells it. */
 internal const val ROOT_FOLDER = "."
+
+/** How often the open Files panel re-lists its expanded folders (tahap 5 segar otomatis). */
+internal const val POLL_MILLIS = 5_000L
 
 /** The lazy-list key of the new folder's name field, which can't clash with a path. */
 internal const val NEW_FOLDER_KEY = "/new-folder"
@@ -283,6 +294,9 @@ internal class FileExplorerState(
   savedAnchor: ScrollAnchor? = null,
   private val persistence: TreePersistence? = null,
 ) {
+  /** The search half of [files], when it has one (the real host does). */
+  internal val searcher: FilesSearch? = files as? FilesSearch
+
   var directories by mutableStateOf(emptyMap<String, List<FileEntry>>())
     private set
   var expanded by mutableStateOf(initiallyExpanded)
@@ -327,6 +341,27 @@ internal class FileExplorerState(
 
   /** Cut/copied entries of this root waiting for a paste, or null. */
   var clipboard by mutableStateOf<Clipboard?>(null)
+
+  /** The search field's text; non-blank shows [searchHits] in place of the tree. */
+  var searchQuery by mutableStateOf("")
+
+  var searchMode by mutableStateOf(SearchMode.Name)
+
+  var searchHits by mutableStateOf(emptyList<SearchHit>())
+    internal set
+
+  /** The engine stopped the search walk at a bound; more may match than [searchHits] shows. */
+  var searchTruncated by mutableStateOf(false)
+    internal set
+
+  var searching by mutableStateOf(false)
+    internal set
+
+  /** Bumped per search, so a slow answer for an old query/root never lands over a newer one. */
+  internal var searchGeneration = 0
+
+  /** One search walks the engine at a time; a newer query replaces the pending one instead of queueing. */
+  internal var searchPending = false
 
   fun toggleChecked(path: String) {
     checked = if (path in checked) checked - path else checked + path
@@ -687,6 +722,26 @@ internal fun ExplorerOpenEffects(
       .distinctUntilChanged()
       .filter { it }
       .collect { scope.launch { state?.refresh(force = false) } }
+  }
+  // Segar otomatis: while Files is actually showing, re-list the expanded
+  // folders every few seconds so a file the agent writes appears without a
+  // manual refresh. Refresh only replaces listings — expanded folders,
+  // scroll, selection, and any editor draft are untouched — and it stops
+  // the moment the panel closes or Changes takes over.
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(state, filesShown, lifecycle) {
+    if (!filesShown || state == null) return@LaunchedEffect
+    // Backgrounded, the poll stops with the lifecycle: no listing an
+    // invisible panel, and the files host can idle-close.
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      snapshotFlow(isOpen).distinctUntilChanged().collectLatest { open ->
+        if (!open) return@collectLatest
+        while (true) {
+          delay(POLL_MILLIS)
+          state.refresh(force = false)
+        }
+      }
+    }
   }
   LaunchedEffect(repository) {
     snapshotFlow(isOpen)

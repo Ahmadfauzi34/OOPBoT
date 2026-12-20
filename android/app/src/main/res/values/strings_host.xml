@@ -123,6 +123,7 @@
     <string name="host_files_write_refused">This file can\'t be edited here.</string>
     <string name="host_files_upload_refused">That upload is not valid.</string>
     <string name="host_files_upload_too_large">Uploads are limited to 32 MiB.</string>
+    <string name="host_files_search_refused">That search is not valid.</string>
     <string name="host_browse_no_access">Termux can\'t open this folder.</string>
     <string name="host_browse_folder_missing">This folder doesn\'t exist.</string>
     <!-- "~" is Termux's home folder. -->
