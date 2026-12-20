@@ -21,7 +21,7 @@ pub(super) const UPLOAD_LIMIT: u64 = 32 * 1024 * 1024;
 /// reaches its end — how a file leaves the root (download/share/open)
 /// without one giant JSON line. Directories and special files refuse;
 /// the path stays confined by `resolve_scoped_path`.
-pub(super) fn read_chunk(req: &Value, root: &str) -> Result<Value, FilesErr> {
+pub(in super::super) fn read_chunk(req: &Value, root: &str) -> Result<Value, FilesErr> {
     use std::io::{Read, Seek, SeekFrom};
     let raw = req["path"].as_str().unwrap_or(".");
     let offset = req["offset"].as_u64().unwrap_or(0);
@@ -63,7 +63,7 @@ pub(super) fn read_chunk(req: &Value, root: &str) -> Result<Value, FilesErr> {
 /// an existing target refuses at the first chunk and again atomically
 /// at the rename. `abort` removes the temp. Past [UPLOAD_LIMIT] the
 /// upload refuses and its temp is removed.
-pub(super) fn upload_chunk(req: &Value, root: &str) -> Result<Value, FilesErr> {
+pub(in super::super) fn upload_chunk(req: &Value, root: &str) -> Result<Value, FilesErr> {
     use std::io::Write;
     let parent_raw = req["path"].as_str().unwrap_or(".");
     let name = req["name"].as_str().unwrap_or("").trim();

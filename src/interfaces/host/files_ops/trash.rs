@@ -14,7 +14,7 @@ use std::path::Path;
 /// `oopbot_files_trash`: each path moves into the root's trash under a
 /// unique timestamped id with a JSON sidecar recording its origin.
 /// Per-entry results: one failure never stops the batch.
-pub(super) fn trash(req: &Value, root: &str, kind: &str, home: &str) -> Value {
+pub(in super::super) fn trash(req: &Value, root: &str, kind: &str, home: &str) -> Value {
     let paths = paths_of(req);
     let prepared = canonical_root(root).and_then(|canonical| {
         let dir = trash_dir(root, kind, home)?;
@@ -130,7 +130,7 @@ fn valid_trash_id(id: &str) -> bool {
 }
 
 /// `oopbot_files_trash_list`: the root's trash entries, newest first.
-pub(super) fn trash_list(root: &str, kind: &str, home: &str) -> Result<Value, FilesErr> {
+pub(in super::super) fn trash_list(root: &str, kind: &str, home: &str) -> Result<Value, FilesErr> {
     let dir = trash_dir(root, kind, home)?;
     let entries: Vec<Value> = read_records(&dir)
         .into_iter()
@@ -149,7 +149,7 @@ pub(super) fn trash_list(root: &str, kind: &str, home: &str) -> Result<Value, Fi
 
 /// `oopbot_files_restore`: each id moves back to its recorded origin.
 /// An occupied origin is a per-entry conflict, never an overwrite.
-pub(super) fn restore(req: &Value, root: &str, kind: &str, home: &str) -> Value {
+pub(in super::super) fn restore(req: &Value, root: &str, kind: &str, home: &str) -> Value {
     let ids: Vec<String> = req["ids"]
         .as_array()
         .map(|items| {
@@ -270,7 +270,7 @@ fn restore_one(
 
 /// `oopbot_files_purge`: permanent removal from trash — the named ids, or
 /// every entry with `all`. Per-entry results.
-pub(super) fn purge(req: &Value, root: &str, kind: &str, home: &str) -> Value {
+pub(in super::super) fn purge(req: &Value, root: &str, kind: &str, home: &str) -> Value {
     let dir = match trash_dir(root, kind, home) {
         Ok(dir) => dir,
         Err(ferr) => return json!({ "results": [result_err("", &ferr)] }),

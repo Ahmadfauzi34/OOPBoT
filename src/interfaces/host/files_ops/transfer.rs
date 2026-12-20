@@ -4,7 +4,7 @@ use super::common::{
     canonical_root, copy_recursive, effective_path, entry_name, lexical_entry, move_noreplace,
     paths_of, refused, result_err, touches_trash, trash_base,
 };
-use super::super::browse_files::{name_taken_err, rel_join, resolve_scoped_path, FilesErr};
+use super::super::browse_files::{name_taken_err, rel_join, resolve_scoped_path};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use std::path::Path;
 /// `dest` of the same root, refusing overwrite and a move/copy into the
 /// entry's own descendant. Cross-root paste never reaches here: the
 /// client holds one root's clipboard and the request names one root.
-pub(super) fn transfer(req: &Value, root: &str, _kind: &str, home: &str, copy: bool) -> Value {
+pub(in super::super) fn transfer(req: &Value, root: &str, _kind: &str, home: &str, copy: bool) -> Value {
     let paths = paths_of(req);
     let dest_raw = req["dest"].as_str().unwrap_or(".");
     let prepared = canonical_root(root).and_then(|canonical| {

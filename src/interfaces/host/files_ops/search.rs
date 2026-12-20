@@ -13,7 +13,7 @@ const SEARCH_VISIT_CAP: usize = 20_000;
 const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 const SEARCH_CONTENT_LIMIT: u64 = 2 * 1024 * 1024;
 
-pub(super) struct SearchLimits {
+pub(in super::super) struct SearchLimits {
     pub(in super::super) results: usize,
     pub(in super::super) visits: usize,
     pub(in super::super) budget: std::time::Duration,
@@ -26,7 +26,7 @@ pub(super) struct SearchLimits {
 /// regular text files up to [SEARCH_CONTENT_LIMIT] — binary, special, and
 /// linked files are skipped, never opened. Results are root-relative
 /// paths with kind, plus the first matching line in content mode.
-pub(super) fn search(req: &Value, root: &str) -> Result<Value, FilesErr> {
+pub(in super::super) fn search(req: &Value, root: &str) -> Result<Value, FilesErr> {
     search_with_limits(
         req,
         root,
@@ -38,7 +38,7 @@ pub(super) fn search(req: &Value, root: &str) -> Result<Value, FilesErr> {
     )
 }
 
-pub(super) fn search_with_limits(
+pub(in super::super) fn search_with_limits(
     req: &Value,
     root: &str,
     limits: SearchLimits,

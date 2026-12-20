@@ -17,7 +17,7 @@ pub(super) const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
 /// Directories, special files, symlinks, binary (non-UTF-8) files, and
 /// anything past [TEXT_LIMIT] are refused; the path stays confined by
 /// `resolve_scoped_path` like every other files request.
-pub(super) fn write_file(req: &Value, root: &str) -> Result<Value, FilesErr> {
+pub(in super::super) fn write_file(req: &Value, root: &str) -> Result<Value, FilesErr> {
     let raw = req["path"].as_str().unwrap_or(".");
     let content = req["content"].as_str().ok_or_else(|| {
         refused("files_write_refused", "This file can't be edited here.")
