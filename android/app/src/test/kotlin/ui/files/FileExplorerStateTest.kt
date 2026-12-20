@@ -9,6 +9,7 @@ import app.oopbot.host.FilesRootKind
 import app.oopbot.host.HostText
 import app.oopbot.host.TrashEntry
 import app.oopbot.host.WorkspaceFolders
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -32,13 +33,23 @@ class FileExplorerStateTest {
    * the host's `files_gone` code, as the real `FileHost` sends it — a codeless failure would take a different path
    * through the state. [createFailure] fails creating a folder the same way.
    */
-  private class Folders(val folders: Map<String, List<FileEntry>>) : WorkspaceFolders {
+  private class Folders(var folders: Map<String, List<FileEntry>>) : WorkspaceFolders {
     var stalled = emptySet<String>()
     var createFailure: FileError? = null
 
+    /** When set, the next listing captures its result, then waits for the gate before returning it. */
+    var listGate: CompletableDeferred<Unit>? = null
+    var listCalls = 0
+
     override suspend fun list(root: String, kind: FilesRootKind, path: String): List<FileEntry> {
       if (path in stalled) awaitCancellation()
-      return folders[path] ?: throw FileError(HostText("This file or folder no longer exists."), "files_gone")
+      listCalls++
+      val entries = folders[path]
+      listGate?.let { gate ->
+        listGate = null
+        gate.await()
+      }
+      return entries ?: throw FileError(HostText("This file or folder no longer exists."), "files_gone")
     }
 
     var created: Triple<FilesRootKind, String, String>? = null
@@ -83,6 +94,7 @@ class FileExplorerStateTest {
       ids.map { BatchResult(it, ok = true) }
 
     var transferred: Triple<List<String>, String, Boolean>? = null
+    var onTransfer: (() -> Unit)? = null
 
     override suspend fun transfer(
       root: String,
@@ -92,6 +104,7 @@ class FileExplorerStateTest {
       copy: Boolean,
     ): List<BatchResult> {
       transferred = Triple(paths, dest, copy)
+      onTransfer?.invoke()
       return paths.map { BatchResult(it, ok = it != batchFailure, error = "nope".takeIf { _ -> it == batchFailure }) }
     }
   }
@@ -533,5 +546,43 @@ class FileExplorerStateTest {
     folders.batchFailure = null
     assertNull(runBlocking { state.paste("docs") })
     assertNull(state.clipboard)
+  }
+
+  @Test
+  fun pasteRelistsSourceAndDestination() {
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders, initiallyExpanded = setOf("docs"))
+    runBlocking { state.refresh() }
+    folders.onTransfer = {
+      folders.folders = workspace + mapOf(
+        ROOT_FOLDER to workspace.getValue(ROOT_FOLDER).filter { it.path != "README.md" },
+        "docs" to workspace.getValue("docs") + file("docs/README.md"),
+      )
+    }
+    state.clipboard = Clipboard(listOf("README.md"), copy = false)
+
+    assertNull(runBlocking { state.paste("docs") })
+
+    assertTrue(state.directories.getValue(ROOT_FOLDER).none { it.path == "README.md" })
+    assertTrue(state.directories.getValue("docs").any { it.path == "docs/README.md" })
+    assertNull(state.clipboard)
+  }
+
+  @Test
+  fun aRefreshAskedForMidListingRunsAsOneMorePass() {
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders)
+    val gate = CompletableDeferred<Unit>()
+    folders.listGate = gate
+    runBlocking {
+      val first = launch { state.refresh() }
+      while (folders.listCalls == 0) yield()
+      // The paste lands while the first pass still holds pre-paste listings.
+      folders.folders = workspace + (ROOT_FOLDER to workspace.getValue(ROOT_FOLDER).filter { it.path != "README.md" })
+      state.refresh()
+      gate.complete(Unit)
+      first.join()
+    }
+    assertTrue(state.directories.getValue(ROOT_FOLDER).none { it.path == "README.md" })
   }
 }

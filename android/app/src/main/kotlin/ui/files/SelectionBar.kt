@@ -1,6 +1,7 @@
 package app.oopbot.ui.files
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -52,22 +53,38 @@ internal fun SelectionBar(state: FileExplorerState, report: (String?) -> Unit) {
   }
 }
 
-/** The clipboard bar: paste the cut/copied entries at the root, or drop the clipboard. */
+/**
+ * The clipboard bar: paste the cut/copied entries at the top of the root, or drop the clipboard. Pasting into a
+ * folder is that folder's long-press "Paste here", which the hint under the bar names — the bar's own paste never
+ * silently means the folder the user happens to be looking at.
+ */
 @Composable
 internal fun ClipboardBar(state: FileExplorerState, report: (String?) -> Unit) {
   val scope = rememberCoroutineScope()
   val clip = state.clipboard ?: return
-  BarRow {
-    BarText(
-      stringResource(
-        if (clip.copy) R.string.files_copied_count else R.string.files_cut_count,
-        clip.paths.size,
-      ),
-    )
-    BarAction(stringResource(R.string.files_paste)) {
-      scope.launch { report(state.paste(ROOT_FOLDER)) }
+  Column {
+    BarRow {
+      BarText(
+        stringResource(
+          if (clip.copy) R.string.files_copied_count else R.string.files_cut_count,
+          clip.paths.size,
+        ),
+      )
+      BarAction(stringResource(R.string.files_paste_top)) {
+        scope.launch { report(state.paste(ROOT_FOLDER)) }
+      }
+      BarAction(stringResource(R.string.files_cancel)) { state.clipboard = null }
     }
-    BarAction(stringResource(R.string.files_cancel)) { state.clipboard = null }
+    Text(
+      text = stringResource(R.string.files_paste_hint),
+      modifier = Modifier.padding(
+        start = OopbotTokens.Spacing.s12,
+        end = OopbotTokens.Spacing.s12,
+        bottom = OopbotTokens.Spacing.s4,
+      ),
+      color = oopbotColors.foregroundMuted,
+      fontSize = OopbotTokens.FontSize.meta,
+    )
   }
 }
 

@@ -121,6 +121,11 @@ internal fun treeActions(
   )
 }
 
+/** A batch's failures as one message, or null when every entry succeeded. */
+private fun failuresOf(results: List<BatchResult>): String? = results.filter { !it.ok }
+  .takeIf { it.isNotEmpty() }
+  ?.joinToString("\n") { "${it.path}: ${it.error.orEmpty()}" }
+
 /** Entries cut or copied in one root, waiting to paste into a folder of that same root. */
 internal data class Clipboard(val paths: List<String>, val copy: Boolean)
 
@@ -280,6 +285,9 @@ internal class FileExplorerState(
     private set
   var refreshing by mutableStateOf(false)
     private set
+
+  /** A refresh asked for while one was already listing; it runs as one more pass instead of being dropped. */
+  private var refreshPending = false
   private var lastSyncedAt = 0L
 
   /** The cache snapshot's key: home's own, so it never reads a workspace's snapshot or the reverse. */
@@ -359,34 +367,62 @@ internal class FileExplorerState(
    * should one ever arrive.
    */
   suspend fun refresh(force: Boolean = true) {
-    if (refreshing) return
+    // A refresh asked for mid-listing — a paste landing while the panel's
+    // opening refresh is still fetching pre-paste listings — must not be
+    // dropped, or the tree keeps the old position until a manual refresh.
+    // It coalesces into one more pass after the current one.
+    if (refreshing) {
+      refreshPending = true
+      return
+    }
     val fresh = lastSyncedAt > 0L && (System.currentTimeMillis() - lastSyncedAt) < AUTO_REFRESH_COOLDOWN_MS
     if (!force && directories.isNotEmpty() && fresh) return
     refreshing = true
     try {
-      val paths = listOf(ROOT_FOLDER) + expanded
-      val failures = coroutineScope { paths.map { async { it to fetch(it) } }.awaitAll() }.toMap()
-      val lost = failures.values.firstOrNull { it != null && isConnectionLoss(it) }
-      if (lost != null) {
-        lose(lost)
-        return
-      }
-      val rootFailure = failures[ROOT_FOLDER]
-      if (rootFailure != null) {
-        failure = rootFailure.message
-        failureCode = null
-        expanded = emptySet()
-        directories = emptyMap()
-        pendingAnchor = null
-        return
-      }
-      for ((path, error) in failures) if (error != null) collapse(path)
-      relisted = true
-      lastSyncedAt = System.currentTimeMillis()
-      persistSnapshot()
+      do {
+        refreshPending = false
+        refreshOnce()
+      } while (refreshPending)
     } finally {
       refreshing = false
+      refreshPending = false
     }
+  }
+
+  private suspend fun refreshOnce() {
+    val paths = listOf(ROOT_FOLDER) + expanded
+    loading += paths
+    val listed = try {
+      coroutineScope { paths.map { async { it to fetchListing(it) } }.awaitAll() }.toMap()
+    } finally {
+      loading -= paths.toSet()
+    }
+    // Merged here, once, not inside each concurrent fetch: two fetches
+    // finishing together must not overwrite each other's listing.
+    directories += listed.mapNotNull { (path, result) -> result.second?.let { path to it } }
+    if (listed[ROOT_FOLDER]?.second != null) {
+      failure = null
+      failureCode = null
+    }
+    val failures = listed.mapValues { it.value.first }
+    val lost = failures.values.firstOrNull { it != null && isConnectionLoss(it) }
+    if (lost != null) {
+      lose(lost)
+      return
+    }
+    val rootFailure = failures[ROOT_FOLDER]
+    if (rootFailure != null) {
+      failure = rootFailure.message
+      failureCode = null
+      expanded = emptySet()
+      directories = emptyMap()
+      pendingAnchor = null
+      return
+    }
+    for ((path, error) in failures) if (error != null) collapse(path)
+    relisted = true
+    lastSyncedAt = System.currentTimeMillis()
+    persistSnapshot()
   }
 
   /** Expands [folder], listing it again behind what was listed before; returns why it couldn't be listed. */
@@ -501,10 +537,6 @@ internal class FileExplorerState(
     return settle(failed) ?: failuresOf(results)
   }
 
-  private fun failuresOf(results: List<BatchResult>): String? = results.filter { !it.ok }
-    .takeIf { it.isNotEmpty() }
-    ?.joinToString("\n") { "${it.path}: ${it.error.orEmpty()}" }
-
   private fun remapPaths(old: String, new: String) {
     fun remap(path: String) = when {
       path == old -> new
@@ -553,17 +585,25 @@ internal class FileExplorerState(
   private suspend fun fetch(path: String): Failure? {
     loading += path
     try {
-      return attempt {
-        val entries = files.list(root, kind, path)
+      val (failed, entries) = fetchListing(path)
+      if (entries != null) {
         directories += path to entries
         if (path == ROOT_FOLDER) {
           failure = null
           failureCode = null
         }
       }
+      return failed
     } finally {
       loading -= path
     }
+  }
+
+  /** Lists [path] without touching the tree; the caller merges the entries, so concurrent listings can't clash. */
+  private suspend fun fetchListing(path: String): Pair<Failure?, List<FileEntry>?> {
+    var entries: List<FileEntry>? = null
+    val failed = attempt { entries = files.list(root, kind, path) }
+    return failed to entries
   }
 
   private suspend fun hydrateFromCache(store: ExplorerCache) {
