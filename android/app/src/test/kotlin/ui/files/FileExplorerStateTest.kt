@@ -333,6 +333,9 @@ class FileExplorerStateTest {
     assertEquals("512 B", formatSize(512))
     assertEquals("1.0 KB", formatSize(1024))
     assertEquals("1.5 MB", formatSize(1536 * 1024))
+    assertEquals("a.bin — 42% (420 B of 1000 B)", transferProgressLabel(TransferProgress("a.bin", 420, 1000)))
+    assertEquals("a.bin — 100% (2.0 KB of 2.0 KB)", transferProgressLabel(TransferProgress("a.bin", 4096, 2048)))
+    assertEquals("a.bin — 512 B", transferProgressLabel(TransferProgress("a.bin", 512, 0)))
   }
 
   @Test

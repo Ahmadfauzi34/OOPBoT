@@ -875,6 +875,7 @@ pub(super) fn upload_chunk(req: &Value, root: &str) -> Result<Value, FilesErr> {
             "That upload chunk is out of order.",
         ));
     }
+    let is_final = req["final"].as_bool() == Some(true);
     let appended = (|| -> std::io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
@@ -882,13 +883,19 @@ pub(super) fn upload_chunk(req: &Value, root: &str) -> Result<Value, FilesErr> {
             .append(offset > 0)
             .open(&temp)?;
         file.write_all(&bytes)?;
-        file.sync_all()
+        // Sync once, on the final chunk before the rename: fsync per chunk
+        // capped uploads at disk-flush speed, and the temp+rename landing
+        // stays atomic — a crash mid-upload only orphans the temp.
+        if is_final {
+            file.sync_all()?;
+        }
+        Ok(())
     })();
     if let Err(e) = appended {
         return Err(describe_files_io_error(&e));
     }
     let received = offset + bytes.len() as u64;
-    if req["final"].as_bool() != Some(true) {
+    if !is_final {
         return Ok(json!({ "path": rel_join(parent_raw, name), "received": received }));
     }
     // An empty upload never created its temp; create it so the rename
