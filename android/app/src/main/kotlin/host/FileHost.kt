@@ -19,7 +19,8 @@ internal data class FileEntry(
 internal sealed interface FileContent {
   val size: Long
 
-  class Text(val text: String, override val size: Long) : FileContent
+  /** [hash] is the content hash the editor carries back on save, so an agent edit meanwhile conflicts. */
+  class Text(val text: String, override val size: Long, val hash: String = "") : FileContent
 
   class Image(val bytes: ByteArray, override val size: Long) : FileContent
 
@@ -129,11 +130,32 @@ internal class FileHost(
     val reply = request(message(READ, root, kind).put("path", path), timeout)
     val size = reply.optLong("size")
     return when (reply.optString("kind")) {
-      "text" -> FileContent.Text(reply.optString("content"), size)
+      "text" -> FileContent.Text(reply.optString("content"), size, reply.optString("hash"))
       "image" -> FileContent.Image(Base64.getDecoder().decode(reply.optString("content")), size)
       "too_large" -> FileContent.TooLarge(size)
       else -> FileContent.Binary(size)
     }
+  }
+
+  /**
+   * Saves [content] over the text file at [path], carrying the [baseHash] its read returned: a file that
+   * changed since (the agent wrote) fails with code `files_conflict` unless [force], the user's overwrite
+   * choice in the conflict dialog. Returns the saved content's hash.
+   */
+  suspend fun write(
+    root: String,
+    kind: FilesRootKind,
+    path: String,
+    content: String,
+    baseHash: String,
+    force: Boolean = false,
+  ): String {
+    val message = message(WRITE, root, kind)
+      .put("path", path)
+      .put("content", content)
+      .put("baseHash", baseHash)
+      .put("force", force)
+    return request(message, READ_TIMEOUT_MILLIS).optString("hash")
   }
 
   override suspend fun createFolder(root: String, kind: FilesRootKind, parent: String, name: String): String {
@@ -222,6 +244,7 @@ internal class FileHost(
   private companion object {
     const val LIST = "oopbot_files_list"
     const val READ = "oopbot_files_read"
+    const val WRITE = "oopbot_files_write"
     const val MKDIR = "oopbot_files_mkdir"
     const val CREATE = "oopbot_files_create"
     const val RENAME = "oopbot_files_rename"

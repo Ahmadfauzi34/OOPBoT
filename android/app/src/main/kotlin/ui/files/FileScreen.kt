@@ -5,6 +5,8 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +24,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -40,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.oopbot.R
 import app.oopbot.host.FileContent
+import app.oopbot.ui.components.DialogConfirm
+import app.oopbot.ui.components.OopbotDialog
 import app.oopbot.ui.components.OopbotSheet
 import app.oopbot.ui.components.SheetRow
 import app.oopbot.ui.components.SourceLinesCache
@@ -72,6 +81,7 @@ import app.oopbot.ui.workspace.PublishTabActions
 import app.oopbot.ui.workspace.TabAction
 import app.oopbot.workspace.FileState
 import app.oopbot.workspace.FileTab
+import app.oopbot.workspace.SaveOutcome
 import app.oopbot.workspace.WorkspaceTab
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +109,66 @@ internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifie
   var selectionMode by remember(file) { mutableStateOf(false) }
   LaunchedEffect(sourceShown) { if (!sourceShown) selectionMode = false }
   BackHandler(enabled = selectionMode) { selectionMode = false }
+  var confirmDiscard by remember(file) { mutableStateOf(false) }
+  var confirmClose by remember(file) { mutableStateOf(false) }
+  var conflict by remember(file) { mutableStateOf(false) }
+  var saveError by remember(file) { mutableStateOf<String?>(null) }
+  fun save(force: Boolean = false) {
+    scope.launch {
+      when (val outcome = file.save(force)) {
+        SaveOutcome.Saved -> conflict = false
+        SaveOutcome.Conflict -> conflict = true
+        is SaveOutcome.Failed -> saveError = outcome.message
+      }
+    }
+  }
+  if (confirmDiscard) {
+    OopbotDialog(
+      title = stringResource(R.string.file_discard_title),
+      text = stringResource(R.string.file_discard_note, file.name),
+      confirm = DialogConfirm(stringResource(R.string.file_discard), {
+        confirmDiscard = false
+        file.discardEdit()
+      }, destructive = true),
+      dismissLabel = stringResource(R.string.files_cancel),
+      onDismiss = { confirmDiscard = false },
+    )
+  }
+  if (confirmClose) {
+    OopbotDialog(
+      title = stringResource(R.string.file_discard_title),
+      text = stringResource(R.string.file_discard_note, file.name),
+      confirm = DialogConfirm(stringResource(R.string.file_discard), {
+        confirmClose = false
+        file.discardEdit()
+        controls.onCloseTab(WorkspaceTab.File(file))
+      }, destructive = true),
+      dismissLabel = stringResource(R.string.files_cancel),
+      onDismiss = { confirmClose = false },
+    )
+  }
+  if (conflict) {
+    OopbotDialog(
+      title = stringResource(R.string.file_conflict_title),
+      text = stringResource(R.string.file_conflict_note, file.name),
+      confirm = DialogConfirm(stringResource(R.string.file_overwrite), { save(force = true) }, destructive = true),
+      dismissLabel = stringResource(R.string.file_reload),
+      onDismiss = {
+        conflict = false
+        file.discardEdit()
+        scope.launch { file.reload() }
+      },
+    )
+  }
+  saveError?.let { message ->
+    OopbotDialog(
+      title = stringResource(R.string.file_save_failed),
+      text = message,
+      confirm = DialogConfirm(stringResource(R.string.files_close), { saveError = null }),
+      dismissLabel = stringResource(R.string.files_cancel),
+      onDismiss = { saveError = null },
+    )
+  }
   val tabActions = buildList {
     if (sourceShown) {
       add(
@@ -116,7 +186,7 @@ internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifie
     )
     add(
       TabAction(R.string.file_close, R.drawable.ic_lucide_x, {
-        controls.onCloseTab(WorkspaceTab.File(file))
+        if (file.dirty) confirmClose = true else controls.onCloseTab(WorkspaceTab.File(file))
       }, destructive = true),
     )
   }
@@ -142,24 +212,49 @@ internal fun FileScreen(file: FileTab, controls: PaneControls, modifier: Modifie
 
       is FileState.Loaded -> {
         // A fresh list per file, so switching files never carries the old one's scroll position over.
-        key(file) { LoadedFile(file, shown.content, selectionMode, Modifier.weight(1f)) }
+        key(file) {
+          LoadedFile(
+            file = file,
+            content = shown.content,
+            selectionMode = selectionMode,
+            onSave = { save() },
+            onDiscard = { if (file.dirty) confirmDiscard = true else file.discardEdit() },
+            modifier = Modifier.weight(1f),
+          )
+        }
       }
     }
   }
 }
 
 @Composable
-private fun LoadedFile(file: FileTab, content: FileContent, selectionMode: Boolean, modifier: Modifier) {
+private fun LoadedFile(
+  file: FileTab,
+  content: FileContent,
+  selectionMode: Boolean,
+  onSave: () -> Unit,
+  onDiscard: () -> Unit,
+  modifier: Modifier,
+) {
   val lines = (content as? FileContent.Text)?.let { rememberSourceLines(it.text, file.name) }
   val previewable = content is FileContent.Text && isMarkdownFile(file.name) && content.size <= PREVIEW_LIMIT
   FileBar(
     size = content.size,
     lineCount = lines?.size,
-    showsPreview = file.showsPreview.takeIf { previewable },
+    showsPreview = file.showsPreview.takeIf { previewable && !file.editing },
     onShowPreview = { file.showsPreview = it },
+    editable = content is FileContent.Text,
+    editing = file.editing,
+    dirty = file.dirty,
+    saving = file.saving,
+    onEdit = file::startEdit,
+    onSave = onSave,
+    onDiscard = onDiscard,
   )
   when (content) {
-    is FileContent.Text -> if (previewable && file.showsPreview) {
+    is FileContent.Text -> if (file.editing) {
+      EditorView(file.draft.orEmpty(), file::updateDraft, modifier)
+    } else if (previewable && file.showsPreview) {
       MarkdownPreview(content.text, modifier)
     } else {
       SourceView(lines.orEmpty(), selectionMode, modifier)
@@ -178,7 +273,19 @@ private fun LoadedFile(file: FileTab, content: FileContent, selectionMode: Boole
  * switch at its end, [showsPreview] saying which is selected.
  */
 @Composable
-private fun FileBar(size: Long, lineCount: Int?, showsPreview: Boolean?, onShowPreview: (Boolean) -> Unit) {
+private fun FileBar(
+  size: Long,
+  lineCount: Int?,
+  showsPreview: Boolean?,
+  onShowPreview: (Boolean) -> Unit,
+  editable: Boolean,
+  editing: Boolean,
+  dirty: Boolean,
+  saving: Boolean,
+  onEdit: () -> Unit,
+  onSave: () -> Unit,
+  onDiscard: () -> Unit,
+) {
   val colors = oopbotColors
   val context = LocalContext.current
   Row(
@@ -203,8 +310,27 @@ private fun FileBar(size: Long, lineCount: Int?, showsPreview: Boolean?, onShowP
         style = LocalTextStyle.current.copy(fontFeatureSettings = OopbotFonts.TABULAR),
       )
     }
+    if (dirty) {
+      Text(
+        text = stringResource(R.string.file_edited),
+        color = colors.accent,
+        fontSize = OopbotTokens.FontSize.sm,
+        fontWeight = FontWeight.SemiBold,
+      )
+    }
+    Spacer(Modifier.weight(1f))
+    if (editing) {
+      BarAction(stringResource(R.string.file_discard), onDiscard, enabled = !saving)
+      BarAction(
+        label = stringResource(if (saving) R.string.file_saving else R.string.file_save),
+        onClick = onSave,
+        enabled = dirty && !saving,
+        emphasized = true,
+      )
+    } else if (editable) {
+      BarAction(stringResource(R.string.file_edit), onEdit)
+    }
     if (showsPreview != null) {
-      Spacer(Modifier.weight(1f))
       SegmentedControl(options = listOf(true, false), selected = showsPreview, onSelect = onShowPreview) {
           preview,
           selected,
@@ -218,6 +344,53 @@ private fun FileBar(size: Long, lineCount: Int?, showsPreview: Boolean?, onShowP
       }
     }
   }
+}
+
+/** One small pill action of the file bar: Edit, or Save and Discard while editing. */
+@Composable
+private fun BarAction(label: String, onClick: () -> Unit, enabled: Boolean = true, emphasized: Boolean = false) {
+  val colors = oopbotColors
+  Text(
+    text = label,
+    modifier = Modifier
+      .background(if (emphasized && enabled) colors.accentSoft else Color.Transparent, CircleShape)
+      .clickable(enabled = enabled, onClick = onClick)
+      .padding(horizontal = OopbotTokens.Spacing.s12, vertical = OopbotTokens.Spacing.s4),
+    color = when {
+      !enabled -> colors.foregroundExtraMuted
+      emphasized -> colors.accent
+      else -> colors.foregroundMuted
+    },
+    fontSize = OopbotTokens.FontSize.sm,
+    fontWeight = FontWeight.SemiBold,
+  )
+}
+
+/**
+ * The editor: the draft in the code font, scrolling both ways so long lines keep their shape. Plain text —
+ * highlighting a moving draft is a later refinement; the read view keeps the colours.
+ */
+@Composable
+private fun EditorView(draft: String, onDraft: (String) -> Unit, modifier: Modifier) {
+  val colors = oopbotColors
+  val style = LocalTextStyle.current.copy(
+    color = colors.foreground,
+    fontFamily = OopbotFonts.mono,
+    fontSize = OopbotTokens.FontSize.code,
+    lineHeight = OopbotTokens.LineHeight.code,
+    textDirection = TextDirection.Ltr,
+  )
+  BasicTextField(
+    value = draft,
+    onValueChange = onDraft,
+    modifier = modifier
+      .fillMaxSize()
+      .verticalScroll(rememberScrollState())
+      .horizontalScroll(rememberScrollState())
+      .padding(horizontal = OopbotTokens.Spacing.s16, vertical = OopbotTokens.Spacing.s8),
+    textStyle = style,
+    cursorBrush = SolidColor(colors.accent),
+  )
 }
 
 /**

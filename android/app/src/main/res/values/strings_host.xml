@@ -119,6 +119,8 @@
     <string name="host_files_special_refused">Special files like FIFOs can\'t be copied.</string>
     <string name="host_files_into_itself">A folder can\'t be moved or copied into itself.</string>
     <string name="host_files_link_refused">Links can\'t be copied here.</string>
+    <string name="host_files_conflict">This file changed since you opened it.</string>
+    <string name="host_files_write_refused">This file can\'t be edited here.</string>
     <string name="host_browse_no_access">Termux can\'t open this folder.</string>
     <string name="host_browse_folder_missing">This folder doesn\'t exist.</string>
     <!-- "~" is Termux's home folder. -->

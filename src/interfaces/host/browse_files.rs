@@ -489,6 +489,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                     Some("oopbot_files_purge") => ("oopbot_files_purged", false),
                     Some("oopbot_files_move") => ("oopbot_files_moved", false),
                     Some("oopbot_files_copy") => ("oopbot_files_copied", false),
+                    Some("oopbot_files_write") => ("oopbot_files_written", false),
                     _ => ("oopbot_files_file", false),
                 };
                 let reply = files_err_reply(kind, id, req["path"].as_str(), &ferr, entries);
@@ -676,6 +677,10 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                                 } else {
                                     match std::fs::read(&file_path) {
                                         Ok(bytes) => {
+                                            // The editor's conflict check: a write carries
+                                            // this hash back, so an agent edit meanwhile
+                                            // is refused instead of silently overwritten.
+                                            let hash = super::git::sha256_hex(&bytes);
                                             if let Ok(text) = String::from_utf8(bytes) {
                                                 json!({
                                                     "type": "oopbot_files_file",
@@ -683,7 +688,8 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                                                     "path": path,
                                                     "size": size,
                                                     "kind": "text",
-                                                    "content": text
+                                                    "content": text,
+                                                    "hash": hash
                                                 })
                                             } else {
                                                 json!({
@@ -905,6 +911,18 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                 let mut reply = super::files_ops::purge(&req, root, kind, home);
                 reply["type"] = json!("oopbot_files_purged");
                 reply["id"] = json!(id);
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_write") => {
+                let reply = match super::files_ops::write_file(&req, root) {
+                    Ok(mut written) => {
+                        written["type"] = json!("oopbot_files_written");
+                        written["id"] = json!(id);
+                        written
+                    }
+                    Err(ferr) => files_err_reply("oopbot_files_written", id, Some(path), &ferr, false),
+                };
                 writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
                 writer.flush()?;
             }

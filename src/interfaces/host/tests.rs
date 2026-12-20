@@ -525,6 +525,62 @@ fn test_files_create_and_rename_refusals() {
 }
 
 #[test]
+fn test_files_write_hash_conflict_and_refusals() {
+    let base = std::env::temp_dir().join(format!("oopbot_files_write_{}", epoch_ms()));
+    let home = base.join("home");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(home.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(home.join("note.txt"), "before").unwrap();
+    std::fs::write(home.join("bin.dat"), [0xff, 0x00, 0xfe]).unwrap();
+    std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(home.join("note.txt"), home.join("link.txt")).unwrap();
+    let home_str = home.to_string_lossy();
+    let before_hash = sha256_hex(b"before");
+    let reqs = format!(
+        "{{\"type\":\"oopbot_files_read\",\"id\":1,\"rootKind\":\"home\",\"path\":\"note.txt\"}}\n\
+         {{\"type\":\"oopbot_files_write\",\"id\":2,\"rootKind\":\"home\",\"path\":\"note.txt\",\"content\":\"after\",\"baseHash\":\"{}\"}}\n\
+         {{\"type\":\"oopbot_files_write\",\"id\":3,\"rootKind\":\"home\",\"path\":\"note.txt\",\"content\":\"stale\",\"baseHash\":\"{}\"}}\n\
+         {{\"type\":\"oopbot_files_write\",\"id\":4,\"rootKind\":\"home\",\"path\":\"note.txt\",\"content\":\"forced\",\"baseHash\":\"{}\",\"force\":true}}\n\
+         {{\"type\":\"oopbot_files_write\",\"id\":5,\"rootKind\":\"home\",\"path\":\"../outside/secret.txt\",\"content\":\"pwned\",\"force\":true}}\n\
+         {{\"type\":\"oopbot_files_write\",\"id\":6,\"rootKind\":\"home\",\"path\":\"sub\",\"content\":\"x\",\"force\":true}}\n\
+         {{\"type\":\"oopbot_files_write\",\"id\":7,\"rootKind\":\"home\",\"path\":\"bin.dat\",\"content\":\"x\",\"force\":true}}\n\
+         {{\"type\":\"oopbot_files_write\",\"id\":8,\"rootKind\":\"home\",\"path\":\"link.txt\",\"content\":\"x\",\"force\":true}}\n",
+        before_hash, before_hash, before_hash
+    );
+    let mut out = Vec::new();
+    run_files_loop(&home_str, Cursor::new(reqs.into_bytes()), &mut out).unwrap();
+    let lines: Vec<Value> = String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    let by_id = |id: i64| lines.iter().find(|v| v["id"] == id).unwrap().clone();
+    // Read carries the hash the write must bring back.
+    assert_eq!(by_id(1)["hash"], before_hash);
+    // Matching hash writes in home and answers the new hash.
+    assert_eq!(by_id(2)["hash"], sha256_hex(b"after"));
+    // The same base hash again is stale: refused, file untouched by it.
+    assert_eq!(by_id(3)["errorCode"], "files_conflict");
+    // Force (the user chose overwrite in the conflict dialog) wins.
+    assert_eq!(by_id(4)["hash"], sha256_hex(b"forced"));
+    assert_eq!(std::fs::read_to_string(home.join("note.txt")).unwrap(), "forced");
+    // Traversal, directory, binary, and symlink writes are refused.
+    assert_eq!(by_id(5)["errorCode"], "outside_workspace");
+    assert_eq!(std::fs::read_to_string(outside.join("secret.txt")).unwrap(), "secret");
+    assert_eq!(by_id(6)["errorCode"], "files_write_refused");
+    assert_eq!(by_id(7)["errorCode"], "files_write_refused");
+    assert_eq!(std::fs::read(home.join("bin.dat")).unwrap(), vec![0xff, 0x00, 0xfe]);
+    #[cfg(unix)]
+    assert_eq!(by_id(8)["errorCode"], "files_write_refused");
+    // No temp file is left behind in the folder.
+    assert!(std::fs::read_dir(&home).unwrap().flatten().all(|e| {
+        !e.file_name().to_string_lossy().starts_with(".oopbot-write-")
+    }));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn test_rename_noreplace_refuses_existing_target() {
     let base = std::env::temp_dir().join(format!("oopbot_rename_noreplace_{}", epoch_ms()));
     std::fs::create_dir_all(&base).unwrap();
