@@ -50,6 +50,12 @@ internal interface WorkspaceFolders {
 
   /** Creates folder [name] in folder [parent] of [root] of [kind]; returns its root-relative path. */
   suspend fun createFolder(root: String, kind: FilesRootKind, parent: String, name: String): String
+
+  /** Creates empty file [name] in folder [parent]; refuses when the name is taken. Returns its path. */
+  suspend fun createFile(root: String, kind: FilesRootKind, parent: String, name: String): String
+
+  /** Renames the entry at [path] to [name] in the same folder; refuses overwrite and links. Returns its path. */
+  suspend fun rename(root: String, kind: FilesRootKind, path: String, name: String): String
 }
 
 /**
@@ -101,6 +107,16 @@ internal class FileHost(
     return request(message, listTimeout(root, kind)).optString("path")
   }
 
+  override suspend fun createFile(root: String, kind: FilesRootKind, parent: String, name: String): String {
+    val message = message(CREATE, root, kind).put("path", parent).put("name", name)
+    return request(message, listTimeout(root, kind)).optString("path")
+  }
+
+  override suspend fun rename(root: String, kind: FilesRootKind, path: String, name: String): String {
+    val message = message(RENAME, root, kind).put("path", path).put("name", name)
+    return request(message, listTimeout(root, kind)).optString("path")
+  }
+
   /**
    * One request's root fields. Home sends no path — the engine resolves its own `$HOME` — and a remote
    * workspace refuses home outright: its engine's home is another machine's, not this Termux's.
@@ -127,6 +143,8 @@ internal class FileHost(
     const val LIST = "oopbot_files_list"
     const val READ = "oopbot_files_read"
     const val MKDIR = "oopbot_files_mkdir"
+    const val CREATE = "oopbot_files_create"
+    const val RENAME = "oopbot_files_rename"
     const val LIST_TIMEOUT_MILLIS = 15_000L
 
     /** A 2 MiB text file or 8 MiB image crosses Termux's socket as one JSON line. */

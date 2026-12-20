@@ -526,6 +526,7 @@ version = "0.5.31"
 dependencies = [
  "async-trait",
  "dotenvy",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

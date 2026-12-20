@@ -411,6 +411,41 @@ pub(super) fn resolve_scoped_path(
     Ok((canonical_root, target))
 }
 
+/// A new entry's name: one path component, never empty, `.`/`..`, or holding a separator.
+fn valid_entry_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+}
+
+fn invalid_name_err() -> FilesErr {
+    FilesErr::simple(
+        "files_name_invalid",
+        "files_name_invalid",
+        "Names cannot be empty, contain / or be . or ..",
+    )
+}
+
+fn name_taken_err(name: &str) -> FilesErr {
+    FilesErr {
+        code: "files_name_taken",
+        msg: format!("A file or folder named {} already exists.", name),
+        i18n: json!({ "key": "files_name_taken", "args": { "name": name } }),
+    }
+}
+
+/// [name] under the root-relative folder [parent], spelled as the client spells paths.
+fn rel_join(parent: &str, name: &str) -> String {
+    if parent == "." || parent.is_empty() {
+        name.to_string()
+    } else {
+        format!("{}/{}", parent.trim_end_matches('/'), name)
+    }
+}
+
 pub(super) fn run_files_loop<R: BufRead, W: Write>(
     home: &str,
     mut reader: R,
@@ -446,6 +481,8 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                 let (kind, entries) = match req["type"].as_str() {
                     Some("oopbot_files_list") => ("oopbot_files_listing", true),
                     Some("oopbot_files_mkdir") => ("oopbot_files_made", false),
+                    Some("oopbot_files_create") => ("oopbot_files_created", false),
+                    Some("oopbot_files_rename") => ("oopbot_files_renamed", false),
                     _ => ("oopbot_files_file", false),
                 };
                 let reply = files_err_reply(kind, id, req["path"].as_str(), &ferr, entries);
@@ -671,13 +708,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
             }
             Some("oopbot_files_mkdir") => {
                 let name = req["name"].as_str().unwrap_or("").trim();
-                let reply = if name.is_empty()
-                    || name == "."
-                    || name == ".."
-                    || name.contains('/')
-                    || name.contains('\\')
-                    || name.contains('\0')
-                {
+                let reply = if !valid_entry_name(name) {
                     let ferr = FilesErr::simple(
                         "files_folder_name_invalid",
                         "files_folder_name_invalid",
@@ -689,11 +720,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                         Err(ferr) => files_err_reply("oopbot_files_made", id, None, &ferr, false),
                         Ok((_canonical_root, target_parent)) => {
                             let new_folder = target_parent.join(name);
-                            let created_rel = if path == "." || path.is_empty() {
-                                name.to_string()
-                            } else {
-                                format!("{}/{}", path.trim_end_matches('/'), name)
-                            };
+                            let created_rel = rel_join(path, name);
                             match std::fs::create_dir(&new_folder) {
                                 Ok(()) => json!({
                                     "type": "oopbot_files_made",
@@ -701,19 +728,135 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                                     "path": created_rel
                                 }),
                                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                                    let ferr = FilesErr {
-                                        code: "files_name_taken",
-                                        msg: format!("A file or folder named {} already exists.", name),
-                                        i18n: json!({
-                                            "key": "files_name_taken",
-                                            "args": { "name": name }
-                                        }),
-                                    };
+                                    let ferr = name_taken_err(name);
                                     files_err_reply("oopbot_files_made", id, None, &ferr, false)
                                 }
                                 Err(e) => {
                                     let ferr = describe_files_io_error(&e);
                                     files_err_reply("oopbot_files_made", id, None, &ferr, false)
+                                }
+                            }
+                        }
+                    }
+                };
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_create") => {
+                let name = req["name"].as_str().unwrap_or("").trim();
+                let reply = if !valid_entry_name(name) {
+                    files_err_reply("oopbot_files_created", id, None, &invalid_name_err(), false)
+                } else {
+                    match resolve_scoped_path(root, path) {
+                        Err(ferr) => {
+                            files_err_reply("oopbot_files_created", id, None, &ferr, false)
+                        }
+                        Ok((_canonical_root, target_parent)) => {
+                            // create_new: an existing entry, symlink included, is never overwritten.
+                            match std::fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .open(target_parent.join(name))
+                            {
+                                Ok(_) => json!({
+                                    "type": "oopbot_files_created",
+                                    "id": id,
+                                    "path": rel_join(path, name)
+                                }),
+                                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                    let ferr = name_taken_err(name);
+                                    files_err_reply("oopbot_files_created", id, None, &ferr, false)
+                                }
+                                Err(e) => {
+                                    let ferr = describe_files_io_error(&e);
+                                    files_err_reply("oopbot_files_created", id, None, &ferr, false)
+                                }
+                            }
+                        }
+                    }
+                };
+                writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+                writer.flush()?;
+            }
+            Some("oopbot_files_rename") => {
+                // Rename is a new name in the same folder, never a move: [name] is one component.
+                let name = req["name"].as_str().unwrap_or("").trim();
+                let reply = if !valid_entry_name(name) {
+                    files_err_reply(
+                        "oopbot_files_renamed",
+                        id,
+                        Some(path),
+                        &invalid_name_err(),
+                        false,
+                    )
+                } else {
+                    match resolve_scoped_path(root, path) {
+                        Err(ferr) => {
+                            files_err_reply("oopbot_files_renamed", id, Some(path), &ferr, false)
+                        }
+                        Ok((canonical_root, _resolved)) => {
+                            // Judge the entry itself, not where a symlink points: renaming a
+                            // link is refused, and the target must not exist in any form.
+                            let lexical = canonical_root.join(path.replace('\\', "/"));
+                            let parent_rel = path.rsplit_once('/').map(|(p, _)| p).unwrap_or(".");
+                            let target = lexical
+                                .parent()
+                                .map(|p| p.join(name))
+                                .unwrap_or_else(|| canonical_root.join(name));
+                            let is_link = std::fs::symlink_metadata(&lexical)
+                                .map(|m| m.file_type().is_symlink())
+                                .unwrap_or(false);
+                            if path == "." || path.is_empty() || is_link {
+                                let ferr = FilesErr::simple(
+                                    "files_rename_refused",
+                                    "files_rename_refused",
+                                    "This can't be renamed.",
+                                );
+                                files_err_reply(
+                                    "oopbot_files_renamed",
+                                    id,
+                                    Some(path),
+                                    &ferr,
+                                    false,
+                                )
+                            } else if std::fs::symlink_metadata(&target).is_ok() {
+                                let ferr = name_taken_err(name);
+                                files_err_reply(
+                                    "oopbot_files_renamed",
+                                    id,
+                                    Some(path),
+                                    &ferr,
+                                    false,
+                                )
+                            } else {
+                                match rename_noreplace(&lexical, &target) {
+                                    Ok(()) => json!({
+                                        "type": "oopbot_files_renamed",
+                                        "id": id,
+                                        "path": rel_join(parent_rel, name)
+                                    }),
+                                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                        // The target appeared after the check above;
+                                        // rename_noreplace refused instead of overwriting.
+                                        let ferr = name_taken_err(name);
+                                        files_err_reply(
+                                            "oopbot_files_renamed",
+                                            id,
+                                            Some(path),
+                                            &ferr,
+                                            false,
+                                        )
+                                    }
+                                    Err(e) => {
+                                        let ferr = describe_files_io_error(&e);
+                                        files_err_reply(
+                                            "oopbot_files_renamed",
+                                            id,
+                                            Some(path),
+                                            &ferr,
+                                            false,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -729,6 +872,48 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
     }
 
     Ok(())
+}
+
+/// Rename that never overwrites: a target appearing after the caller's
+/// existence check is an `AlreadyExists` error, not a silent overwrite.
+/// Linux/Android use renameat2(RENAME_NOREPLACE) so the check and the
+/// rename are one atomic step; where the syscall is unavailable
+/// (ENOSYS/EINVAL, or other platforms) this falls back to check+rename,
+/// which keeps the refusal but reopens the race window on that kernel.
+pub(super) fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let from_c = CString::new(from.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        let to_c = CString::new(to.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        // SAFETY: both C strings outlive the call; AT_FDCWD makes the
+        // absolute paths resolve as themselves.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                from_c.as_ptr(),
+                libc::AT_FDCWD,
+                to_c.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::ENOSYS) | Some(libc::EINVAL) => {}
+            _ => return Err(err),
+        }
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+    }
+    std::fs::rename(from, to)
 }
 
 pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {

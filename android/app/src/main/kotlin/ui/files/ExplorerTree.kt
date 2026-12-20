@@ -26,8 +26,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -95,7 +93,8 @@ internal fun ExplorerTree(
     }
     return
   }
-  val rows = withNewFolderRow(entries, state.creatingFolderIn)
+  val creatingIn = state.creatingFolderIn ?: state.creatingFileIn
+  val rows = withNewEntryRow(entries, creatingIn, state.creatingFolderIn != null)
   if (rows.isEmpty()) {
     val folderEmpty = state.directories[ROOT_FOLDER].isNullOrEmpty()
     CenterNote(modifier) {
@@ -110,13 +109,17 @@ internal fun ExplorerTree(
   TreeRows(state, rows, selectedPath, actions, modifier)
 }
 
-/** [entries] with the new folder's name field in its parent folder: at the top for the root, else under the parent. */
-private fun withNewFolderRow(entries: List<ExplorerRow.Entry>, creatingIn: String?): List<ExplorerRow> {
+/** [entries] with the new entry's name field in its parent folder: at the top for the root, else under the parent. */
+private fun withNewEntryRow(
+  entries: List<ExplorerRow.Entry>,
+  creatingIn: String?,
+  isDirectory: Boolean,
+): List<ExplorerRow> {
   if (creatingIn == null) return entries
   val parentIndex = entries.indexOfFirst { it.entry.path == creatingIn }
-  if (parentIndex < 0) return listOf(ExplorerRow.NewFolder(creatingIn, 0)) + entries
+  if (parentIndex < 0) return listOf(ExplorerRow.NewEntry(creatingIn, 0, isDirectory)) + entries
   return entries.toMutableList<ExplorerRow>().apply {
-    add(parentIndex + 1, ExplorerRow.NewFolder(creatingIn, entries[parentIndex].depth + 1))
+    add(parentIndex + 1, ExplorerRow.NewEntry(creatingIn, entries[parentIndex].depth + 1, isDirectory))
   }
 }
 
@@ -139,10 +142,20 @@ private fun TreeRows(
   ) {
     items(rows, key = { row -> if (row is ExplorerRow.Entry) row.entry.path else NEW_FOLDER_KEY }) { row ->
       when (row) {
-        is ExplorerRow.NewFolder -> NewFolderRow(
+        is ExplorerRow.NewEntry -> NewEntryRow(
           depth = row.depth,
-          onCommit = { name -> actions.onCreateFolder(row.parent, name) },
-          onCancel = { state.creatingFolderIn = null },
+          isDirectory = row.isDirectory,
+          onCommit = { name ->
+            if (row.isDirectory) {
+              actions.create.onCreateFolder(row.parent, name)
+            } else {
+              actions.create.onCreateFile(row.parent, name)
+            }
+          },
+          onCancel = {
+            state.creatingFolderIn = null
+            state.creatingFileIn = null
+          },
         )
 
         is ExplorerRow.Entry -> EntryRow(
@@ -151,9 +164,7 @@ private fun TreeRows(
           expanded = row.entry.path in state.expanded,
           loading = row.entry.path in state.loading,
           selected = row.entry.path == selectedPath,
-          onClick = { if (row.entry.isDirectory) actions.onToggle(row.entry) else actions.onOpenFile(row.entry.path) },
-          onNewFolderHere = { actions.onNewFolderHere(row.entry) },
-          onCopyPath = { actions.onCopyPath(row.entry) },
+          actions = actions,
         )
       }
     }
@@ -169,11 +180,10 @@ private fun EntryRow(
   expanded: Boolean,
   loading: Boolean,
   selected: Boolean,
-  onClick: () -> Unit,
-  onNewFolderHere: () -> Unit,
-  onCopyPath: () -> Unit,
+  actions: ExplorerTreeActions,
 ) {
   var menuOpen by remember { mutableStateOf(false) }
+  val onClick = { if (entry.isDirectory) actions.onToggle(entry) else actions.onOpenFile(entry.path) }
   Box {
     TreeRow(
       depth,
@@ -201,37 +211,16 @@ private fun EntryRow(
         overflow = TextOverflow.Ellipsis,
       )
     }
-    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-      DropdownMenuItem(
-        text = {
-          Text(
-            stringResource(
-              if (entry.isDirectory) R.string.files_new_folder_here else R.string.files_new_folder,
-            ),
-          )
-        },
-        onClick = {
-          menuOpen = false
-          onNewFolderHere()
-        },
-      )
-      DropdownMenuItem(
-        text = { Text(stringResource(R.string.file_copy_path)) },
-        onClick = {
-          menuOpen = false
-          onCopyPath()
-        },
-      )
-    }
+    EntryContextMenu(entry, actions.entry, menuOpen) { menuOpen = false }
   }
 }
 
 /**
- * The draft row for a new folder: a closed folder's chevron and a name field that takes focus. Done or leaving the
- * field commits a name; an empty one cancels.
+ * The draft row for a new entry: a closed folder's chevron or a file icon, and a name field that takes focus. Done
+ * or leaving the field commits a name; an empty one cancels.
  */
 @Composable
-private fun NewFolderRow(depth: Int, onCommit: (String) -> Unit, onCancel: () -> Unit) {
+private fun NewEntryRow(depth: Int, isDirectory: Boolean, onCommit: (String) -> Unit, onCancel: () -> Unit) {
   val colors = oopbotColors
   var name by remember { mutableStateOf("") }
   var settled by remember { mutableStateOf(false) }
@@ -246,7 +235,15 @@ private fun NewFolderRow(depth: Int, onCommit: (String) -> Unit, onCancel: () ->
   }
   LaunchedEffect(Unit) { focusRequester.requestFocus() }
   TreeRow(depth = depth) {
-    Chevron(expanded = false)
+    if (isDirectory) {
+      Chevron(expanded = false)
+    } else {
+      Image(
+        painter = painterResource(R.drawable.ic_file_default),
+        contentDescription = null,
+        modifier = Modifier.size(OopbotTokens.IconSize.md),
+      )
+    }
     BasicTextField(
       value = name,
       onValueChange = { name = it },
@@ -270,13 +267,7 @@ private fun NewFolderRow(depth: Int, onCommit: (String) -> Unit, onCancel: () ->
       keyboardActions = KeyboardActions(onDone = { commit() }),
       decorationBox = { field ->
         Box {
-          if (name.isEmpty()) {
-            Text(
-              text = stringResource(R.string.files_folder_placeholder),
-              color = colors.foregroundExtraMuted,
-              fontSize = OopbotTokens.FontSize.base,
-            )
-          }
+          if (name.isEmpty()) NewEntryPlaceholder(isDirectory)
           field()
         }
       },

@@ -167,6 +167,8 @@ private val templates: Map<String, Template> = mapOf(
   "files_not_regular" to Template.Text(R.string.host_files_not_regular),
   "files_folder_name_invalid" to Template.Text(R.string.host_files_folder_name_invalid),
   "files_name_taken" to Template.Text(R.string.host_files_name_taken, listOf("name")),
+  "files_name_invalid" to Template.Text(R.string.host_files_name_invalid),
+  "files_rename_refused" to Template.Text(R.string.host_files_rename_refused),
 
   "browse_no_access" to Template.Text(R.string.host_browse_no_access),
   "browse_folder_missing" to Template.Text(R.string.host_browse_folder_missing),

@@ -66,7 +66,6 @@ import app.oopbot.ui.git.TrustPrompt
 import app.oopbot.ui.git.shownExplorerTab
 import app.oopbot.ui.remote.RemoteConnectDialogs
 import app.oopbot.ui.remote.rememberRemoteConnector
-import app.oopbot.ui.settings.copyToClipboard
 import app.oopbot.ui.sidebar.rememberFolderNames
 import app.oopbot.ui.theme.OopbotFonts
 import app.oopbot.ui.theme.OopbotTokens
@@ -241,7 +240,9 @@ private fun FilesPane(
       enabled = state?.directories?.isNotEmpty() == true,
       canCollapseAll = anyShownExpanded,
       onCollapseAll = { state?.collapseAll(showHidden, sort) },
-      onNewFolder = { state?.creatingFolderIn = ROOT_FOLDER },
+      onNew = { isDirectory ->
+        if (isDirectory) state?.creatingFolderIn = ROOT_FOLDER else state?.creatingFileIn = ROOT_FOLDER
+      },
       onRefresh = onRefresh,
     )
     if (state == null) return@Column
@@ -252,26 +253,7 @@ private fun FilesPane(
       state = state,
       entries = entries,
       selectedPath = selectedPath,
-      actions = ExplorerTreeActions(
-        onToggle = { folder -> scope.launch { report(state.toggle(folder)) } },
-        onOpenFile = onOpenFile,
-        onNewFolderHere = { entry ->
-          if (entry.isDirectory && entry.path !in state.expanded) {
-            scope.launch { report(state.toggle(entry)) }
-          }
-          state.creatingFolderIn = newFolderParent(entry)
-        },
-        onCopyPath = { entry ->
-          val full = if (state.kind == FilesRootKind.Home) {
-            "~/" + entry.path
-          } else {
-            names.absolutePath(state.root, entry.path)
-          }
-          copyToClipboard(context, entry.name, full)
-        },
-        onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
-        onRetry = { scope.launch { state.refresh() } },
-      ),
+      actions = treeActions(state, scope, report, onOpenFile, context, names),
       modifier = Modifier.weight(1f),
     )
   }
@@ -405,7 +387,7 @@ private fun ExplorerToolbar(
   enabled: Boolean,
   canCollapseAll: Boolean,
   onCollapseAll: () -> Unit,
-  onNewFolder: () -> Unit,
+  onNew: (isDirectory: Boolean) -> Unit,
   onRefresh: () -> Unit,
 ) {
   val colors = oopbotColors
@@ -430,7 +412,13 @@ private fun ExplorerToolbar(
     if (canCollapseAll) {
       ToolbarButton(R.drawable.ic_lucide_chevrons_down_up, stringResource(R.string.files_collapse_all), onCollapseAll)
     }
-    ToolbarButton(R.drawable.ic_lucide_folder_plus, stringResource(R.string.files_new_folder), onNewFolder, enabled)
+    ToolbarButton(
+      R.drawable.ic_lucide_folder_plus,
+      stringResource(R.string.files_new_folder),
+      { onNew(true) },
+      enabled,
+    )
+    ToolbarButton(R.drawable.ic_lucide_file_pen, stringResource(R.string.files_new_file), { onNew(false) }, enabled)
     ToolbarButton(
       icon = if (showHidden) R.drawable.ic_lucide_eye else R.drawable.ic_lucide_eye_off,
       contentDescription = stringResource(if (showHidden) R.string.files_hide_hidden else R.string.files_show_hidden),

@@ -1,5 +1,6 @@
 package app.oopbot.ui.files
 
+import android.content.Context
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +25,8 @@ import app.oopbot.host.WorkspaceFolders
 import app.oopbot.ui.components.SnackbarStackState
 import app.oopbot.ui.git.ChangesPane
 import app.oopbot.ui.git.GitWorkspace
+import app.oopbot.ui.settings.copyToClipboard
+import app.oopbot.ui.sidebar.FolderNames
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,15 +44,62 @@ internal class TreePersistence(val cache: ExplorerCache, val scope: CoroutineSco
 /** The file the explorer highlights: its [path] in the tree of root [kind]. */
 internal class ExplorerSelection(val path: String?, val kind: FilesRootKind = FilesRootKind.Workspace)
 
-/** What the tree's rows ask for: open or expand an entry, its context menu's actions, create a folder, retry. */
+/** What an entry's context menu asks for, and the full path its properties and copy-path show. */
+internal class EntryActions(
+  val onNewFolderHere: (FileEntry) -> Unit,
+  val onNewFileHere: (FileEntry) -> Unit,
+  val onRename: (entry: FileEntry, name: String) -> Unit,
+  val onCopyPath: (FileEntry) -> Unit,
+  val fullPath: (FileEntry) -> String,
+)
+
+/** Creating an entry by name in a parent folder, from the name field the tree shows there. */
+internal class CreateActions(
+  val onCreateFolder: (parent: String, name: String) -> Unit,
+  val onCreateFile: (parent: String, name: String) -> Unit,
+)
+
+/** What the tree's rows ask for: open or expand an entry, its context menu, create an entry, retry. */
 internal class ExplorerTreeActions(
   val onToggle: (FileEntry) -> Unit,
   val onOpenFile: (path: String) -> Unit,
-  val onNewFolderHere: (FileEntry) -> Unit,
-  val onCopyPath: (FileEntry) -> Unit,
-  val onCreateFolder: (parent: String, name: String) -> Unit,
+  val entry: EntryActions,
+  val create: CreateActions,
   val onRetry: () -> Unit,
 )
+
+/** The tree's actions over [state], reporting failures through [report] on [scope]. */
+internal fun treeActions(
+  state: FileExplorerState,
+  scope: CoroutineScope,
+  report: (String?) -> Unit,
+  onOpenFile: (path: String) -> Unit,
+  context: Context,
+  names: FolderNames,
+): ExplorerTreeActions {
+  fun createHere(entry: FileEntry, folder: Boolean) {
+    if (entry.isDirectory && entry.path !in state.expanded) {
+      scope.launch { report(state.toggle(entry)) }
+    }
+    if (folder) state.creatingFolderIn = newFolderParent(entry) else state.creatingFileIn = newFolderParent(entry)
+  }
+  return ExplorerTreeActions(
+    onToggle = { folder -> scope.launch { report(state.toggle(folder)) } },
+    onOpenFile = onOpenFile,
+    entry = EntryActions(
+      onNewFolderHere = { entry -> createHere(entry, folder = true) },
+      onNewFileHere = { entry -> createHere(entry, folder = false) },
+      onRename = { entry, name -> scope.launch { report(state.rename(entry, name)) } },
+      onCopyPath = { entry -> copyToClipboard(context, entry.name, fullPath(state, names, entry)) },
+      fullPath = { entry -> fullPath(state, names, entry) },
+    ),
+    create = CreateActions(
+      onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
+      onCreateFile = { parent, name -> scope.launch { report(state.createFile(parent, name)) } },
+    ),
+    onRetry = { scope.launch { state.refresh() } },
+  )
+}
 
 /** The workspace's top folder, as the `files` host spells it. */
 internal const val ROOT_FOLDER = "."
@@ -61,8 +111,8 @@ internal const val NEW_FOLDER_KEY = "/new-folder"
 internal sealed interface ExplorerRow {
   data class Entry(val entry: FileEntry, val depth: Int) : ExplorerRow
 
-  /** The name field of a folder being created in [parent] ([ROOT_FOLDER] at the top), indented to [depth]. */
-  data class NewFolder(val parent: String, val depth: Int) : ExplorerRow
+  /** The name field of an entry being created in [parent] ([ROOT_FOLDER] at the top), indented to [depth]. */
+  data class NewEntry(val parent: String, val depth: Int, val isDirectory: Boolean) : ExplorerRow
 }
 
 /** Where a new folder goes for [entry]: inside it when it's a folder, else beside it in its parent folder. */
@@ -219,6 +269,9 @@ internal class FileExplorerState(
   /** The folder a new folder's name field creates in, or null while none is being created. */
   var creatingFolderIn by mutableStateOf<String?>(null)
 
+  /** The folder a new file's name field creates in, or null while none is being created. */
+  var creatingFileIn by mutableStateOf<String?>(null)
+
   /** The tree's list, kept with it so each workspace keeps its own scroll position. */
   val list = LazyListState()
 
@@ -338,6 +391,43 @@ internal class FileExplorerState(
     creatingFolderIn = null
     if (parent != ROOT_FOLDER) expanded += parent
     val failed = attempt { files.createFolder(root, kind, parent, name) } ?: fetch(parent)
+    return settle(failed)
+  }
+
+  /** Creates empty file [name] in [parent]; returns why it couldn't. */
+  suspend fun createFile(parent: String, name: String): String? {
+    creatingFileIn = null
+    if (parent != ROOT_FOLDER) expanded += parent
+    val failed = attempt { files.createFile(root, kind, parent, name) } ?: fetch(parent)
+    return settle(failed)
+  }
+
+  /**
+   * Renames [entry] to [name] in its folder; returns why it couldn't. A renamed folder keeps its expanded
+   * state and listings under the new path, so the tree doesn't collapse under the user.
+   */
+  suspend fun rename(entry: FileEntry, name: String): String? {
+    if (name == entry.name) return null
+    val parent = entry.path.substringBeforeLast('/', ROOT_FOLDER)
+    var renamed: String? = null
+    val failed = attempt { renamed = files.rename(root, kind, entry.path, name) } ?: run {
+      remapPaths(entry.path, renamed ?: return@run null)
+      fetch(parent)
+    }
+    return settle(failed)
+  }
+
+  private fun remapPaths(old: String, new: String) {
+    fun remap(path: String) = when {
+      path == old -> new
+      path.startsWith("$old/") -> new + path.removePrefix(old)
+      else -> path
+    }
+    expanded = expanded.mapTo(HashSet(), ::remap)
+    directories = directories.entries.associate { (path, entries) -> remap(path) to entries }
+  }
+
+  private fun settle(failed: Failure?): String? {
     if (failed == null) {
       persistSnapshot()
       return null
