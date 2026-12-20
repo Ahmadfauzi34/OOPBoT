@@ -1,8 +1,8 @@
 import java.io.IOException
 import java.net.URI
 import java.security.MessageDigest
-import javax.inject.Inject
 import java.time.Duration
+import javax.inject.Inject
 
 plugins {
   id("com.android.application")
