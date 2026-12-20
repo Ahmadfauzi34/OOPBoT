@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.33] - 2026-12-21
+
+### Added
+- **Edit text files in the app (#119):** files up to 2 MiB open in an editor with a dirty draft that survives tab switches; saving is atomic and detects the agent writing the same file meanwhile by content hash, offering overwrite or reload instead of silently clobbering. Closing a dirty tab asks first on every close path.
+- **Share, download and upload (#120):** share or open a file with another app, download it through the system file picker, or upload an Android file into the current folder (32 MiB maximum, chunked, overwrite refused). A third root browses shared storage (`/sdcard`) through the same engine allowlist.
+- **Search and auto-refresh (#121):** search names or file contents in the active root with honest caps (200 results, visited/time budgets, truncated stated); the Files panel refreshes expanded folders every five seconds while visible and resumed, preserving expansion, selection and drafts.
+
+### Fixed
+- **Paste says where it goes (#118):** the clipboard bar reads "Paste to top" with a hint to long-press a folder to paste into it; moving a file onto its own place is a successful no-op instead of a name-taken error, a stalled folder no longer holds back the rest of the tree, and the unit-test task has a ten-minute timeout so a hung test fails visibly.
+
 ## [0.5.32] - 2026-12-20
 
 ### Added
