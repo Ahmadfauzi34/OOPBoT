@@ -122,7 +122,7 @@ internal fun WorkspaceTabsSheet(
           }
         }
       }?.takeIf { path != tabs.shown.chat && path != tabs.shown.elsewhereChat }
-      TabMenuSheet(shownMenu, actions, archiving, openInSplit, onDismiss = { menu = null })
+      TabMenuSheet(shownMenu, actions, archiving, closing, openInSplit, onDismiss = { menu = null })
     }
   }
   ConfirmArchive(archiving)
@@ -213,7 +213,7 @@ private fun ConfirmCloseTab(closing: TabClosing) {
   val warning = closing.confirming?.warning ?: return
   ConfirmDialog(
     title = stringResource(warning.title),
-    text = stringResource(warning.text),
+    text = warning.textArg?.let { stringResource(warning.text, it) } ?: stringResource(warning.text),
     confirmLabel = stringResource(warning.confirm),
     onConfirm = closing::confirm,
     onDismiss = closing::cancel,
@@ -241,6 +241,7 @@ private fun TabMenuSheet(
   menu: TabMenu,
   actions: ShellActions,
   archiving: TabArchiving,
+  closing: TabClosing,
   openInSplit: ((SessionInfo) -> Unit)?,
   onDismiss: () -> Unit,
 ) {
@@ -253,9 +254,8 @@ private fun TabMenuSheet(
       onOpenInSplit = openInSplit?.let { open -> { open(menu.session) } },
     )
 
-    is TabMenu.Tab -> WorkspaceTabActionsSheet(menu.tab, onClose = {
-      actions.closeTab(menu.tab)
-    }, onDismiss = onDismiss)
+    // Through the same warning as a swipe: a dirty file or a busy terminal asks first here too.
+    is TabMenu.Tab -> WorkspaceTabActionsSheet(menu.tab, onClose = { closing.request(menu.tab) }, onDismiss = onDismiss)
   }
 }
 
@@ -358,6 +358,12 @@ private class TabClosing(private val actions: ShellActions) {
 
   fun close(tab: WorkspaceTab) {
     leaving += tab.key
+  }
+
+  /** Closing from the actions sheet, without the slide-out: the same warning a swipe asks, then the close. */
+  fun request(tab: WorkspaceTab) {
+    val warning = tab.closeWarning()
+    if (warning != null) confirming = Confirming(tab, warning) else remove(tab)
   }
 
   fun onLeft(tab: WorkspaceTab) {
