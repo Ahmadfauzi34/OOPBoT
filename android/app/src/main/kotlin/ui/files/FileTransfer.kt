@@ -62,16 +62,21 @@ internal class FileTransfer(
   fun shareOrOpen(context: Context, entry: FileEntry, share: Boolean) {
     if (job?.isActive == true) return
     job = scope.launch {
-      val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-      val file = File(dir, entry.name.replace('/', '_'))
-      val failed = withContext(Dispatchers.IO) {
-        FileOutputStream(file).use { out ->
-          state.download(entry, out::write) { done, total ->
-            progress = TransferProgress(entry.name, done, total)
+      // A unique folder per share: the FileProvider uri names the path, so reusing
+      // cache/shared/<name> would let an earlier recipient's grant read a later
+      // same-named file shared to someone else.
+      val file = shareCacheFile(context.cacheDir, entry.name)
+      val failed = try {
+        withContext(Dispatchers.IO) {
+          FileOutputStream(file).use { out ->
+            state.download(entry, out::write) { done, total ->
+              progress = TransferProgress(entry.name, done, total)
+            }
           }
         }
+      } finally {
+        progress = null
       }
-      progress = null
       if (failed != null) {
         report(failed)
         return@launch
@@ -97,19 +102,22 @@ internal class FileTransfer(
   fun downloadTo(context: Context, entry: FileEntry, uri: Uri) {
     if (job?.isActive == true) return
     job = scope.launch {
-      val failed = withContext(Dispatchers.IO) {
-        val out = context.contentResolver.openOutputStream(uri)
-        if (out == null) {
-          "Couldn't open that document."
-        } else {
-          out.use { stream ->
-            state.download(entry, stream::write) { done, total ->
-              progress = TransferProgress(entry.name, done, total)
+      val failed = try {
+        withContext(Dispatchers.IO) {
+          val out = context.contentResolver.openOutputStream(uri)
+          if (out == null) {
+            "Couldn't open that document."
+          } else {
+            out.use { stream ->
+              state.download(entry, stream::write) { done, total ->
+                progress = TransferProgress(entry.name, done, total)
+              }
             }
           }
         }
+      } finally {
+        progress = null
       }
-      progress = null
       report(failed)
     }
   }
@@ -123,19 +131,22 @@ internal class FileTransfer(
         report("Uploads are limited to 32 MiB.")
         return@launch
       }
-      val failed = withContext(Dispatchers.IO) {
-        val input = context.contentResolver.openInputStream(uri)
-        if (input == null) {
-          "Couldn't open that document."
-        } else {
-          input.use { stream ->
-            state.upload(parent, name, size, read = { stream.readNBytes(CHUNK_READ) }) { done, total ->
-              progress = TransferProgress(name, done, total)
+      val failed = try {
+        withContext(Dispatchers.IO) {
+          val input = context.contentResolver.openInputStream(uri)
+          if (input == null) {
+            "Couldn't open that document."
+          } else {
+            input.use { stream ->
+              state.upload(parent, name, size, read = { stream.readNBytes(CHUNK_READ) }) { done, total ->
+                progress = TransferProgress(name, done, total)
+              }
             }
           }
         }
+      } finally {
+        progress = null
       }
-      progress = null
       report(failed)
     }
   }
@@ -158,6 +169,27 @@ internal class FileTransfer(
     const val CHUNK_READ = 512 * 1024
   }
 }
+
+/**
+ * The cache file one share streams into: a folder unique to this share under `shared/`, so its
+ * FileProvider uri is never an earlier share's uri. Creating it also sweeps share folders older
+ * than a day, so copies don't accumulate without bound.
+ */
+internal fun shareCacheFile(cacheDir: File, name: String, now: Long = System.currentTimeMillis()): File {
+  val shared = File(cacheDir, "shared").apply { mkdirs() }
+  sweepSharedCache(shared, now)
+  val dir = File(shared, "$now-${(0..999999).random()}").apply { mkdirs() }
+  return File(dir, name.replace('/', '_'))
+}
+
+/** Deletes share folders (and legacy loose files) in [shared] last touched over a day before [now]. */
+internal fun sweepSharedCache(shared: File, now: Long) {
+  shared.listFiles()?.forEach { entry ->
+    if (now - entry.lastModified() > SHARE_CACHE_MAX_AGE_MS) entry.deleteRecursively()
+  }
+}
+
+private const val SHARE_CACHE_MAX_AGE_MS = 24L * 60 * 60 * 1000
 
 private fun mimeOf(name: String): String {
   val extension = name.substringAfterLast('.', "").lowercase()

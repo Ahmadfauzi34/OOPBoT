@@ -116,6 +116,9 @@ class FileExplorerStateTest {
     var uploadAborted = false
     var uploadFailure: FileError? = null
 
+    /** When set, a non-abort chunk waits here; the abort yields first, as a real request suspends. */
+    var uploadGate: CompletableDeferred<Unit>? = null
+
     override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long): FileChunk {
       val slice = chunkSource.drop(offset.toInt()).take(4).toByteArray()
       return FileChunk(slice, offset, chunkSource.size.toLong(), offset + slice.size >= chunkSource.size)
@@ -123,9 +126,11 @@ class FileExplorerStateTest {
 
     override suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart): Long {
       if (part.abort) {
+        yield()
         uploadAborted = true
         return 0
       }
+      uploadGate?.await()
       uploadFailure?.let { throw it }
       uploaded += part.bytes
       return part.offset + part.bytes.size
@@ -657,6 +662,40 @@ class FileExplorerStateTest {
     val failed = runBlocking { state.upload("docs", "up.txt", 3, read = { "abc".toByteArray() }) }
     assertEquals("nope", failed)
     assertTrue(folders.uploadAborted)
+  }
+
+  @Test
+  fun aCancelledUploadStillAbortsTheEngineTemp() {
+    val folders = Folders(workspace)
+    folders.uploadGate = CompletableDeferred()
+    val state = FileExplorerState("/work", folders)
+    runBlocking {
+      val uploading = launch { state.upload("docs", "up.txt", 3, read = { "abc".toByteArray() }) }
+      yield()
+      uploading.cancelAndJoin()
+    }
+    assertTrue(folders.uploadAborted)
+  }
+
+  @Test
+  fun eachShareGetsItsOwnCacheFileAndOldSharesAreSwept() {
+    val cache = createTempDir()
+    try {
+      val now = 1_000_000_000_000L
+      val first = shareCacheFile(cache, "catatan.txt", now)
+      first.writeText("a")
+      val second = shareCacheFile(cache, "catatan.txt", now + 1)
+      assertTrue(first.path != second.path)
+      assertEquals("a", first.readText())
+      val stale = shareCacheFile(cache, "lama.txt", now - 25L * 60 * 60 * 1000)
+      stale.writeText("old")
+      stale.parentFile.setLastModified(now - 25L * 60 * 60 * 1000)
+      shareCacheFile(cache, "baru.txt", now + 2)
+      assertFalse(stale.exists())
+      assertTrue(first.exists())
+    } finally {
+      cache.deleteRecursively()
+    }
   }
 
   @Test

@@ -75,6 +75,10 @@ internal suspend fun FileExplorerState.upload(
 }
 
 private suspend fun FileExplorerState.abortUpload(parent: String, name: String, uploadId: String) {
-  val part = UploadPart(UploadTarget(parent, name, uploadId), 0, ByteArray(0), final = false, abort = true)
-  attempt { files.uploadChunk(root, kind, part) }
+  // NonCancellable: on the cancellation path this runs in a cancelled scope, and a plain
+  // suspend call would die at its first suspension point, orphaning the engine-side temp.
+  kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+    val part = UploadPart(UploadTarget(parent, name, uploadId), 0, ByteArray(0), final = false, abort = true)
+    attempt { files.uploadChunk(root, kind, part) }
+  }
 }
