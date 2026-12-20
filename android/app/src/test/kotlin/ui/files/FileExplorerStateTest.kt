@@ -9,6 +9,7 @@ import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
 import app.oopbot.host.HostText
 import app.oopbot.host.TrashEntry
+import app.oopbot.host.UploadPart
 import app.oopbot.host.WorkspaceFolders
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -111,7 +112,7 @@ class FileExplorerStateTest {
     }
 
     var chunkSource = ByteArray(0)
-    var uploaded = mutableListOf<ByteArray>()
+    val uploaded = mutableListOf<ByteArray>()
     var uploadAborted = false
     var uploadFailure: FileError? = null
 
@@ -120,24 +121,14 @@ class FileExplorerStateTest {
       return FileChunk(slice, offset, chunkSource.size.toLong(), offset + slice.size >= chunkSource.size)
     }
 
-    override suspend fun uploadChunk(
-      root: String,
-      kind: FilesRootKind,
-      parent: String,
-      name: String,
-      uploadId: String,
-      offset: Long,
-      bytes: ByteArray,
-      final: Boolean,
-      abort: Boolean,
-    ): Long {
-      if (abort) {
+    override suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart): Long {
+      if (part.abort) {
         uploadAborted = true
         return 0
       }
       uploadFailure?.let { throw it }
-      uploaded += bytes
-      return offset + bytes.size
+      uploaded += part.bytes
+      return part.offset + part.bytes.size
     }
   }
 
@@ -426,17 +417,7 @@ class FileExplorerStateTest {
 
     override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long) = error("unused")
 
-    override suspend fun uploadChunk(
-      root: String,
-      kind: FilesRootKind,
-      parent: String,
-      name: String,
-      uploadId: String,
-      offset: Long,
-      bytes: ByteArray,
-      final: Boolean,
-      abort: Boolean,
-    ) = error("unused")
+    override suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart) = error("unused")
   }
 
   @Test
@@ -486,17 +467,7 @@ class FileExplorerStateTest {
 
     override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long) = error("unused")
 
-    override suspend fun uploadChunk(
-      root: String,
-      kind: FilesRootKind,
-      parent: String,
-      name: String,
-      uploadId: String,
-      offset: Long,
-      bytes: ByteArray,
-      final: Boolean,
-      abort: Boolean,
-    ) = error("unused")
+    override suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart) = error("unused")
   }
 
   @Test

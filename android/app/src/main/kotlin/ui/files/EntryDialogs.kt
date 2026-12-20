@@ -44,7 +44,7 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
       ),
     ) {
       onDismiss()
-      actions.onNewFolderHere(entry)
+      actions.createHere.onNewFolderHere(entry)
     }
     EntryMenuItem(
       label = stringResource(
@@ -52,7 +52,7 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
       ),
     ) {
       onDismiss()
-      actions.onNewFileHere(entry)
+      actions.createHere.onNewFileHere(entry)
     }
     EntryMenuItem(label = stringResource(R.string.files_rename)) {
       onDismiss()

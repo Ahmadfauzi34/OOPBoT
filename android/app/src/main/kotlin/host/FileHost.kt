@@ -99,23 +99,24 @@ internal interface WorkspaceFolders {
   /** The chunk of the file at [path] from [offset], for download/share/open out of the root. */
   suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long): FileChunk
 
-  /**
-   * One sequential chunk of an upload of [name] into folder [parent], under client-chosen [uploadId]:
-   * [offset] must be what the engine already holds, [final] renames it into place refusing overwrite,
-   * [abort] drops it. Returns the bytes the engine holds. Uploads are bounded at [UPLOAD_LIMIT_BYTES].
-   */
-  suspend fun uploadChunk(
-    root: String,
-    kind: FilesRootKind,
-    parent: String,
-    name: String,
-    uploadId: String,
-    offset: Long,
-    bytes: ByteArray,
-    final: Boolean,
-    abort: Boolean = false,
-  ): Long
+  /** One sequential [UploadPart] of an upload; returns the bytes the engine holds. */
+  suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart): Long
 }
+
+/**
+ * One chunk of an upload of [name] into folder [parent], under client-chosen [uploadId]: [offset] must
+ * be what the engine already holds, [final] renames it into place refusing overwrite, [abort] drops it.
+ * Uploads are bounded at [UPLOAD_LIMIT_BYTES].
+ */
+internal class UploadPart(
+  val parent: String,
+  val name: String,
+  val uploadId: String,
+  val offset: Long,
+  val bytes: ByteArray,
+  val final: Boolean,
+  val abort: Boolean = false,
+)
 
 /** The upload bound, decided before tahap 4 (grill condition 7): 32 MiB, in [CHUNK_BYTES] chunks. */
 internal const val UPLOAD_LIMIT_BYTES = 32L * 1024 * 1024
@@ -248,25 +249,15 @@ internal class FileHost(
     )
   }
 
-  override suspend fun uploadChunk(
-    root: String,
-    kind: FilesRootKind,
-    parent: String,
-    name: String,
-    uploadId: String,
-    offset: Long,
-    bytes: ByteArray,
-    final: Boolean,
-    abort: Boolean,
-  ): Long {
+  override suspend fun uploadChunk(root: String, kind: FilesRootKind, part: UploadPart): Long {
     val message = message(UPLOAD_CHUNK, root, kind)
-      .put("path", parent)
-      .put("name", name)
-      .put("uploadId", uploadId)
-      .put("offset", offset)
-      .put("content", Base64.getEncoder().encodeToString(bytes))
-      .put("final", final)
-      .put("abort", abort)
+      .put("path", part.parent)
+      .put("name", part.name)
+      .put("uploadId", part.uploadId)
+      .put("offset", part.offset)
+      .put("content", Base64.getEncoder().encodeToString(part.bytes))
+      .put("final", part.final)
+      .put("abort", part.abort)
     return request(message, listTimeout(root, kind)).optLong("received")
   }
 

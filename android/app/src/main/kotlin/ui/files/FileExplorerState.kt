@@ -17,13 +17,11 @@ import app.oopbot.core.model.ExplorerSort
 import app.oopbot.data.ExplorerCache
 import app.oopbot.data.FileTreeSnapshot
 import app.oopbot.host.BatchResult
-import app.oopbot.host.CHUNK_BYTES
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FileError
 import app.oopbot.host.FilesRootKind
 import app.oopbot.host.GitCommit
 import app.oopbot.host.HostRejected
-import app.oopbot.host.UPLOAD_LIMIT_BYTES
 import app.oopbot.host.WorkspaceFolders
 import app.oopbot.ui.components.SnackbarStackState
 import app.oopbot.ui.git.ChangesPane
@@ -46,10 +44,12 @@ internal class TreePersistence(val cache: ExplorerCache, val scope: CoroutineSco
 /** The file the explorer highlights: its [path] in the tree of root [kind]. */
 internal class ExplorerSelection(val path: String?, val kind: FilesRootKind = FilesRootKind.Workspace)
 
+/** Creating a folder or file in an entry's folder, from its context menu. */
+internal class CreateHereActions(val onNewFolderHere: (FileEntry) -> Unit, val onNewFileHere: (FileEntry) -> Unit)
+
 /** What an entry's context menu asks for, and the full path its properties and copy-path show. */
 internal class EntryActions(
-  val onNewFolderHere: (FileEntry) -> Unit,
-  val onNewFileHere: (FileEntry) -> Unit,
+  val createHere: CreateHereActions,
   val onRename: (entry: FileEntry, name: String) -> Unit,
   val onCopyPath: (FileEntry) -> Unit,
   val fullPath: (FileEntry) -> String,
@@ -110,8 +110,10 @@ internal fun treeActions(
     onToggle = { folder -> scope.launch { report(state.toggle(folder)) } },
     onOpenFile = onOpenFile,
     entry = EntryActions(
-      onNewFolderHere = { entry -> createHere(entry, folder = true) },
-      onNewFileHere = { entry -> createHere(entry, folder = false) },
+      createHere = CreateHereActions(
+        onNewFolderHere = { entry -> createHere(entry, folder = true) },
+        onNewFileHere = { entry -> createHere(entry, folder = false) },
+      ),
       onRename = { entry, name -> scope.launch { report(state.rename(entry, name)) } },
       onCopyPath = { entry -> copyToClipboard(context, entry.name, fullPath(state, names, entry)) },
       fullPath = { entry -> fullPath(state, names, entry) },
@@ -275,7 +277,7 @@ internal class ExplorerTrees(private val files: WorkspaceFolders, private val pe
 @Stable
 internal class FileExplorerState(
   val root: String,
-  private val files: WorkspaceFolders,
+  internal val files: WorkspaceFolders,
   val kind: FilesRootKind = FilesRootKind.Workspace,
   initiallyExpanded: Set<String> = emptySet(),
   savedAnchor: ScrollAnchor? = null,
@@ -284,7 +286,6 @@ internal class FileExplorerState(
   var directories by mutableStateOf(emptyMap<String, List<FileEntry>>())
     private set
   var expanded by mutableStateOf(initiallyExpanded)
-    private set
   var loading by mutableStateOf(emptySet<String>())
     private set
 
@@ -562,77 +563,6 @@ internal class FileExplorerState(
     return settle(failed) ?: failuresOf(results)
   }
 
-  /**
-   * Streams [entry] out of the root chunk by chunk into [write] (a SAF document or a cache file the
-   * caller owns), reporting bytes done of the file's size; returns why it couldn't. Cancellation
-   * propagates, so the caller's cancel button stops between chunks.
-   */
-  suspend fun download(
-    entry: FileEntry,
-    write: (ByteArray) -> Unit,
-    onProgress: (done: Long, total: Long) -> Unit = { _, _ -> },
-  ): String? {
-    var offset = 0L
-    while (true) {
-      var chunk: app.oopbot.host.FileChunk? = null
-      val failed = attempt { chunk = files.readChunk(root, kind, entry.path, offset) }
-      if (failed != null) return settle(failed)
-      val landed = chunk ?: return null
-      if (landed.bytes.isNotEmpty()) write(landed.bytes)
-      offset += landed.bytes.size
-      onProgress(offset, landed.size)
-      if (landed.eof) return null
-      if (landed.bytes.isEmpty()) return settle(Failure("The file stopped arriving.", code = null))
-    }
-  }
-
-  /**
-   * Uploads [name] into [parent] from [read], which hands over the next chunk (at most [CHUNK_BYTES])
-   * or null at the end; [total] is the source's size when known, refused past [UPLOAD_LIMIT_BYTES]
-   * before a byte moves. The engine renames into place on the final chunk, refusing overwrite; any
-   * failure or cancellation aborts the engine-side temp. Returns why it couldn't.
-   */
-  suspend fun upload(
-    parent: String,
-    name: String,
-    total: Long,
-    read: () -> ByteArray?,
-    onProgress: (done: Long, total: Long) -> Unit = { _, _ -> },
-  ): String? {
-    if (total > UPLOAD_LIMIT_BYTES) {
-      return "Uploads are limited to 32 MiB."
-    }
-    val uploadId = "u${System.currentTimeMillis()}-${(0..999999).random()}"
-    var offset = 0L
-    try {
-      while (true) {
-        val bytes = read()
-        val final = bytes == null || bytes.size < CHUNK_BYTES
-        val chunk = bytes ?: ByteArray(0)
-        val failed = attempt {
-          files.uploadChunk(root, kind, parent, name, uploadId, offset, chunk, final)
-        }
-        if (failed != null) {
-          abortUpload(parent, name, uploadId)
-          return settle(failed)
-        }
-        offset += chunk.size
-        onProgress(offset, total)
-        if (final) break
-      }
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-      abortUpload(parent, name, uploadId)
-      throw cancelled
-    }
-    if (parent != ROOT_FOLDER) expanded += parent
-    refresh()
-    return null
-  }
-
-  private suspend fun abortUpload(parent: String, name: String, uploadId: String) {
-    attempt { files.uploadChunk(root, kind, parent, name, uploadId, 0, ByteArray(0), final = false, abort = true) }
-  }
-
   private fun remapPaths(old: String, new: String) {
     fun remap(path: String) = when {
       path == old -> new
@@ -643,7 +573,7 @@ internal class FileExplorerState(
     directories = directories.entries.associate { (path, entries) -> remap(path) to entries }
   }
 
-  private fun settle(failed: Failure?): String? {
+  internal fun settle(failed: Failure?): String? {
     if (failed == null) {
       persistSnapshot()
       return null
@@ -718,7 +648,7 @@ internal class FileExplorerState(
     runner.launch(Dispatchers.IO) { store.saveFiles(cacheKey, snapshot) }
   }
 
-  private suspend fun attempt(block: suspend () -> Unit): Failure? = try {
+  internal suspend fun attempt(block: suspend () -> Unit): Failure? = try {
     block()
     null
   } catch (error: HostRejected) {
@@ -731,7 +661,7 @@ internal class FileExplorerState(
 
   /** Why a request failed: the host's message, and its machine code — a `remote_*` code when the connection to a
    * remote workspace's host is gone, one of the files host's codes (`files_gone`, ...) when a folder is at fault. */
-  private class Failure(val message: String, val code: String?)
+  internal class Failure(val message: String, val code: String?)
 
   private companion object {
     const val AUTO_REFRESH_COOLDOWN_MS = 3_000L
