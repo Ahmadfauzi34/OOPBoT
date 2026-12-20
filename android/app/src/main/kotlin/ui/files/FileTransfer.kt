@@ -231,13 +231,20 @@ internal fun rememberFileTransfer(
   return transfer to actions
 }
 
+/** [progress] as a person reads it: name, percent, and sizes — a bare bar says nothing about speed. */
+internal fun transferProgressLabel(progress: TransferProgress): String {
+  if (progress.total <= 0) return "${progress.name} — ${formatSize(progress.done)}"
+  val percent = (progress.done * 100 / progress.total).coerceIn(0, 100)
+  return "${progress.name} — $percent% (${formatSize(progress.done)} of ${formatSize(progress.total)})"
+}
+
 /** The running transfer's progress bar with cancel, while one runs. */
 @Composable
 internal fun TransferBar(transfer: FileTransfer) {
   val progress = transfer.progress ?: return
   Column(modifier = Modifier.fillMaxWidth().padding(horizontal = OopbotTokens.Spacing.s12)) {
     BarRow {
-      BarText(progress.name)
+      BarText(transferProgressLabel(progress))
       BarAction(stringResource(R.string.files_cancel)) { transfer.cancel() }
     }
     if (progress.total > 0) {

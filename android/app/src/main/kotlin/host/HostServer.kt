@@ -54,6 +54,9 @@ internal class HostServer(private val scope: CoroutineScope) : AutoCloseable {
   }
 
   private fun accept(socket: Socket) {
+    // Sequential chunk request/response stalls on Nagle + delayed ACK;
+    // loopback has no bandwidth to protect, so send immediately.
+    socket.tcpNoDelay = true
     val reader = LineReader(socket.getInputStream())
     val firstLine = try {
       socket.soTimeout = HELLO_TIMEOUT_MILLIS

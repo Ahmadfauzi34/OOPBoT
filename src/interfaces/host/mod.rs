@@ -99,6 +99,10 @@ pub async fn run_host_mode(mode: &str, port: u16) -> Result<(), BoxError> {
 
     // 2. Hubungkan ke HostServer Android di 127.0.0.1:<port>
     let stream = TcpStream::connect(("127.0.0.1", port))?;
+    // Sequential chunk request/response (file transfer) stalls on Nagle +
+    // delayed ACK: each small request waits for the previous response's ACK.
+    // Loopback has no bandwidth to protect, so send immediately.
+    let _ = stream.set_nodelay(true);
     let write_stream = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
     let mut writer = BufWriter::new(write_stream);
