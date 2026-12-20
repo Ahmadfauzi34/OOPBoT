@@ -187,7 +187,7 @@ private fun EntryRow(
   var menuOpen by remember { mutableStateOf(false) }
   val onClick = {
     when {
-      checked != null -> actions.entry.onSelect(entry)
+      checked != null -> actions.entry.batch.onSelect(entry)
       entry.isDirectory -> actions.onToggle(entry)
       else -> actions.onOpenFile(entry.path)
     }

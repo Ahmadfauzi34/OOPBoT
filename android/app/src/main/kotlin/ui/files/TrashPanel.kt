@@ -89,19 +89,45 @@ internal fun TrashPanel(state: FileExplorerState, report: (String?) -> Unit, onD
       }
     }
   }
+  TrashConfirmations(
+    confirmingPurge = confirmingPurge,
+    confirmingEmpty = confirmingEmpty,
+    onDismissPurge = { confirmingPurge = null },
+    onDismissEmpty = { confirmingEmpty = false },
+    onPurge = { entry ->
+      confirmingPurge = null
+      scope.launch {
+        report(state.purgeTrash(listOf(entry.id), all = false))
+        reload()
+      }
+    },
+    onEmpty = {
+      confirmingEmpty = false
+      scope.launch {
+        report(state.purgeTrash(emptyList(), all = true))
+        reload()
+      }
+    },
+  )
+}
+
+/** The permanent-delete confirmations of the trash panel: one entry, or emptying it all. */
+@Composable
+private fun TrashConfirmations(
+  confirmingPurge: TrashEntry?,
+  confirmingEmpty: Boolean,
+  onDismissPurge: () -> Unit,
+  onDismissEmpty: () -> Unit,
+  onPurge: (TrashEntry) -> Unit,
+  onEmpty: () -> Unit,
+) {
   confirmingPurge?.let { entry ->
     ConfirmDialog(
       title = stringResource(R.string.files_delete_permanently),
       body = stringResource(R.string.files_delete_permanently_note, entry.name),
       confirmLabel = stringResource(R.string.files_delete_permanently),
-      onDismiss = { confirmingPurge = null },
-      onConfirm = {
-        confirmingPurge = null
-        scope.launch {
-          report(state.purgeTrash(listOf(entry.id), all = false))
-          reload()
-        }
-      },
+      onDismiss = onDismissPurge,
+      onConfirm = { onPurge(entry) },
     )
   }
   if (confirmingEmpty) {
@@ -109,14 +135,8 @@ internal fun TrashPanel(state: FileExplorerState, report: (String?) -> Unit, onD
       title = stringResource(R.string.files_trash_empty),
       body = stringResource(R.string.files_trash_empty_confirm),
       confirmLabel = stringResource(R.string.files_trash_empty),
-      onDismiss = { confirmingEmpty = false },
-      onConfirm = {
-        confirmingEmpty = false
-        scope.launch {
-          report(state.purgeTrash(emptyList(), all = true))
-          reload()
-        }
-      },
+      onDismiss = onDismissEmpty,
+      onConfirm = onEmpty,
     )
   }
 }

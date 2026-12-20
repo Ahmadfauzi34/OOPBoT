@@ -62,32 +62,7 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
       onDismiss()
       actions.onCopyPath(entry)
     }
-    if (actions.canPaste) {
-      EntryMenuItem(
-        label = stringResource(
-          if (entry.isDirectory) R.string.files_paste_here else R.string.files_paste,
-        ),
-      ) {
-        onDismiss()
-        actions.onPasteHere(entry)
-      }
-    }
-    EntryMenuItem(label = stringResource(R.string.files_select)) {
-      onDismiss()
-      actions.onSelect(entry)
-    }
-    EntryMenuItem(label = stringResource(R.string.files_cut)) {
-      onDismiss()
-      actions.onCut(entry)
-    }
-    EntryMenuItem(label = stringResource(R.string.files_copy)) {
-      onDismiss()
-      actions.onCopy(entry)
-    }
-    EntryMenuItem(label = stringResource(R.string.files_move_to_trash)) {
-      onDismiss()
-      confirmingTrash = true
-    }
+    BatchMenuItems(entry, actions.batch, onDismiss) { confirmingTrash = true }
     EntryMenuItem(label = stringResource(R.string.files_properties)) {
       onDismiss()
       showingProperties = true
@@ -114,12 +89,43 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
       onDismiss = { confirmingTrash = false },
       onConfirm = {
         confirmingTrash = false
-        actions.onTrash(entry)
+        actions.batch.onTrash(entry)
       },
     )
   }
   if (showingProperties) {
     PropertiesDialog(entry, actions.fullPath(entry)) { showingProperties = false }
+  }
+}
+
+/** The batch items of [entry]'s menu: paste, select, cut, copy, move to trash (confirmed by the caller). */
+@Composable
+private fun BatchMenuItems(entry: FileEntry, batch: BatchActions, onDismiss: () -> Unit, onTrash: () -> Unit) {
+  if (batch.canPaste) {
+    EntryMenuItem(
+      label = stringResource(
+        if (entry.isDirectory) R.string.files_paste_here else R.string.files_paste,
+      ),
+    ) {
+      onDismiss()
+      batch.onPasteHere(entry)
+    }
+  }
+  EntryMenuItem(label = stringResource(R.string.files_select)) {
+    onDismiss()
+    batch.onSelect(entry)
+  }
+  EntryMenuItem(label = stringResource(R.string.files_cut)) {
+    onDismiss()
+    batch.onCut(entry)
+  }
+  EntryMenuItem(label = stringResource(R.string.files_copy)) {
+    onDismiss()
+    batch.onCopy(entry)
+  }
+  EntryMenuItem(label = stringResource(R.string.files_move_to_trash)) {
+    onDismiss()
+    onTrash()
   }
 }
 

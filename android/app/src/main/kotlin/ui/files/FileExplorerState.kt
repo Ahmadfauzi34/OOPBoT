@@ -52,6 +52,11 @@ internal class EntryActions(
   val onRename: (entry: FileEntry, name: String) -> Unit,
   val onCopyPath: (FileEntry) -> Unit,
   val fullPath: (FileEntry) -> String,
+  val batch: BatchActions = BatchActions(),
+)
+
+/** The batch actions on one entry: select it, cut/copy it, trash it, paste into it. */
+internal class BatchActions(
   val onSelect: (FileEntry) -> Unit = {},
   val onCut: (FileEntry) -> Unit = {},
   val onCopy: (FileEntry) -> Unit = {},
@@ -99,12 +104,14 @@ internal fun treeActions(
       onRename = { entry, name -> scope.launch { report(state.rename(entry, name)) } },
       onCopyPath = { entry -> copyToClipboard(context, entry.name, fullPath(state, names, entry)) },
       fullPath = { entry -> fullPath(state, names, entry) },
-      onSelect = { entry -> state.toggleChecked(entry.path) },
-      onCut = { entry -> state.clipboard = Clipboard(listOf(entry.path), copy = false) },
-      onCopy = { entry -> state.clipboard = Clipboard(listOf(entry.path), copy = true) },
-      onTrash = { entry -> scope.launch { report(state.trash(listOf(entry.path))) } },
-      onPasteHere = { entry -> scope.launch { report(state.paste(newFolderParent(entry))) } },
-      canPaste = state.clipboard != null,
+      batch = BatchActions(
+        onSelect = { entry -> state.toggleChecked(entry.path) },
+        onCut = { entry -> state.clipboard = Clipboard(listOf(entry.path), copy = false) },
+        onCopy = { entry -> state.clipboard = Clipboard(listOf(entry.path), copy = true) },
+        onTrash = { entry -> scope.launch { report(state.trash(listOf(entry.path))) } },
+        onPasteHere = { entry -> scope.launch { report(state.paste(newFolderParent(entry))) } },
+        canPaste = state.clipboard != null,
+      ),
     ),
     create = CreateActions(
       onCreateFolder = { parent, name -> scope.launch { report(state.createFolder(parent, name)) } },
