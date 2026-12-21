@@ -3,6 +3,7 @@ name = "oopbot"
 version = "0.5.35"
 edition = "2021"
 description = "Hybrid Rust agent harness (Termux CLI/RPC binary + Android cdylib .so)"
+license = "MIT"
 
 [lib]
 name = "oopbot"

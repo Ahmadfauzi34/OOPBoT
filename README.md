@@ -127,3 +127,9 @@ pnpm --dir android/host test
 ./android/gradlew -p android ktlintCheck detekt testDebugUnitTest
 ```
 
+
+---
+
+## Lisensi
+
+OOPBoT dilisensikan di bawah [MIT License](LICENSE). Komponen pihak ketiga tetap berada di bawah lisensi masing-masing — lihat [`android/LICENSE`](android/LICENSE) dan [`android/app/src/main/assets/licenses/`](android/app/src/main/assets/licenses/).

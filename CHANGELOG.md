@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **MIT license:** the repository now carries a root `LICENSE` (MIT, Copyright (c) 2026 Ahmadfauzi34), with matching `license = "MIT"` metadata in `Cargo.toml` and `android/host/package.json`; third-party components keep their own licenses (`android/LICENSE`, `android/app/src/main/assets/licenses/`).
+
 ## [0.5.35] - 2026-12-21
 
 ### Fixed
