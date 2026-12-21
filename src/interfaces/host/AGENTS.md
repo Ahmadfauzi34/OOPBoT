@@ -10,7 +10,7 @@ Implements the zero-Node.js native TCP host bridge (`oopbot host <mode> <port>`)
 - **Git Inspection:** `src/interfaces/host/git.rs` (`parse_git_diff`, `sha256_hex`, `handle_git_mode`).
 - **Interactive PTY/Shell Terminal:** `src/interfaces/host/terminal.rs`.
 - **Utility Sub-Handlers:** `src/interfaces/host/providers.rs`, `src/interfaces/host/sessions.rs`, `src/interfaces/host/remote.rs`, `src/interfaces/host/backups.rs`, `src/interfaces/host/ensure.rs`.
-- **Tests:** `src/interfaces/host/tests.rs` and binary wire test `tests/host_binary_wire.rs`.
+- **Tests:** `src/interfaces/host/tests.rs` (files-family tests in `src/interfaces/host/tests/files.rs`) and binary wire test `tests/host_binary_wire.rs`.
 
 ## Local Contracts
 - **TCP Handshake & Auth Token:** `OOPBOT_TOKEN` MUST be validated from env or first stdin line before opening `127.0.0.1:<port>` and immediately sent in `oopbot_hello` (`protocol: 1`, `oopbotVersion: CARGO_PKG_VERSION`).
