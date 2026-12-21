@@ -797,6 +797,26 @@ class FileExplorerStateTest {
   }
 
   @Test
+  fun aNewTransferShowsItsFirstProgressEvenInsideTheLastOnesThrottleWindow() {
+    val transfer = runBlocking { FileTransfer(FileExplorerState("/work", Folders(workspace)), this) {} }
+    var now = 1_000L
+    transfer.progressClock = { now }
+    transfer.showProgress("a.bin", 50, 100)
+    assertEquals(50L, transfer.progress?.done)
+    now += 10
+    transfer.showProgress("a.bin", 60, 100)
+    assertEquals(50L, transfer.progress?.done)
+    transfer.clearProgress()
+    assertNull(transfer.progress)
+    // Still inside the old window: without the reset this first update of
+    // the next transfer would be throttled away.
+    now += 10
+    transfer.showProgress("b.bin", 10, 100)
+    assertEquals("b.bin", transfer.progress?.name)
+    assertEquals(10L, transfer.progress?.done)
+  }
+
+  @Test
   fun aDiscardedShareCopyLeavesNothingBehind() {
     val cache = createTempDirectory().toFile()
     try {

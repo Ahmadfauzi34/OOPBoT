@@ -87,7 +87,7 @@ internal class FileTransfer(private val state: FileExplorerState, scope: Corouti
         discardShareCache(file)
         throw cancelled
       } finally {
-        progress = null
+        clearProgress()
       }
       if (failed != null) {
         discardShareCache(file)
@@ -132,7 +132,7 @@ internal class FileTransfer(private val state: FileExplorerState, scope: Corouti
           }
         }
       } finally {
-        progress = null
+        clearProgress()
       }
       report(failed)
     }
@@ -166,20 +166,34 @@ internal class FileTransfer(private val state: FileExplorerState, scope: Corouti
           }
         }
       } finally {
-        progress = null
+        clearProgress()
       }
       report(failed)
     }
   }
 
-  private var progressShownAt = 0L
+  private var progressShownAt: Long? = null
+
+  /** Clock seam so the throttle window is testable without sleeping. */
+  internal var progressClock: () -> Long = System::currentTimeMillis
 
   /** Progress at most every 100 ms (and always at 100%): chunks land far faster than eyes. */
-  private fun showProgress(name: String, done: Long, total: Long) {
-    val now = System.currentTimeMillis()
-    if (done < total && now - progressShownAt < 100) return
+  internal fun showProgress(name: String, done: Long, total: Long) {
+    val now = progressClock()
+    val shownAt = progressShownAt
+    if (done < total && shownAt != null && now - shownAt < 100) return
     progressShownAt = now
     progress = TransferProgress(name, done, total)
+  }
+
+  /**
+   * Ends the running transfer's progress: the throttle timestamp resets with
+   * it, so the next transfer's first update is never swallowed by the last
+   * one's 100 ms window when it starts (or finishes) fast.
+   */
+  internal fun clearProgress() {
+    progress = null
+    progressShownAt = null
   }
 
   private fun documentNameSize(context: Context, uri: Uri): Pair<String, Long> {
