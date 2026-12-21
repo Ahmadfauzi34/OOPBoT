@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Upload finalization hang:** an upload raced to 100% and then hung forever, the file never landing — `InputStream.readNBytes` answers EOF with an empty array, never null, so the one-chunk lookahead that marks the final chunk waited for a null that never came and sent empty non-final chunks at 100% indefinitely. An empty read now reads as the end, in the SAF adapter and in the upload loop itself.
+
 ## [0.5.34] - 2026-12-21
 
 ### Fixed

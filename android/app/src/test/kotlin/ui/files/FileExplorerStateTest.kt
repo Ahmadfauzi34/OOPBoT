@@ -120,11 +120,15 @@ class FileExplorerStateTest {
 
     var chunkSource = ByteArray(0)
     val uploaded = mutableListOf<ByteArray>()
+    val uploadFinals = mutableListOf<Boolean>()
     var uploadAborted = false
     var uploadFailure: FileError? = null
 
     /** When set, a non-abort chunk waits here; the abort yields first, as a real request suspends. */
     var uploadGate: CompletableDeferred<Unit>? = null
+
+    /** When set, only the final chunk waits here: the bar already reads 100%. */
+    var uploadFinalGate: CompletableDeferred<Unit>? = null
 
     override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long): FileChunk {
       val slice = chunkSource.drop(offset.toInt()).take(4).toByteArray()
@@ -138,8 +142,10 @@ class FileExplorerStateTest {
         return 0
       }
       uploadGate?.await()
+      if (part.final) uploadFinalGate?.await()
       uploadFailure?.let { throw it }
       uploaded += part.bytes
+      uploadFinals += part.final
       return part.offset + part.bytes.size
     }
 
@@ -671,6 +677,7 @@ class FileExplorerStateTest {
     val failed = runBlocking { state.upload("docs", "up.txt", 5, read = { chunks.removeFirstOrNull() }) }
     assertNull(failed)
     assertEquals("abcde", folders.uploaded.fold("") { acc, bytes -> acc + String(bytes) })
+    assertEquals(listOf(false, true), folders.uploadFinals)
 
     val oversize = runBlocking {
       state.upload("docs", "huge.bin", 33L * 1024 * 1024, read = { "x".toByteArray() })
@@ -699,6 +706,48 @@ class FileExplorerStateTest {
       uploading.cancelAndJoin()
     }
     assertTrue(folders.uploadAborted)
+  }
+
+  @Test
+  fun uploadEndsWhenReadAnswersEofWithAnEmptyChunk() {
+    // The device hang: InputStream.readNBytes answers EOF with an empty array,
+    // never null, so a lookahead waiting for null sent empty non-final chunks
+    // at 100% forever and the file never landed. Empty must read as the end.
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders)
+    val chunks = ArrayDeque(listOf("abc".toByteArray(), "de".toByteArray()))
+    val failed = runBlocking {
+      state.upload("docs", "up.txt", 5, read = { chunks.removeFirstOrNull() ?: ByteArray(0) })
+    }
+    assertNull(failed)
+    assertEquals("abcde", folders.uploaded.fold("") { acc, bytes -> acc + String(bytes) })
+    assertEquals(listOf(false, true), folders.uploadFinals)
+
+    // An empty source is one empty final chunk, not an endless wait either.
+    val empty = Folders(workspace)
+    val emptyFailed = runBlocking {
+      FileExplorerState("/work", empty).upload("docs", "empty.txt", 0, read = { ByteArray(0) })
+    }
+    assertNull(emptyFailed)
+    assertEquals(listOf(true), empty.uploadFinals)
+    assertEquals(0, empty.uploaded.single().size)
+  }
+
+  @Test
+  fun cancellingWhileTheFinalChunkWaitsStillAbortsTheEngineTemp() {
+    val folders = Folders(workspace)
+    folders.uploadFinalGate = CompletableDeferred()
+    val state = FileExplorerState("/work", folders)
+    val chunks = ArrayDeque(listOf("abc".toByteArray()))
+    runBlocking {
+      val uploading = launch {
+        state.upload("docs", "up.txt", 3, read = { chunks.removeFirstOrNull() ?: ByteArray(0) })
+      }
+      repeat(10) { yield() }
+      uploading.cancelAndJoin()
+    }
+    assertTrue(folders.uploadAborted)
+    assertTrue(folders.uploadFinals.isEmpty())
   }
 
   @Test

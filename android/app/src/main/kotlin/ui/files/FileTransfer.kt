@@ -138,7 +138,10 @@ internal class FileTransfer(
             "Couldn't open that document."
           } else {
             input.use { stream ->
-              state.upload(parent, name, size, read = { stream.readNBytes(CHUNK_READ) }) { done, total ->
+              // readNBytes answers EOF with an empty array, not null; say so in the
+              // upload contract's own terms (null at the end).
+              val read = { stream.readNBytes(CHUNK_READ).takeIf { it.isNotEmpty() } }
+              state.upload(parent, name, size, read = read) { done, total ->
                 progress = TransferProgress(name, done, total)
               }
             }
