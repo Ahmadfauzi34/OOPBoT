@@ -52,6 +52,44 @@ async fn shell_timeout() {
     assert!(err.contains("timeout"));
 }
 
+#[tokio::test]
+async fn shell_timeout_keeps_partial_output_and_teaches() {
+    let err = RunShell
+        .execute(&json!({
+            "command": "echo sebelum-timeout; echo galat-parsial >&2; sleep 5",
+            "timeout_secs": 1
+        }))
+        .await
+        .unwrap_err();
+    assert!(err.contains("sebelum-timeout"), "stdout parsial hilang: {err}");
+    assert!(err.contains("galat-parsial"), "stderr parsial hilang: {err}");
+    assert!(err.contains("timeout_secs"), "tanpa petunjuk timeout: {err}");
+    assert!(
+        err.contains("background_start"),
+        "tanpa petunjuk background: {err}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shell_timeout_kills_grandchildren() {
+    let marker = std::env::temp_dir().join(format!("oopbot-orphan-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let err = RunShell
+        .execute(&json!({
+            "command": format!("(sleep 2; touch '{}') & sleep 5", marker.display()),
+            "timeout_secs": 1
+        }))
+        .await
+        .unwrap_err();
+    assert!(err.contains("timeout"));
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    assert!(
+        !marker.exists(),
+        "cucu proses yatim tetap jalan sesudah timeout"
+    );
+}
+
 #[test]
 fn test_is_dangerous_shell_command_safe_cases() {
     let safe_cmds = [
