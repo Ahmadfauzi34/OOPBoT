@@ -1,4 +1,5 @@
-//! Transfer family: move/copy within one root.
+//! Transfer family: move/copy within one root — not Android↔host transfer
+//! (that is the chunk family); named for the in-root move it performs.
 
 use super::common::{
     canonical_root, copy_recursive, effective_path, entry_name, lexical_entry, move_noreplace,

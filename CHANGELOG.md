@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Upload finalization hang:** an upload raced to 100% and then hung forever, the file never landing — `InputStream.readNBytes` answers EOF with an empty array, never null, so the one-chunk lookahead that marks the final chunk waited for a null that never came and sent empty non-final chunks at 100% indefinitely. An empty read now reads as the end, in the SAF adapter and in the upload loop itself. Follow-up from external review: the chunk reader no longer uses `readNBytes` (API 33+, minSdk 29 — it would have crashed older devices), the engine refuses empty non-final chunks so an old client can't ack-loop, share copies are dropped on failure/cancel instead of waiting for the sweep, a second transfer tap now says why nothing happened, and upload names are sanitized before they land. The progress throttle also resets when a transfer ends, so a fast next transfer never loses its first update to the previous one's window.
+
 ## [0.5.34] - 2026-12-21
 
 ### Fixed
