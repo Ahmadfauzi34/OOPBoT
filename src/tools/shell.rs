@@ -107,6 +107,47 @@ pub fn resolve_command_shell() -> String {
     )
 }
 
+/// Kuras satu pipa ke buffer bersama; simpan sampai 2× batas tampil,
+/// sisanya dibuang tapi tetap dikuras agar proses tak macet di pipa penuh.
+async fn drain_pipe<R>(mut pipe: R, buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+    let mut chunk = [0u8; 8192];
+    loop {
+        match pipe.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if let Ok(mut guard) = buf.lock() {
+                    let room = (MAX_OUTPUT_BYTES * 2).saturating_sub(guard.len());
+                    guard.extend_from_slice(&chunk[..n.min(room)]);
+                }
+            }
+        }
+    }
+}
+
+fn take_buffer(buf: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>) -> String {
+    let bytes = buf.lock().map(|g| g.clone()).unwrap_or_default();
+    truncate(&String::from_utf8_lossy(&bytes), MAX_OUTPUT_BYTES)
+}
+
+/// Bunuh seluruh process group anak (unix); no-op di platform lain.
+fn kill_process_group(pid: Option<u32>) {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if let Some(pid) = pid {
+        if pid > 0 {
+            // SAFETY: killpg dengan pgid anak yang kita spawn sendiri.
+            unsafe {
+                libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let _ = pid;
+}
+
 pub struct RunShell;
 
 #[async_trait]
@@ -117,14 +158,16 @@ impl Tool for RunShell {
     fn description(&self) -> &'static str {
         "Execute a shell command (`bash -c`, falling back to `sh -c`) in the current working directory on Linux/Termux. \
          Standard Unix/Linux CLI utilities are available; on Termux, extra packages can be installed via `pkg install -y <name>`. \
-         Returns `exit_code`, `stdout`, and `stderr`."
+         Returns `exit_code`, `stdout`, and `stderr`. \
+         The default timeout is 60 seconds: for anything that may run longer (builds, tests, downloads, `sleep`), \
+         set `timeout_secs` explicitly (max 600) or use `background_start` for unbounded work."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
                 "command": { "type": "string", "description": "Shell command (bash) to execute." },
-                "timeout_secs": { "type": "integer", "description": "Execution timeout in seconds (default 60, max 600)." }
+                "timeout_secs": { "type": "integer", "description": "Execution timeout in seconds (default 60, max 600). Raise it for commands that may exceed a minute; use background_start beyond 600s or for unbounded work." }
             },
             "required": ["command"]
         })
@@ -145,24 +188,75 @@ impl Tool for RunShell {
         let timeout = args["timeout_secs"].as_u64().unwrap_or(60).clamp(1, 600);
         let shell = resolve_command_shell();
 
-        let child = tokio::process::Command::new(&shell)
-            .arg("-c")
+        let mut cmd = tokio::process::Command::new(&shell);
+        cmd.arg("-c")
             .arg(command)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        {
+            // Process group sendiri: timeout membunuh seluruh turunan,
+            // bukan hanya shell-nya (cucu yatim tak lanjut diam-diam).
+            cmd.process_group(0);
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("gagal menjalankan {}: {}", shell, e))?;
+        let pid = child.id();
 
-        match tokio::time::timeout(Duration::from_secs(timeout), child.wait_with_output()).await {
-            Err(_) => Err(format!("timeout setelah {} detik", timeout)),
+        // Baca kedua pipa konkuren ke buffer bersama supaya output parsial
+        // selamat saat timeout (wait_with_output membuangnya).
+        let stdout_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let stderr_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut readers = Vec::new();
+        if let Some(out) = child.stdout.take() {
+            readers.push(tokio::spawn(drain_pipe(out, stdout_buf.clone())));
+        }
+        if let Some(err) = child.stderr.take() {
+            readers.push(tokio::spawn(drain_pipe(err, stderr_buf.clone())));
+        }
+
+        match tokio::time::timeout(Duration::from_secs(timeout), child.wait()).await {
+            Err(_) => {
+                kill_process_group(pid);
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                for r in readers {
+                    let _ = tokio::time::timeout(Duration::from_millis(200), r).await;
+                }
+                let stdout = take_buffer(&stdout_buf);
+                let stderr = take_buffer(&stderr_buf);
+                Err(format!(
+                    "timeout setelah {} detik; proses dihentikan. \
+                     Naikkan `timeout_secs` (maks 600) untuk perintah yang memang lama, \
+                     atau pakai `background_start` untuk kerja tanpa batas.\n\
+                     stdout parsial:\n{}\nstderr parsial:\n{}",
+                    timeout,
+                    if stdout.is_empty() {
+                        "(kosong)"
+                    } else {
+                        &stdout
+                    },
+                    if stderr.is_empty() {
+                        "(kosong)"
+                    } else {
+                        &stderr
+                    },
+                ))
+            }
             Ok(Err(e)) => Err(format!("gagal menunggu proses: {}", e)),
-            Ok(Ok(out)) => Ok(json!({
-                "exit_code": out.status.code(),
-                "stdout": truncate(&String::from_utf8_lossy(&out.stdout), MAX_OUTPUT_BYTES),
-                "stderr": truncate(&String::from_utf8_lossy(&out.stderr), MAX_OUTPUT_BYTES),
-            })),
+            Ok(Ok(status)) => {
+                for r in readers {
+                    let _ = r.await;
+                }
+                Ok(json!({
+                    "exit_code": status.code(),
+                    "stdout": take_buffer(&stdout_buf),
+                    "stderr": take_buffer(&stderr_buf),
+                }))
+            }
         }
     }
 }
