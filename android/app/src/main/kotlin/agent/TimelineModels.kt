@@ -37,6 +37,8 @@ data class TimelineState(
    * or the run ends. `clear_queue` still returns them meanwhile, yet the engine delivers them anyway.
    */
   val queueInFlight: Boolean = false,
+  /** The connection to Termux dropped and has not come back yet; [items] ends with its banner while this holds. */
+  val connectionLost: Boolean = false,
 ) {
   /**
    * [items] as the stream shows them, with each run of two or more steps folded into [TimelineItem.Steps]. Built once,

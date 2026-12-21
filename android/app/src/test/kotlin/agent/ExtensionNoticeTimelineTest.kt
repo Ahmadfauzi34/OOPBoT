@@ -323,29 +323,36 @@ class ExtensionNoticeTimelineTest {
   }
 
   @Test
-  fun aNoticeOfOopbotsOwnIsSavedAndStaysThroughTheReconnectsReload() {
+  fun theConnectionLostBannerShowsOnlyWhileTheConnectionIsDown() {
     val history = JSONArray("""[{"role":"user","content":"go","timestamp":10}]""")
     timeline.seed(history)
-    timeline.addNotice(AppNotice.ConnectionLost, NoticeLevel.Warning)
-    val notice = SavedNotice(
-      NoticeLevel.Warning,
-      "",
-      after = 10,
-      afterRun = true,
-      AppNotice.ConnectionLost,
-      afterKey = "m0",
-    )
-    assertEquals(listOf(notice), saved.last())
+    val banner = ExtensionNotice("connection-lost", NoticeLevel.Warning, "", AppNotice.ConnectionLost)
 
+    timeline.setConnectionLost(true)
+    timeline.setConnectionLost(true)
+
+    assertEquals(listOf(User("m0", "go", emptyList(), 10), banner), items)
+    assertEquals(true, timeline.state.value.connectionLost)
+    assertEquals(emptyList<SavedNotice>(), timeline.savedNotices())
+
+    // The reconnect reloads the history while the banner is up; it stays until the connection is back.
     timeline.seed(history)
+    assertEquals(listOf(User("m0", "go", emptyList(), 10), banner), items)
 
-    assertEquals(
-      listOf(
-        User("m0", "go", emptyList(), 10),
-        ExtensionNotice("en0", NoticeLevel.Warning, "", AppNotice.ConnectionLost),
-      ),
-      items,
-    )
+    timeline.setConnectionLost(false)
+
+    assertEquals(listOf(User("m0", "go", emptyList(), 10)), items)
+    assertEquals(false, timeline.state.value.connectionLost)
+  }
+
+  @Test
+  fun aConnectionLostBannerSavedByAnOlderVersionIsNotRestored() {
+    val old = SavedNotice(NoticeLevel.Warning, "", after = 10, afterRun = true, AppNotice.ConnectionLost)
+    timeline.restoreNotices { listOf(old) }
+    timeline.seed(JSONArray("""[{"role":"user","content":"go","timestamp":10}]"""))
+
+    assertEquals(listOf(User("m0", "go", emptyList(), 10)), items)
+    assertEquals(emptyList<SavedNotice>(), timeline.savedNotices())
   }
 
   private fun apply(json: String) = timeline.apply(JSONObject(json))
