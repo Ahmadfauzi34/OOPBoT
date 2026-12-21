@@ -56,6 +56,7 @@ class ChatTimeline(
   private var retryNoticeKey: String? = null
   private var compactionNoticeKey: String? = null
   private var busy = false
+  private var connectionLost = false
 
   /** Between `compaction_start` and `compaction_end`; a manual compaction runs outside any agent run. */
   private var compacting = false
@@ -133,7 +134,9 @@ class ChatTimeline(
     synchronized(lock) {
       val unseeded = firstUnseeded ?: notices.size
       val arrived = notices.subList(unseeded, notices.size).toList()
-      val chosen = choose(notices.subList(0, unseeded).toList())
+      // A connection-lost banner saved by an older version is not history: it shows only while the connection is
+      // actually down (see [setConnectionLost]), so restoring it would pin it to the chat for good.
+      val chosen = choose(notices.subList(0, unseeded).toList()).filter { it.appNotice != AppNotice.ConnectionLost }
       notices.clear()
       notices += chosen
       notices += arrived
@@ -344,20 +347,15 @@ class ChatTimeline(
     }
   }
 
-  /** Adds a notice of OOPBoT's own, saved with the extensions' notices so it stays through the reload that follows. */
-  fun addNotice(notice: AppNotice, level: NoticeLevel) {
+  /**
+   * The connection to Termux dropped ([lost]) or came back. While it is down the stream ends with one
+   * connection-lost banner, however often the drop is reported; reconnecting takes it away again. It is state,
+   * not a saved notice, so it never stays in the chat once the connection is back.
+   */
+  fun setConnectionLost(lost: Boolean) {
     synchronized(lock) {
-      append(
-        SavedNotice(
-          level,
-          message = "",
-          after = lastMessageAt,
-          afterRun = runEnded,
-          appNotice = notice,
-          afterKey = lastMessageKey(),
-        ),
-      )
-      saveNotices()
+      if (connectionLost == lost) return
+      connectionLost = lost
       publish()
     }
   }
@@ -749,7 +747,12 @@ class ChatTimeline(
   private fun nextMessageKey(): String = "m${messageSeq++}"
 
   private fun publish() {
-    val snapshot = footer?.let { items + it } ?: items.toList()
+    val banner = if (connectionLost) {
+      listOf(ExtensionNotice(CONNECTION_LOST_KEY, NoticeLevel.Warning, "", AppNotice.ConnectionLost))
+    } else {
+      emptyList()
+    }
+    val snapshot = items + listOfNotNull(footer) + banner
     // A manual compaction runs outside any agent run, but it is work Stop can end and keep-alive must cover.
     mutableState.value = TimelineState(
       items = snapshot,
@@ -762,6 +765,7 @@ class ChatTimeline(
       model = model,
       thinkingLevel = thinkingLevel,
       queueInFlight = queueInFlight,
+      connectionLost = connectionLost,
     )
   }
 
@@ -870,6 +874,9 @@ private fun extensionMessage(message: JSONObject, key: String): TimelineItem.Ext
 
 /** The key prefix of an [ExtensionNotice], followed by the notice's index among the session's notices. */
 private const val NOTICE_KEY = "en"
+
+/** The key of the one connection-lost banner [ChatTimeline.setConnectionLost] shows while the connection is down. */
+private const val CONNECTION_LOST_KEY = "connection-lost"
 
 private fun assistantItems(message: JSONObject, prefix: String, settled: Boolean, timestamp: Long): List<TimelineItem> =
   buildList {

@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **Connection-lost banner is dynamic:** "Lost the connection to Termux" was saved as a permanent timeline notice, so it stayed in the chat (and came back on every reload) long after reconnecting, stacking one copy per drop. It is now connection state: one banner while the connection is actually down, gone as soon as the engine is Ready again (the Failed/Exited banners speak instead when reconnecting gives up), never saved, and banners saved by older versions are dropped on restore instead of restored.
 - **Shell timeout teaches instead of going silent:** `run_shell` already took `timeout_secs` (default 60, max 600), but its description never said when to raise it and a timeout discarded all output with a bare error. The description now teaches raising `timeout_secs` or using `background_start` for unbounded work, a timeout error carries the partial stdout/stderr plus that guidance, and the whole process group is killed so grandchildren do not run on orphaned.
 
 ### Added

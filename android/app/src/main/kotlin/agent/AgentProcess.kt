@@ -3,9 +3,7 @@ package app.oopbot.agent
 import android.os.SystemClock
 import android.util.Log
 import app.oopbot.R
-import app.oopbot.core.model.AppNotice
 import app.oopbot.core.model.ExtensionWidget
-import app.oopbot.core.model.NoticeLevel
 import app.oopbot.core.model.PendingScheduleDraft
 import app.oopbot.core.model.ScheduleJobBuildOutcome
 import app.oopbot.core.model.ScheduleProposalHandler
@@ -745,6 +743,7 @@ internal class AgentProcess(
         } else {
           null
         }
+        timeline.setConnectionLost(false)
         stateFlow.value = AgentProcessState.Failed(
           rejection.error,
           failure = failure,
@@ -782,6 +781,7 @@ internal class AgentProcess(
       val engine = if (sessionPath == null) launchOptions.engineOverride ?: activeEngine.value else null
       hostClient.openRpc(cwd, sessionPath, disabled, engine, allowBackground = allowBackground)
     } catch (failure: HostFailure) {
+      timeline.setConnectionLost(false)
       stateFlow.value = AgentProcessState.Failed(failure.message, failure)
       return null
     }
@@ -799,6 +799,7 @@ internal class AgentProcess(
       val messages = current.rpc.call("get_messages").optJSONArray("messages") ?: JSONArray()
       seedTimeline(messages)
       indexMessages(messages)
+      timeline.setConnectionLost(false)
       stateFlow.value = AgentProcessState.Ready
       refreshContextUsage()
       null
@@ -807,6 +808,7 @@ internal class AgentProcess(
       val rejection = current.rejection ?: error.cause as? HostRejected
       // An exit while starting was already reported by the reader.
       if (rejection == null && stateFlow.value !is AgentProcessState.Exited) {
+        timeline.setConnectionLost(false)
         stateFlow.value = AgentProcessState.Failed(error.message)
       }
       rejection
@@ -829,10 +831,13 @@ internal class AgentProcess(
       }
       return true
     } catch (failure: HostFailure) {
+      timeline.setConnectionLost(false)
       stateFlow.value = AgentProcessState.Failed(failure.message, failure)
     } catch (rejected: HostRejected) {
+      timeline.setConnectionLost(false)
       stateFlow.value = AgentProcessState.Failed(rejected.error, code = rejected.code)
     } catch (_: JSONException) {
+      timeline.setConnectionLost(false)
       stateFlow.value = AgentProcessState.Failed(AppStrings.get(R.string.agent_install_failed))
     }
     return false
@@ -857,7 +862,7 @@ internal class AgentProcess(
   private fun onConnectionEnded(current: Connection) {
     val exit = current.exit
     val dropped = exit == null && stateFlow.value == AgentProcessState.Ready
-    if (dropped) timeline.addNotice(AppNotice.ConnectionLost, NoticeLevel.Warning)
+    if (dropped) timeline.setConnectionLost(true)
     val now = SystemClock.elapsedRealtime()
     val recentlyReconnected = lastAutoReconnectAt?.let { now - it < AUTO_RECONNECT_INTERVAL_MILLIS } ?: false
     if (dropped && !recentlyReconnected) {
@@ -871,6 +876,7 @@ internal class AgentProcess(
     val signal = exit?.opt("signal") as? String
     Log.w(TAG, "The engine stopped: exitRecord=${exit != null} code=$code signal=$signal")
     val stderr = exit?.optString("stderr").orEmpty()
+    timeline.setConnectionLost(false)
     stateFlow.value = AgentProcessState.Exited(code, signal, stderr)
     forgetChannel()
     timeline.showExit(code, stderr)
