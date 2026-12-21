@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,11 +27,14 @@ import app.oopbot.host.UPLOAD_LIMIT_BYTES
 import app.oopbot.ui.theme.OopbotTokens
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal const val UPLOAD_CHUNK_READ = 512 * 1024
 
 /** A running transfer's progress: [name], bytes [done] of [total] (0 when the size is unknown). */
 internal class TransferProgress(val name: String, val done: Long, val total: Long)
@@ -41,11 +45,11 @@ internal class TransferProgress(val name: String, val done: Long, val total: Lon
  * a SAF document the user picks; upload reads a SAF document into a folder of the root, bounded at
  * 32 MiB. One transfer at a time, with progress and cancel; failures report through [report].
  */
-internal class FileTransfer(
-  private val state: FileExplorerState,
-  private val scope: CoroutineScope,
-  private val report: (String?) -> Unit,
-) {
+internal class FileTransfer(private val state: FileExplorerState, scope: CoroutineScope, report: (String?) -> Unit) {
+  // Refreshed on recomposition (see rememberFileTransfer): a stale scope or
+  // report closure would launch into, or report through, a dead composition.
+  var scope: CoroutineScope = scope
+  var report: (String?) -> Unit = report
   var progress by mutableStateOf<TransferProgress?>(null)
     private set
   private var job: Job? = null
@@ -60,7 +64,10 @@ internal class FileTransfer(
 
   /** Streams [entry] to the cache, then shares it ([share]) or opens it with another app. */
   fun shareOrOpen(context: Context, entry: FileEntry, share: Boolean) {
-    if (job?.isActive == true) return
+    if (job?.isActive == true) {
+      report("A transfer is already running.")
+      return
+    }
     job = scope.launch {
       // A unique folder per share: the FileProvider uri names the path, so reusing
       // cache/shared/<name> would let an earlier recipient's grant read a later
@@ -70,14 +77,20 @@ internal class FileTransfer(
         withContext(Dispatchers.IO) {
           FileOutputStream(file).use { out ->
             state.download(entry, out::write) { done, total ->
-              progress = TransferProgress(entry.name, done, total)
+              showProgress(entry.name, done, total)
             }
           }
         }
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        // A partial share copy is nobody's grant yet: drop it now instead of
+        // leaving it for the 24-hour sweep.
+        discardShareCache(file)
+        throw cancelled
       } finally {
         progress = null
       }
       if (failed != null) {
+        discardShareCache(file)
         report(failed)
         return@launch
       }
@@ -100,7 +113,10 @@ internal class FileTransfer(
 
   /** Streams [entry] into the SAF document at [uri]. */
   fun downloadTo(context: Context, entry: FileEntry, uri: Uri) {
-    if (job?.isActive == true) return
+    if (job?.isActive == true) {
+      report("A transfer is already running.")
+      return
+    }
     job = scope.launch {
       val failed = try {
         withContext(Dispatchers.IO) {
@@ -110,7 +126,7 @@ internal class FileTransfer(
           } else {
             out.use { stream ->
               state.download(entry, stream::write) { done, total ->
-                progress = TransferProgress(entry.name, done, total)
+                showProgress(entry.name, done, total)
               }
             }
           }
@@ -124,25 +140,27 @@ internal class FileTransfer(
 
   /** Uploads the SAF document at [uri] into [parent] of the root, under its display name. */
   fun uploadFrom(context: Context, parent: String, uri: Uri) {
-    if (job?.isActive == true) return
+    if (job?.isActive == true) {
+      report("A transfer is already running.")
+      return
+    }
     job = scope.launch {
-      val (name, size) = documentNameSize(context, uri)
-      if (size > UPLOAD_LIMIT_BYTES) {
-        report("Uploads are limited to 32 MiB.")
-        return@launch
-      }
       val failed = try {
         withContext(Dispatchers.IO) {
-          val input = context.contentResolver.openInputStream(uri)
-          if (input == null) {
-            "Couldn't open that document."
+          // The name/size query is a provider call too: keep it off the main
+          // thread with the stream work, a slow provider would jank the UI.
+          val (name, size) = documentNameSize(context, uri)
+          if (size > UPLOAD_LIMIT_BYTES) {
+            "Uploads are limited to 32 MiB."
           } else {
-            input.use { stream ->
-              // readNBytes answers EOF with an empty array, not null; say so in the
-              // upload contract's own terms (null at the end).
-              val read = { stream.readNBytes(CHUNK_READ).takeIf { it.isNotEmpty() } }
-              state.upload(parent, name, size, read = read) { done, total ->
-                progress = TransferProgress(name, done, total)
+            val input = context.contentResolver.openInputStream(uri)
+            if (input == null) {
+              "Couldn't open that document."
+            } else {
+              input.use { stream ->
+                state.upload(parent, name, size, read = { readUploadChunk(stream) }) { done, total ->
+                  showProgress(name, done, total)
+                }
               }
             }
           }
@@ -154,6 +172,16 @@ internal class FileTransfer(
     }
   }
 
+  private var progressShownAt = 0L
+
+  /** Progress at most every 100 ms (and always at 100%): chunks land far faster than eyes. */
+  private fun showProgress(name: String, done: Long, total: Long) {
+    val now = System.currentTimeMillis()
+    if (done < total && now - progressShownAt < 100) return
+    progressShownAt = now
+    progress = TransferProgress(name, done, total)
+  }
+
   private fun documentNameSize(context: Context, uri: Uri): Pair<String, Long> {
     var name = "upload"
     var size = 0L
@@ -161,16 +189,42 @@ internal class FileTransfer(
       if (cursor.moveToFirst()) {
         val nameAt = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
         val sizeAt = cursor.getColumnIndex(OpenableColumns.SIZE)
-        if (nameAt >= 0) cursor.getString(nameAt)?.let { name = it.replace('/', '_') }
+        if (nameAt >= 0) cursor.getString(nameAt)?.let { name = sanitizeUploadName(it) }
         if (sizeAt >= 0 && !cursor.isNull(sizeAt)) size = cursor.getLong(sizeAt)
       }
     }
     return name to size
   }
+}
 
-  private companion object {
-    const val CHUNK_READ = 512 * 1024
+/**
+ * The next upload chunk from [stream], or null at the end. A hand-rolled fill
+ * loop, not `InputStream.readNBytes`: that is API 33+, minSdk is 29, and
+ * without desugaring it would throw NoSuchMethodError on older devices. A
+ * short read mid-file is filled, so only the last chunk comes back short.
+ */
+internal fun readUploadChunk(stream: InputStream, limit: Int = UPLOAD_CHUNK_READ): ByteArray? {
+  val buffer = ByteArray(limit)
+  var filled = 0
+  while (filled < limit) {
+    val read = stream.read(buffer, filled, limit - filled)
+    if (read < 0) break
+    filled += read
   }
+  if (filled == 0) return null
+  return if (filled == limit) buffer else buffer.copyOf(filled)
+}
+
+/** A provider display name made safe to land: no separators, controls, or dot names. */
+internal fun sanitizeUploadName(name: String): String {
+  val cleaned = name.trim().map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }
+    .joinToString("")
+  return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "upload" else cleaned
+}
+
+/** Drops a share copy that never reached a recipient, folder and all. */
+internal fun discardShareCache(file: File) {
+  file.parentFile?.deleteRecursively()
 }
 
 /**
@@ -211,6 +265,10 @@ internal fun rememberFileTransfer(
 ): Pair<FileTransfer, TransferActions> {
   val context = LocalContext.current
   val transfer = remember(state) { FileTransfer(state, scope, report) }
+  SideEffect {
+    transfer.scope = scope
+    transfer.report = report
+  }
   val createDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
     val entry = transfer.pendingDownload
     transfer.pendingDownload = null

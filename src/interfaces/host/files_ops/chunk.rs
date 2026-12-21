@@ -120,6 +120,16 @@ pub(in super::super) fn upload_chunk(req: &Value, root: &str) -> Result<Value, F
         ));
     }
     let is_final = req["final"].as_bool() == Some(true);
+    if bytes.is_empty() && !is_final {
+        // An empty non-final chunk makes no progress: a client answering EOF
+        // with empty reads would ack-loop at 100% forever (the v0.5.34 hang).
+        // Refusing breaks that loop; its abort then removes the temp. The
+        // empty final chunk stays valid — it lands an empty file.
+        return Err(refused(
+            "files_upload_refused",
+            "That upload chunk is empty but not final.",
+        ));
+    }
     let appended = (|| -> std::io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)

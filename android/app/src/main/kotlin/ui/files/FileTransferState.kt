@@ -32,9 +32,9 @@ internal suspend fun FileExplorerState.download(
 /**
  * Uploads [name] into [parent] from [read], which hands over the next chunk or null at the end — a
  * short chunk is not the end (a SAF stream may return one mid-file), so the final chunk is known by
- * looking one chunk ahead. An empty chunk also reads as the end: `InputStream.readNBytes` answers
- * EOF with an empty array, never null, and waiting for a null that never comes sent empty
- * non-final chunks at 100% forever, the file never landing. [total] is the source's size when
+ * looking one chunk ahead. An empty chunk also reads as the end: a source answering EOF with an
+ * empty array instead of null once sent empty non-final chunks at 100% forever, the file never
+ * landing. [total] is the source's size when
  * known, refused past
  * [UPLOAD_LIMIT_BYTES] before a byte moves. The engine renames into place on the final chunk,
  * refusing overwrite; any failure or cancellation aborts the engine-side temp. Returns why it
@@ -60,6 +60,12 @@ internal suspend fun FileExplorerState.upload(
     while (true) {
       val next = if (pending == null) null else nextChunk()
       val chunk = pending ?: ByteArray(0)
+      if (offset + chunk.size > UPLOAD_LIMIT_BYTES) {
+        // The declared size was unknown (or lied): stop here instead of
+        // sending a chunk the engine would refuse past the cap anyway.
+        abortUpload(parent, name, uploadId)
+        return "Uploads are limited to 32 MiB."
+      }
       val part = UploadPart(UploadTarget(parent, name, uploadId), offset, chunk, final = next == null)
       val failed = attempt { files.uploadChunk(root, kind, part) }
       if (failed != null) {

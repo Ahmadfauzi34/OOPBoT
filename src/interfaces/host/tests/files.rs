@@ -501,7 +501,8 @@ fn test_files_chunk_roundtrip_and_refusals() {
          {{\"type\":\"oopbot_files_upload_chunk\",\"id\":9,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"huge.bin\",\"uploadId\":\"u4\",\"offset\":{},\"content\":\"{}\",\"final\":true}}\n\
          {{\"type\":\"oopbot_files_upload_chunk\",\"id\":10,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"gap.bin\",\"uploadId\":\"u5\",\"offset\":10,\"content\":\"{}\",\"final\":true}}\n\
          {{\"type\":\"oopbot_files_list\",\"id\":11,\"rootKind\":\"shared\",\"root\":\"{}\",\"path\":\".\"}}\n\
-         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":12,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"empty.bin\",\"uploadId\":\"u6\",\"offset\":0,\"content\":\"\",\"final\":true}}\n",
+         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":12,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"empty.bin\",\"uploadId\":\"u6\",\"offset\":0,\"content\":\"\",\"final\":true}}\n\
+         {{\"type\":\"oopbot_files_upload_chunk\",\"id\":13,\"rootKind\":\"home\",\"path\":\".\",\"name\":\"loop.bin\",\"uploadId\":\"u7\",\"offset\":0,\"content\":\"\"}}\n",
         b64(&payload[..524288]),
         b64(&payload[524288..]),
         b64(b"x"),
@@ -548,6 +549,11 @@ fn test_files_chunk_roundtrip_and_refusals() {
     assert_eq!(by_id(11)["errorCode"], "outside_workspace");
     assert_eq!(by_id(12)["done"], true);
     assert_eq!(std::fs::read(home.join("empty.bin")).unwrap().len(), 0);
+    // An empty non-final chunk is refused, not acked: acking it looped a
+    // client answering EOF with empty reads at 100% forever (v0.5.34).
+    assert_eq!(by_id(13)["errorCode"], "files_upload_refused");
+    assert!(!home.join("loop.bin").exists());
+    assert!(!home.join(".oopbot-upload-u7.tmp").exists());
     let _ = std::fs::remove_dir_all(&base);
 }
 

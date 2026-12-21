@@ -15,6 +15,8 @@ import app.oopbot.host.SearchResults
 import app.oopbot.host.TrashEntry
 import app.oopbot.host.UploadPart
 import app.oopbot.host.WorkspaceFolders
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -129,6 +131,7 @@ class FileExplorerStateTest {
 
     /** When set, only the final chunk waits here: the bar already reads 100%. */
     var uploadFinalGate: CompletableDeferred<Unit>? = null
+    val uploadFinalReached = CompletableDeferred<Unit>()
 
     override suspend fun readChunk(root: String, kind: FilesRootKind, path: String, offset: Long): FileChunk {
       val slice = chunkSource.drop(offset.toInt()).take(4).toByteArray()
@@ -142,7 +145,10 @@ class FileExplorerStateTest {
         return 0
       }
       uploadGate?.await()
-      if (part.final) uploadFinalGate?.await()
+      if (part.final) {
+        uploadFinalReached.complete(Unit)
+        uploadFinalGate?.await()
+      }
       uploadFailure?.let { throw it }
       uploaded += part.bytes
       uploadFinals += part.final
@@ -738,16 +744,70 @@ class FileExplorerStateTest {
     val folders = Folders(workspace)
     folders.uploadFinalGate = CompletableDeferred()
     val state = FileExplorerState("/work", folders)
-    val chunks = ArrayDeque(listOf("abc".toByteArray()))
+    val chunks = ArrayDeque(listOf("abc".toByteArray(), "de".toByteArray()))
     runBlocking {
       val uploading = launch {
-        state.upload("docs", "up.txt", 3, read = { chunks.removeFirstOrNull() ?: ByteArray(0) })
+        state.upload("docs", "up.txt", 5, read = { chunks.removeFirstOrNull() ?: ByteArray(0) })
       }
-      repeat(10) { yield() }
+      // Deterministic: cancel exactly when the final chunk is waiting.
+      folders.uploadFinalReached.await()
       uploading.cancelAndJoin()
     }
     assertTrue(folders.uploadAborted)
-    assertTrue(folders.uploadFinals.isEmpty())
+    assertEquals(listOf(false), folders.uploadFinals)
+  }
+
+  @Test
+  fun uploadChunkReaderFillsShortReadsAndEndsWithNull() {
+    // readNBytes is API 33+ and minSdk is 29: the fill loop must behave the
+    // same on a stream that returns one byte at a time.
+    val trickle = object : InputStream() {
+      private val bytes = "abcde".toByteArray()
+      private var at = 0
+      override fun read(): Int = if (at < bytes.size) bytes[at++].toInt() else -1
+      override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (at >= bytes.size) return -1
+        buffer[offset] = bytes[at++]
+        return 1
+      }
+    }
+    assertEquals("abc", String(readUploadChunk(trickle, 3)!!))
+    assertEquals("de", String(readUploadChunk(trickle, 3)!!))
+    assertNull(readUploadChunk(trickle, 3))
+    assertNull(readUploadChunk(ByteArrayInputStream(ByteArray(0))))
+  }
+
+  @Test
+  fun uploadNamesAreSanitizedBeforeTheyLand() {
+    assertEquals("a_b_c.txt", sanitizeUploadName("a/b\\c.txt"))
+    assertEquals("upload", sanitizeUploadName(".."))
+    assertEquals("upload", sanitizeUploadName("  "))
+    assertEquals("spaced name.txt", sanitizeUploadName(" spaced name.txt "))
+  }
+
+  @Test
+  fun anUnknownSizeUploadStopsAtTheCapClientSide() {
+    val folders = Folders(workspace)
+    val state = FileExplorerState("/work", folders)
+    val chunk = ByteArray(512 * 1024)
+    val failed = runBlocking { state.upload("docs", "huge.bin", 0, read = { chunk }) }
+    assertTrue(failed!!.contains("32 MiB"))
+    assertTrue(folders.uploadAborted)
+    assertTrue(folders.uploadFinals.none { it })
+  }
+
+  @Test
+  fun aDiscardedShareCopyLeavesNothingBehind() {
+    val cache = createTempDirectory().toFile()
+    try {
+      val file = shareCacheFile(cache, "parsial.txt")
+      file.writeText("half")
+      discardShareCache(file)
+      assertFalse(file.exists())
+      assertFalse(file.parentFile.exists())
+    } finally {
+      cache.deleteRecursively()
+    }
   }
 
   @Test
