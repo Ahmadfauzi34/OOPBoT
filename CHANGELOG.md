@@ -6,8 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.34] - 2026-12-21
+
 ### Fixed
 - **Transfer speed (#123):** TCP_NODELAY on both ends of the host socket and upload fsync only on the final chunk (temp+rename stays atomic) — local upload of 32 MiB went from 27.7 to 169 MiB/s; the transfer bar now shows percent and size.
+
+### Changed
+- **Codebase maintenance after the file-manager series (#124–#126):** documentation synced with the code (changelog, host/ui contracts, README), the files operations split into per-family modules (trash/transfer/write/chunk/search) and the files tests moved to their own module — pure moves with identical test inventories, no behavior change.
 
 ## [0.5.33] - 2026-12-21
 
