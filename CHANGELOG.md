@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.36] - 2026-12-22
+
 ### Fixed
 - **Shell timeout semantics unified:** `run_shell` silently clamped an invalid `timeout_secs` (0 became 1, `"abc"` became 60), hiding caller mistakes, while `background_start` rejected invalid values. Both now reject: absent keeps the 60-second default, a present value must be an integer 1–600, and the rejection teaches using `background_start` beyond that.
 - **Commit tab whitespace toggle race:** toggling ignore-whitespace quickly could end showing the older mode, because whichever load finished last won. Only the newest load may now write the tab state (success, failure, or not-found), and asking again for the mode already shown cancels a load in flight for the other mode.
