@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Shell timeout teaches instead of going silent:** `run_shell` already took `timeout_secs` (default 60, max 600), but its description never said when to raise it and a timeout discarded all output with a bare error. The description now teaches raising `timeout_secs` or using `background_start` for unbounded work, a timeout error carries the partial stdout/stderr plus that guidance, and the whole process group is killed so grandchildren do not run on orphaned.
 
 ### Added
+- **Git workspace invariant tests:** `GitWorkspace` now has unit tests pinning that a loaded Changes diff carries its exact request and sends its fingerprint only for that same request, that an unforced refresh inside the freshness cooldown does not fetch (while force or expiry does), and that a first-load failure shows Failed while a host exception after a load keeps the shown diff — unlike a `GitReply.Failed`, which replaces it.
 - **MIT license:** the repository now carries a root `LICENSE` (MIT, Copyright (c) 2026 Ahmadfauzi34), with matching `license = "MIT"` metadata in `Cargo.toml` and `android/host/package.json`; third-party components keep their own licenses (`android/LICENSE`, `android/app/src/main/assets/licenses/`).
 
 ## [0.5.35] - 2026-12-21
