@@ -11,7 +11,7 @@ import app.oopbot.host.GitChanges
 import app.oopbot.host.GitCommits
 import app.oopbot.host.GitDetection
 import app.oopbot.host.GitDiffMode
-import app.oopbot.host.GitHost
+import app.oopbot.host.GitHostApi
 import app.oopbot.host.GitReply
 import app.oopbot.host.HostRejected
 import app.oopbot.host.RemoteFailure
@@ -57,7 +57,7 @@ internal sealed interface CommitsContent {
 @Stable
 internal class GitWorkspace(
   val root: String,
-  private val git: GitHost,
+  private val git: GitHostApi,
   private val cache: ExplorerCache? = null,
   private val scope: CoroutineScope? = null,
   private val clock: () -> Long = System::currentTimeMillis,
@@ -261,7 +261,7 @@ internal class GitWorkspace(
 
 /** Each workspace's [GitWorkspace], by [app.oopbot.core.model.folderKey], made the first time it's asked for. */
 internal class GitWorkspaces(
-  private val git: GitHost,
+  private val git: GitHostApi,
   private val cache: ExplorerCache? = null,
   private val scope: CoroutineScope? = null,
 ) {

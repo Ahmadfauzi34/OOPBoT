@@ -70,26 +70,37 @@ internal sealed interface GitReply<out T> {
   }
 }
 
+/** What the app asks of a workspace's repository; [GitHost] is the one implementation, tests fake it. */
+internal interface GitHostApi {
+  suspend fun detect(root: String, trusted: Boolean): GitReply<GitDetection>
+
+  suspend fun changes(root: String, mode: GitDiffMode, ignoreWhitespace: Boolean, known: String?): GitReply<GitChanges>
+
+  suspend fun commits(root: String, known: String?): GitReply<GitCommits>
+
+  suspend fun commitDiff(root: String, sha: String, ignoreWhitespace: Boolean): GitReply<GitDiff>
+}
+
 /**
  * The workspaces' repositories through one long-lived `git` host shared by every workspace, so each reload doesn't
  * pay for starting Termux. Replies are parsed off the main thread. Requests throw [HostFailure] or
  * [HostRejected] when the host can't run them; git's own failures come back as [GitReply.Failed]. Main-thread
  * confined.
  */
-internal class GitHost(hostClient: HostClient, scope: CoroutineScope) {
+internal class GitHost(hostClient: HostClient, scope: CoroutineScope) : GitHostApi {
   private val host = SharedHost(scope, IDLE_MILLIS, hostClient::openGit)
 
   /**
    * Whether [root] is a repository git can use; git reads a [trusted] one to check, an untrusted one only by path. A
    * remote workspace whose host can't be reached can't tell, and [GitReply.Failed] says why.
    */
-  suspend fun detect(root: String, trusted: Boolean): GitReply<GitDetection> {
+  override suspend fun detect(root: String, trusted: Boolean): GitReply<GitDetection> {
     val reply = host.request(JSONObject().put("type", DETECT).put("root", root).put("trusted", trusted), DETECT_TIMEOUT)
     return parseGitDetection(reply)
   }
 
   /** [root]'s [mode] diff; [known], the fingerprint of the diff shown, makes an unchanged one [GitReply.Unchanged]. */
-  suspend fun changes(
+  override suspend fun changes(
     root: String,
     mode: GitDiffMode,
     ignoreWhitespace: Boolean,
@@ -106,7 +117,7 @@ internal class GitHost(hostClient: HostClient, scope: CoroutineScope) {
   }
 
   /** [root]'s commits ahead of its comparison base; [known] works as in [changes]. */
-  suspend fun commits(root: String, known: String?): GitReply<GitCommits> {
+  override suspend fun commits(root: String, known: String?): GitReply<GitCommits> {
     val message = JSONObject().put("type", COMMITS).put("root", root)
     if (known != null) message.put("known", known)
     val reply = host.request(message, DIFF_TIMEOUT)
@@ -114,7 +125,7 @@ internal class GitHost(hostClient: HostClient, scope: CoroutineScope) {
   }
 
   /** What commit [sha] changed against its first parent. */
-  suspend fun commitDiff(root: String, sha: String, ignoreWhitespace: Boolean): GitReply<GitDiff> {
+  override suspend fun commitDiff(root: String, sha: String, ignoreWhitespace: Boolean): GitReply<GitDiff> {
     val message = JSONObject()
       .put("type", COMMIT_DIFF)
       .put("root", root)
