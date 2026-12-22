@@ -182,7 +182,7 @@ impl Tool for RunShell {
             "type": "object",
             "properties": {
                 "command": { "type": "string", "description": "Shell command (bash) to execute." },
-                "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 600, "description": "Execution timeout in seconds (default 60 when absent; values outside integer 1-600 are rejected). Raise it for commands that may exceed a minute; use background_start beyond 600s or for unbounded work." }
+                "timeout_secs": { "type": "integer", "description": "Execution timeout in seconds (default 60 when absent; values outside integer 1-600 are rejected). Raise it for commands that may exceed a minute; use background_start beyond 600s or for unbounded work." }
             },
             "required": ["command"]
         })
