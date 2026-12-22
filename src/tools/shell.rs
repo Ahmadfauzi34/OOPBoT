@@ -148,6 +148,21 @@ fn kill_process_group(pid: Option<u32>) {
     let _ = pid;
 }
 
+/// Semantik tepi sama dengan `background_start`: absent = default 60,
+/// nilai hadir wajib integer 1..=600 — invalid ditolak, bukan di-clamp
+/// diam-diam (clamp menyembunyikan kesalahan agen pemanggil).
+pub(super) fn shell_timeout_secs(args: &Value) -> Result<u64, String> {
+    match args.get("timeout_secs") {
+        None => Ok(60),
+        Some(v) => match v.as_u64() {
+            Some(t) if (1..=600).contains(&t) => Ok(t),
+            _ => Err(format!(
+                "`timeout_secs` tidak valid: {v}. Wajib integer 1-600 detik                  (absent = default 60); untuk kerja lebih lama dari 600 detik                  atau tanpa batas pakai `background_start`."
+            )),
+        },
+    }
+}
+
 pub struct RunShell;
 
 #[async_trait]
@@ -160,14 +175,14 @@ impl Tool for RunShell {
          Standard Unix/Linux CLI utilities are available; on Termux, extra packages can be installed via `pkg install -y <name>`. \
          Returns `exit_code`, `stdout`, and `stderr`. \
          The default timeout is 60 seconds: for anything that may run longer (builds, tests, downloads, `sleep`), \
-         set `timeout_secs` explicitly (max 600) or use `background_start` for unbounded work."
+         set `timeout_secs` explicitly (integer 1-600; invalid values are rejected, not clamped) or use `background_start` for unbounded work."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
                 "command": { "type": "string", "description": "Shell command (bash) to execute." },
-                "timeout_secs": { "type": "integer", "description": "Execution timeout in seconds (default 60, max 600). Raise it for commands that may exceed a minute; use background_start beyond 600s or for unbounded work." }
+                "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 600, "description": "Execution timeout in seconds (default 60 when absent; values outside integer 1-600 are rejected). Raise it for commands that may exceed a minute; use background_start beyond 600s or for unbounded work." }
             },
             "required": ["command"]
         })
@@ -185,7 +200,7 @@ impl Tool for RunShell {
 
     async fn execute(&self, args: &Value) -> Result<Value, String> {
         let command = str_arg(args, "command")?;
-        let timeout = args["timeout_secs"].as_u64().unwrap_or(60).clamp(1, 600);
+        let timeout = shell_timeout_secs(args)?;
         let shell = resolve_command_shell();
 
         let mut cmd = tokio::process::Command::new(&shell);

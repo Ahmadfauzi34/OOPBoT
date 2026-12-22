@@ -1,4 +1,4 @@
-use super::shell::TERMUX_DEFAULT_BASH;
+use super::shell::{shell_timeout_secs, TERMUX_DEFAULT_BASH};
 use super::*;
 use serde_json::json;
 
@@ -50,6 +50,41 @@ async fn shell_timeout() {
         .await
         .unwrap_err();
     assert!(err.contains("timeout"));
+}
+
+#[test]
+fn shell_timeout_secs_rejects_invalid_and_defaults_when_absent() {
+    assert_eq!(shell_timeout_secs(&json!({})).unwrap(), 60);
+    assert_eq!(
+        shell_timeout_secs(&json!({ "timeout_secs": 1 })).unwrap(),
+        1
+    );
+    assert_eq!(
+        shell_timeout_secs(&json!({ "timeout_secs": 600 })).unwrap(),
+        600
+    );
+    for invalid in [
+        json!(0),
+        json!(601),
+        json!(-1),
+        json!(1.5),
+        json!("120"),
+        json!(null),
+        json!(true),
+    ] {
+        let err = shell_timeout_secs(&json!({ "timeout_secs": invalid })).unwrap_err();
+        assert!(err.contains("timeout_secs"), "tanpa nama parameter: {err}");
+        assert!(err.contains("background_start"), "tanpa petunjuk: {err}");
+    }
+}
+
+#[tokio::test]
+async fn shell_rejects_invalid_timeout_without_running() {
+    let err = RunShell
+        .execute(&json!({ "command": "echo tidak-boleh-jalan", "timeout_secs": "abc" }))
+        .await
+        .unwrap_err();
+    assert!(err.contains("tidak valid"), "bukan penolakan invalid: {err}");
 }
 
 #[tokio::test]
