@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,61 +30,9 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-/** [entry]'s long-press menu while [open], with the rename and properties dialogs it opens. */
-@Composable
-internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boolean, onDismiss: () -> Unit) {
-  var renaming by remember { mutableStateOf(false) }
-  var showingProperties by remember { mutableStateOf(false) }
-  var confirmingTrash by remember { mutableStateOf(false) }
-  DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
-    EntryMenuItem(
-      label = stringResource(
-        if (entry.isDirectory) R.string.files_new_folder_here else R.string.files_new_folder,
-      ),
-    ) {
-      onDismiss()
-      actions.createHere.onNewFolderHere(entry)
-    }
-    EntryMenuItem(
-      label = stringResource(
-        if (entry.isDirectory) R.string.files_new_file_here else R.string.files_new_file,
-      ),
-    ) {
-      onDismiss()
-      actions.createHere.onNewFileHere(entry)
-    }
-    EntryMenuItem(label = stringResource(R.string.files_rename)) {
-      onDismiss()
-      renaming = true
-    }
-    EntryMenuItem(label = stringResource(R.string.file_copy_path)) {
-      onDismiss()
-      actions.onCopyPath(entry)
-    }
-    BatchMenuItems(entry, actions.batch, onDismiss) { confirmingTrash = true }
-    TransferMenuItems(entry, actions.transfer, onDismiss)
-    EntryMenuItem(label = stringResource(R.string.files_properties)) {
-      onDismiss()
-      showingProperties = true
-    }
-  }
-  EntryDialogs(
-    entry = entry,
-    actions = actions,
-    renaming = renaming,
-    confirmingTrash = confirmingTrash,
-    showingProperties = showingProperties,
-    onClose = {
-      renaming = false
-      confirmingTrash = false
-      showingProperties = false
-    },
-  )
-}
-
 /** The dialogs [entry]'s menu opens: rename, trash confirmation, properties. */
 @Composable
-private fun EntryDialogs(
+internal fun EntryDialogs(
   entry: FileEntry,
   actions: EntryActions,
   renaming: Boolean,
@@ -125,7 +72,7 @@ private fun EntryDialogs(
 
 /** The batch items of [entry]'s menu: paste, select, cut, copy, move to trash (confirmed by the caller). */
 @Composable
-private fun BatchMenuItems(entry: FileEntry, batch: BatchActions, onDismiss: () -> Unit, onTrash: () -> Unit) {
+internal fun BatchMenuItems(entry: FileEntry, batch: BatchActions, onDismiss: () -> Unit, onTrash: () -> Unit) {
   if (batch.canPaste) {
     EntryMenuItem(
       label = stringResource(
@@ -155,7 +102,7 @@ private fun BatchMenuItems(entry: FileEntry, batch: BatchActions, onDismiss: () 
 }
 
 @Composable
-private fun EntryMenuItem(label: String, onClick: () -> Unit) {
+internal fun EntryMenuItem(label: String, onClick: () -> Unit) {
   DropdownMenuItem(text = { Text(label) }, onClick = onClick)
 }
 
@@ -266,7 +213,7 @@ private fun formatModified(millis: Long): String =
 
 /** Leaving/entering Android: share, open with, and download for a file; upload into its folder. */
 @Composable
-private fun TransferMenuItems(entry: FileEntry, transfer: TransferActions, onDismiss: () -> Unit) {
+internal fun TransferMenuItems(entry: FileEntry, transfer: TransferActions, onDismiss: () -> Unit) {
   if (!entry.isDirectory) {
     EntryMenuItem(label = stringResource(R.string.files_share)) {
       onDismiss()
