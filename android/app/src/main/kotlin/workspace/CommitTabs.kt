@@ -5,7 +5,7 @@ import app.oopbot.core.model.folderKey
 import app.oopbot.host.GitCommit
 import app.oopbot.host.GitDiff
 import app.oopbot.host.GitErrorCode
-import app.oopbot.host.GitHost
+import app.oopbot.host.GitHostApi
 import app.oopbot.host.GitReply
 import app.oopbot.host.HostRejected
 import app.oopbot.host.RemoteFailure
@@ -30,8 +30,14 @@ internal sealed interface CommitDiffState {
 }
 
 /** One open commit of the workspace folder [cwd]: what it changed, read once, since a commit never changes. */
-internal class CommitTab(val id: Int, val cwd: String, val commit: GitCommit, private val git: GitHost) {
+internal class CommitTab(val id: Int, val cwd: String, val commit: GitCommit, private val git: GitHostApi) {
   private val stateFlow = MutableStateFlow<CommitDiffState>(CommitDiffState.Loading)
+
+  /**
+   * Which load may write [stateFlow]: only the newest. Main-thread confined like the registry, so a plain
+   * counter is enough; calling [load] off the main thread would need it atomic.
+   */
+  private var generation = 0
 
   /** Paseo's commit tab title: the short SHA, then the subject. */
   val title: String get() = "${commit.shortSha} ${commit.subject}"
@@ -43,17 +49,20 @@ internal class CommitTab(val id: Int, val cwd: String, val commit: GitCommit, pr
    * before stays shown until then. A commit that was amended or rebased away still shows while git keeps it.
    */
   suspend fun load(ignoreWhitespace: Boolean) {
+    // Before the early return: asking again for what is shown still cancels a load in flight for the other mode.
+    val mine = ++generation
     val shown = stateFlow.value
     if (shown is CommitDiffState.Loaded && shown.ignoreWhitespace == ignoreWhitespace) return
     val reply = try {
       git.commitDiff(cwd, commit.sha, ignoreWhitespace)
     } catch (error: HostRejected) {
-      stateFlow.value = CommitDiffState.Failed(error.error)
+      if (mine == generation) stateFlow.value = CommitDiffState.Failed(error.error)
       return
     } catch (error: IOException) {
-      stateFlow.value = CommitDiffState.Failed(error.message.orEmpty())
+      if (mine == generation) stateFlow.value = CommitDiffState.Failed(error.message.orEmpty())
       return
     }
+    if (mine != generation) return
     stateFlow.value = when (reply) {
       // Only a reply carrying the fingerprint sent as known is unchanged, and none is sent.
       GitReply.Unchanged -> shown
@@ -76,7 +85,7 @@ internal class CommitTab(val id: Int, val cwd: String, val commit: GitCommit, pr
  * Main-thread confined.
  */
 internal class CommitTabRegistry(
-  private val git: GitHost,
+  private val git: GitHostApi,
   private val tabs: OpenTabs,
   private val trusted: StateFlow<Set<String>>,
   scope: CoroutineScope,
