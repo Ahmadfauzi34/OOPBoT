@@ -26,16 +26,44 @@ import kotlinx.coroutines.launch
 
 /**
  * [entry]'s long-press menu while [open], with the rename and properties dialogs it opens.
- *
- * The menu grows out of its anchor corner with a soft spring overshoot (Hyprland-style window
- * motion) and shrinks away on close instead of popping. Compose's animation clock follows the
- * system animator duration scale, so reduced-motion settings shorten or remove it.
  */
 @Composable
 internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boolean, onDismiss: () -> Unit) {
   var renaming by remember { mutableStateOf(false) }
   var showingProperties by remember { mutableStateOf(false) }
   var confirmingTrash by remember { mutableStateOf(false) }
+  HyprlandDropdownMenu(open = open, onDismiss = onDismiss) { close ->
+    EntryMenuItems(
+      entry = entry,
+      actions = actions,
+      close = close,
+      onRename = { renaming = true },
+      onTrashConfirm = { confirmingTrash = true },
+      onProperties = { showingProperties = true },
+    )
+  }
+  EntryDialogs(
+    entry = entry,
+    actions = actions,
+    renaming = renaming,
+    confirmingTrash = confirmingTrash,
+    showingProperties = showingProperties,
+    onClose = {
+      renaming = false
+      confirmingTrash = false
+      showingProperties = false
+    },
+  )
+}
+
+/**
+ * A dropdown that grows out of its anchor corner with a soft spring overshoot (Hyprland-style
+ * window motion) and shrinks away on close instead of popping. [content] receives the close
+ * action that starts the shrink; taps are blocked while it leaves. Compose's animation clock
+ * follows the system animator duration scale, so reduced-motion settings shorten or remove it.
+ */
+@Composable
+private fun HyprlandDropdownMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable (() -> Unit) -> Unit) {
   val progress = remember { Animatable(0f) }
   var closing by remember { mutableStateOf(false) }
   val scope = rememberCoroutineScope()
@@ -70,17 +98,9 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
           transformOrigin = TransformOrigin(0f, 0f)
         },
       ) {
-        EntryMenuItems(
-          entry = entry,
-          actions = actions,
-          close = close,
-          onRename = { renaming = true },
-          onTrashConfirm = { confirmingTrash = true },
-          onProperties = { showingProperties = true },
-        )
+        content(close)
       }
       if (closing) {
-        // The shrinking menu must not take a second tap while it leaves.
         Box(
           modifier = Modifier
             .matchParentSize()
@@ -93,18 +113,6 @@ internal fun EntryContextMenu(entry: FileEntry, actions: EntryActions, open: Boo
       }
     }
   }
-  EntryDialogs(
-    entry = entry,
-    actions = actions,
-    renaming = renaming,
-    confirmingTrash = confirmingTrash,
-    showingProperties = showingProperties,
-    onClose = {
-      renaming = false
-      confirmingTrash = false
-      showingProperties = false
-    },
-  )
 }
 
 /** The items of [entry]'s menu; [close] starts the shrink-away before the action runs. */
