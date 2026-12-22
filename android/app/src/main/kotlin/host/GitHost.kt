@@ -74,7 +74,7 @@ internal sealed interface GitReply<out T> {
 internal interface GitHostApi {
   suspend fun detect(root: String, trusted: Boolean): GitReply<GitDetection>
 
-  override suspend fun changes(
+  suspend fun changes(
     root: String,
     mode: GitDiffMode,
     ignoreWhitespace: Boolean,
@@ -105,7 +105,7 @@ internal class GitHost(hostClient: HostClient, scope: CoroutineScope) : GitHostA
   }
 
   /** [root]'s [mode] diff; [known], the fingerprint of the diff shown, makes an unchanged one [GitReply.Unchanged]. */
-  suspend fun changes(
+  override suspend fun changes(
     root: String,
     mode: GitDiffMode,
     ignoreWhitespace: Boolean,
