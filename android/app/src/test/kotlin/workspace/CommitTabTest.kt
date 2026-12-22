@@ -13,15 +13,17 @@ import app.oopbot.host.HostText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CommitTabTest {
   /** A git whose commit diffs wait on a gate per whitespace mode, so a test decides which load finishes first. */
   private class GatedGit : GitHostApi {
-    val entered = CompletableDeferred<Boolean>()
+    private val enteredModes = HashMap<Boolean, CompletableDeferred<Unit>>()
     private val gates = HashMap<Boolean, CompletableDeferred<GitReply<GitDiff>>>()
+
+    fun entered(ignoreWhitespace: Boolean): CompletableDeferred<Unit> =
+      enteredModes.getOrPut(ignoreWhitespace) { CompletableDeferred() }
 
     fun gate(ignoreWhitespace: Boolean): CompletableDeferred<GitReply<GitDiff>> =
       gates.getOrPut(ignoreWhitespace) { CompletableDeferred() }
@@ -38,7 +40,7 @@ class CommitTabTest {
     override suspend fun commits(root: String, known: String?): GitReply<GitCommits> = error("not used")
 
     override suspend fun commitDiff(root: String, sha: String, ignoreWhitespace: Boolean): GitReply<GitDiff> {
-      entered.complete(ignoreWhitespace)
+      entered(ignoreWhitespace).complete(Unit)
       return gate(ignoreWhitespace).await()
     }
   }
@@ -52,7 +54,7 @@ class CommitTabTest {
     val git = GatedGit()
     val tab = tab(git)
     val stale = async { tab.load(ignoreWhitespace = false) }
-    assertEquals(false, git.entered.await())
+    git.entered(false).await()
     val newest = async { tab.load(ignoreWhitespace = true) }
     git.gate(true).complete(loaded(true))
     newest.await()
@@ -67,7 +69,7 @@ class CommitTabTest {
     val git = GatedGit()
     val tab = tab(git)
     val stale = async { tab.load(ignoreWhitespace = false) }
-    assertEquals(false, git.entered.await())
+    git.entered(false).await()
     val newest = async { tab.load(ignoreWhitespace = true) }
     git.gate(true).complete(loaded(true))
     newest.await()
@@ -84,6 +86,7 @@ class CommitTabTest {
     git.gate(false).complete(loaded(false))
     tab.load(ignoreWhitespace = false)
     val stale = async { tab.load(ignoreWhitespace = true) }
+    git.entered(true).await()
     // The shown mode is asked for again while the other mode is in flight: no fetch, but the flight is stale.
     tab.load(ignoreWhitespace = false)
     git.gate(true).complete(loaded(true))

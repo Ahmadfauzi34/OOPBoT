@@ -74,12 +74,7 @@ internal sealed interface GitReply<out T> {
 internal interface GitHostApi {
   suspend fun detect(root: String, trusted: Boolean): GitReply<GitDetection>
 
-  suspend fun changes(
-    root: String,
-    mode: GitDiffMode,
-    ignoreWhitespace: Boolean,
-    known: String?,
-  ): GitReply<GitChanges>
+  suspend fun changes(root: String, mode: GitDiffMode, ignoreWhitespace: Boolean, known: String?): GitReply<GitChanges>
 
   suspend fun commits(root: String, known: String?): GitReply<GitCommits>
 
