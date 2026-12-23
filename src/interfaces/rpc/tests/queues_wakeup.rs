@@ -274,6 +274,38 @@ async fn reg002_steer_queue_and_clear_queue_behavior() {
     let st1 = recv_response(&mut out_rx, "st1", std::time::Duration::from_millis(400)).await;
     assert_eq!(st1["data"]["disposition"], "queued");
 
+    // 3b. Follow-up antre bisa ditarik satu per satu tanpa menyentuh steering
+    send_cmd(
+        &cmd_tx,
+        json!({ "id": "p_fu", "type": "prompt", "message": "jadwal antre", "streamingBehavior": "followUp" }),
+    );
+    let qu_fu = recv_matching(&mut out_rx, std::time::Duration::from_millis(400), |v| {
+        v["type"] == "queue_update" && v["followUp"] == json!(["jadwal antre"])
+    })
+    .await;
+    assert_eq!(qu_fu["steering"], json!(["antre 1", "antre 2"]));
+    let p_fu = recv_response(&mut out_rx, "p_fu", std::time::Duration::from_millis(400)).await;
+    assert_eq!(p_fu["data"]["disposition"], "queued");
+
+    send_cmd(
+        &cmd_tx,
+        json!({ "id": "rm1", "type": "remove_queued_follow_up", "message": "jadwal antre" }),
+    );
+    let qu_rm = recv_matching(&mut out_rx, std::time::Duration::from_millis(400), |v| {
+        v["type"] == "queue_update" && v["followUp"] == json!([])
+    })
+    .await;
+    assert_eq!(qu_rm["steering"], json!(["antre 1", "antre 2"]));
+    let rm1 = recv_response(&mut out_rx, "rm1", std::time::Duration::from_millis(400)).await;
+    assert_eq!(rm1["data"]["removed"], true);
+
+    send_cmd(
+        &cmd_tx,
+        json!({ "id": "rm2", "type": "remove_queued_follow_up", "message": "jadwal antre" }),
+    );
+    let rm2 = recv_response(&mut out_rx, "rm2", std::time::Duration::from_millis(400)).await;
+    assert_eq!(rm2["data"]["removed"], false);
+
     // 4. clear_queue mengembalikan teks & mengosongkan antrean
     send_cmd(&cmd_tx, json!({ "id": "cq", "type": "clear_queue" }));
     let qu_empty = recv_matching(&mut out_rx, std::time::Duration::from_millis(400), |v| {

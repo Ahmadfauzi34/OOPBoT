@@ -277,6 +277,97 @@ class AgentProcessJobExecutorTest {
   }
 
   @Test
+  fun busySessionQueuesFollowUpAndAttributesOnlyItsOwnTurn() = runTest {
+    val session = FakeAgentSession(initialState = AgentProcessState.Ready)
+    session.busy.value = true
+    session.appendItem(TimelineItem.User(key = "u0", text = "user ask", images = emptyList(), timestamp = 1L))
+    session.onPrompt = { msg ->
+      session.queuedFollowUps += msg
+      backgroundScope.launch {
+        delay(1_000L)
+        // The user turn ahead finishes first; its reply and error are not the scheduled run's.
+        session.appendItem(
+          TimelineItem.AssistantText(key = "a0", markdown = "user reply", streaming = false, timestamp = 2L),
+        )
+        session.appendItem(TimelineItem.Error(key = "e0", cause = ErrorCause.Request("user turn failed")))
+        session.queuedFollowUps.remove(msg)
+        session.appendItem(TimelineItem.User(key = "u1", text = msg, images = emptyList(), timestamp = 3L))
+        delay(1_000L)
+        session.appendItem(
+          TimelineItem.AssistantText(key = "a1", markdown = "scheduled summary", streaming = false, timestamp = 4L),
+        )
+        session.settleRun()
+      }
+      "queued"
+    }
+    val executor = AgentProcessJobExecutor(FakeAgentOpener(session), errorText = ::formatCause)
+    val deferred = async { executor.execute(sampleJob()) {} }
+    runCurrent()
+    advanceTimeBy(3_000L)
+    runCurrent()
+    val result = deferred.await()
+    assertEquals(ScheduleRunStatus.Succeeded, result.status)
+    assertEquals("scheduled summary", result.summary)
+    assertEquals(1, session.followUpPrompts.size)
+    assertEquals(false, session.aborted)
+  }
+
+  @Test
+  fun cancellationWhileQueuedBehindUserTurnWithdrawsPromptWithoutAborting() = runTest {
+    val session = FakeAgentSession(initialState = AgentProcessState.Ready)
+    session.busy.value = true
+    session.onPrompt = { msg ->
+      session.queuedFollowUps += msg
+      "queued"
+    }
+    val executor = AgentProcessJobExecutor(FakeAgentOpener(session), errorText = ::formatCause)
+    val job = launch {
+      try {
+        executor.execute(sampleJob()) {}
+      } catch (_: CancellationException) {
+        // Expected on run timeout/cancel.
+      }
+    }
+    runCurrent()
+    job.cancel()
+    runCurrent()
+    // The queued prompt is withdrawn; the user turn ahead of it is not aborted.
+    assertEquals(session.followUpPrompts, session.removedFollowUps)
+    assertTrue(session.queuedFollowUps.isEmpty())
+    assertEquals(false, session.aborted)
+    assertEquals(false, session.stoppedBackground)
+  }
+
+  @Test
+  fun queuedPromptThatNeverRunsFailsInsteadOfClaimingTheTurnAhead() = runTest {
+    val session = FakeAgentSession(initialState = AgentProcessState.Ready)
+    session.busy.value = true
+    session.appendItem(TimelineItem.User(key = "u0", text = "user ask", images = emptyList(), timestamp = 1L))
+    session.onPrompt = { msg ->
+      session.queuedFollowUps += msg
+      backgroundScope.launch {
+        delay(1_000L)
+        session.appendItem(
+          TimelineItem.AssistantText(key = "a0", markdown = "user reply", streaming = false, timestamp = 2L),
+        )
+        // The user aborted their turn: the queue is never drained.
+        session.settleRun()
+      }
+      "queued"
+    }
+    val executor = AgentProcessJobExecutor(FakeAgentOpener(session), errorText = ::formatCause)
+    val deferred = async { executor.execute(sampleJob()) {} }
+    runCurrent()
+    advanceTimeBy(2_000L)
+    runCurrent()
+    val result = deferred.await()
+    assertEquals(ScheduleRunStatus.Failed, result.status)
+    assertNull(result.summary)
+    assertTrue(session.queuedFollowUps.isEmpty())
+    assertEquals(false, session.aborted)
+  }
+
+  @Test
   fun tooManyRunningReturnsSkipped() = runTest {
     val opener = object : ScheduledAgentOpener {
       override suspend fun open(
@@ -337,6 +428,9 @@ class AgentProcessJobExecutorTest {
       private set
 
     var onPrompt: suspend (String) -> String = { "started" }
+    val followUpPrompts = mutableListOf<String>()
+    val queuedFollowUps = mutableListOf<String>()
+    val removedFollowUps = mutableListOf<String>()
     var aborted = false
     var stoppedBackground = false
     var activeSuppressionLeases = 0
@@ -360,7 +454,15 @@ class AgentProcessJobExecutorTest {
       timelineState.value = current.copy(items = current.items.toList())
     }
 
-    override suspend fun prompt(message: String): String = onPrompt(message)
+    override suspend fun promptFollowUp(message: String): String {
+      followUpPrompts += message
+      return onPrompt(message)
+    }
+
+    override suspend fun removeQueuedFollowUp(message: String): Boolean {
+      removedFollowUps += message
+      return queuedFollowUps.remove(message)
+    }
 
     override suspend fun abort() {
       aborted = true

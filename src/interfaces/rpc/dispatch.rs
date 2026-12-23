@@ -564,6 +564,29 @@ impl RpcRuntime {
                     }
                     Self::send_response(&id, "abort_retry", json!({}));
                 }
+                "remove_queued_follow_up" => {
+                    // Removes one queued follow-up by exact text (a scheduled run withdrawing its own
+                    // prompt); steering, other follow-ups, and wakeups are untouched, unlike clear_queue.
+                    let message = cmd["message"].as_str().unwrap_or_default();
+                    let removed = {
+                        let mut m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
+                        match m.follow_up_queue.iter().position(|q| q.message == message) {
+                            Some(index) => {
+                                m.follow_up_queue.remove(index);
+                                true
+                            }
+                            None => false,
+                        }
+                    };
+                    if removed {
+                        self.emit_queue_update();
+                    }
+                    Self::send_response(
+                        &id,
+                        "remove_queued_follow_up",
+                        json!({ "removed": removed }),
+                    );
+                }
                 "clear_queue" => {
                     let (steering_texts, follow_up_texts) = {
                         let mut m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
