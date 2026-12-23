@@ -22,6 +22,7 @@ class PanesTest {
     override val busy = MutableStateFlow(false)
     override val holdsEngine = MutableStateFlow(false)
     override val waitingOnBackground = MutableStateFlow(false)
+    override val queuedWork = MutableStateFlow(false)
 
     override suspend fun abort() = Unit
 

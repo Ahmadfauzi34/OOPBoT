@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Idle parking respects queued work:** a hidden chat whose engine held queued steering/follow-up messages could be parked after the idle delay (or to make room), discarding the queue, since parking only checked that no turn or background task held the engine. Parking now decides from one pure predicate — shown, turn running, queued work, and background/wakeup alive each block it — used by both the idle timer and making room; the idle delay and its default are unchanged.
+
 ## [0.5.36] - 2026-12-22
 
 ### Fixed

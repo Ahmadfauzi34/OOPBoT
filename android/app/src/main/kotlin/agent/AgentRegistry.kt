@@ -53,6 +53,12 @@ internal interface ManagedProcess {
    */
   val waitingOnBackground: StateFlow<Boolean>
 
+  /**
+   * Whether steering or follow-up messages wait in the engine's queue for a later turn (with the same post-release
+   * grace as [holdsEngine]): parking would discard them, since they live only in the engine.
+   */
+  val queuedWork: StateFlow<Boolean>
+
   suspend fun abort()
 
   /** Stops the engine's background tasks, if it runs any. */
@@ -110,9 +116,10 @@ internal class TooManyRunning(val open: Int, val limit: Int, val shownIdle: Bool
 }
 
 /**
- * The app's open agent processes, at most [maxRunning]. A process that neither [holds its engine][ManagedProcess.holdsEngine]
- * nor is shown in a pane is parked after [idleParkMillis], never while that is null, and opening one more parks the idle
- * process shown least recently, never one a pane shows: its engine ends, but the chat and its history are kept, so opening
+ * The app's open agent processes, at most [maxRunning]. A process no [IdleParkState] blocker stands for — not shown in a
+ * pane, no turn running, nothing queued, no background task or pending wakeup — is parked after [idleParkMillis], never
+ * while that is null, and opening one more parks the parkable process shown least recently, never one a pane shows: its
+ * engine ends, but the chat and its history are kept, so opening
  * its session again shows the history while the engine restarts. A changed idle delay counts from the change. Lowering
  * [maxRunning] parks hidden idle processes down to it at once, and the rest as they let go of their engine or more chats
  * open. At most [MAX_PARKED] chats stay parked; the least recently parked is closed for good. [onWorkEnded] hears each
@@ -304,9 +311,9 @@ internal class AgentRegistry<P : ManagedProcess>(
     hiddenIdleByLastShown().take((entries.size - maxRunning.value).coerceAtLeast(0)).forEach(::park)
   }
 
-  /** The processes that neither hold their engine nor are shown, which may be parked to make room; least recently shown first. */
+  /** The processes no park blocker stands for, which may be parked to make room; least recently shown first. */
   private fun hiddenIdleByLastShown(): List<P> = entries.entries
-    .filter { !it.key.holdsEngine.value && paneOf(it.key) == null }
+    .filter { canParkToMakeRoom(it.key.idleParkState(shown = paneOf(it.key) != null, idleParkMillis = null)) }
     .sortedBy { it.value.lastShown }
     .map { it.key }
 
@@ -373,9 +380,10 @@ internal class AgentRegistry<P : ManagedProcess>(
     launch {
       process.sessionFile.collect { path -> if (path != null) rekey(process, ChatKey.session(path)) }
     }
-    // How long until the process parks: null while it holds its engine, a pane shows it, or idle chats keep their engine.
-    combine(process.holdsEngine, shownState, idleParkMillis) { holding, panes, millis ->
-      if (holding || panes.values.any { it === process }) null else millis
+    // How long until the process parks: the idle delay while no blocker stands, null while one does or Never is set.
+    // holdsEngine covers turn and background/wakeup changes; the state itself is read live when any input moves.
+    combine(process.holdsEngine, process.queuedWork, shownState, idleParkMillis) { _, _, _, millis ->
+      idleParkDelayMillis(process.idleParkState(shown = paneOf(process) != null, idleParkMillis = millis))
     }
       .distinctUntilChanged()
       .collectLatest { millis ->
