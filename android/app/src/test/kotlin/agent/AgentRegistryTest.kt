@@ -48,6 +48,7 @@ class AgentRegistryTest {
     override val waitingOnBackground: StateFlow<Boolean> = backgroundTasks.map { it > 0 }
       .releasedAfter(holdGraceMillis)
       .stateIn(CoroutineScope(Dispatchers.Unconfined), SharingStarted.Eagerly, false)
+    override val queuedWork = MutableStateFlow(false)
     var closed = false
     var parked = false
     var restarts = 0
@@ -163,6 +164,37 @@ class AgentRegistryTest {
     waiting.backgroundTasks.value = 0
     delay(300)
 
+    assertTrue(waiting.parked)
+  }
+
+  @Test
+  fun queuedWorkKeepsAHiddenChatUntilTheQueueEmpties() = registryTest { registry ->
+    idleParkMillis.value = 50
+    val waiting = registry.open(CWD, "/s/queued.jsonl")
+    waiting.queuedWork.value = true
+    delay(300)
+
+    assertFalse(waiting.parked)
+
+    waiting.queuedWork.value = false
+    delay(300)
+
+    assertTrue(waiting.parked)
+  }
+
+  @Test
+  fun queuedWorkHoldsItsSlotWhenMakingRoom() = registryTest { registry ->
+    val waiting = registry.open(CWD, "/s/queued.jsonl")
+    List(3) { registry.open(CWD, "/s/$it.jsonl") }.forEach { it.busy.value = true }
+    waiting.queuedWork.value = true
+    settle()
+
+    assertThrows(TooManyRunning::class.java) { registry.open(CWD, null) }
+    assertFalse(waiting.parked || waiting.closed)
+
+    waiting.queuedWork.value = false
+    settle()
+    registry.open(CWD, null)
     assertTrue(waiting.parked)
   }
 

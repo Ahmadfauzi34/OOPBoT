@@ -309,6 +309,15 @@ internal class AgentProcess(
     backgroundTasksState.map { it > 0 }.releasedAfter(HOLD_GRACE_MILLIS)
       .stateIn(processScope, SharingStarted.Eagerly, false)
 
+  /**
+   * Steering/follow-up messages the engine queues for a later turn, as its `queue_update` events last said, let go
+   * [HOLD_GRACE_MILLIS] late like [holdsEngine]: a queue emptying into the turn that takes it must not read as idle in
+   * between, and parking in that gap would discard the messages.
+   */
+  override val queuedWork: StateFlow<Boolean> =
+    timeline.state.map { it.queue.isNotEmpty() }.releasedAfter(HOLD_GRACE_MILLIS)
+      .stateIn(processScope, SharingStarted.Eagerly, false)
+
   /** Whether the latest start/restart was authorized to connect from the background. */
   @Volatile
   private var lastAllowBackground: Boolean = launchOptions.allowBackground
