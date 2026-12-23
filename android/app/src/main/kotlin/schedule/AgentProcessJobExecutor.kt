@@ -115,6 +115,14 @@ internal class AgentProcessJobExecutor(
     val readyError = readyStateFailure(readyState, session, job)
     if (readyError != null) return readyError
 
+    return promptAndFinish(session, job, turn)
+  }
+
+  private suspend fun promptAndFinish(
+    session: ScheduledAgentSession,
+    job: ScheduledJob,
+    turn: ScheduledTurn,
+  ): JobExecutionResult {
     val runsBefore = session.completedRuns
     val prePromptItemKeys = session.timelineState.value.items.mapTo(HashSet()) { it.key }
     val outgoingPrompt = ScheduledPromptEnvelope.format(job, clock())
@@ -262,12 +270,11 @@ internal class AgentProcessJobExecutor(
       runCatching { opener.parkIfHidden(session) }
       return
     }
-    val prompt = turn.prompt ?: return
-    if (turn.disposition == "handled") return
+    val prompt = turn.prompt
+    if (prompt == null || turn.disposition == "handled") return
     if (turn.disposition != "started") {
       val removed = runCatching { session.removeQueuedFollowUp(prompt) }.getOrDefault(false)
-      if (removed) return
-      if (!turn.startedOn(session)) return
+      if (removed || !turn.startedOn(session)) return
     }
     runCatching { session.abort() }
     runCatching { session.stopBackgroundTasks() }
@@ -302,30 +309,21 @@ internal class AgentProcessJobExecutor(
     val anchor = items.indexOfLast { item ->
       item is TimelineItem.User && item.key !in prePromptItemKeys && item.text == outgoingPrompt
     }
-    if (anchor >= 0) {
-      val own = items.subList(anchor + 1, items.size)
-      val error = own.filterIsInstance<TimelineItem.Error>().lastOrNull()
-      if (error != null) return TurnOutcome.Error(errorText(error.cause).take(MAX_SUMMARY_CHARS))
-      val summary = own.filterIsInstance<TimelineItem.AssistantText>()
-        .lastOrNull { it.markdown.isNotBlank() }?.markdown?.take(MAX_SUMMARY_CHARS)
-      return TurnOutcome.Success(summary)
+    if (anchor >= 0) return outcomeOf(items.subList(anchor + 1, items.size))
+    val own = items.asReversed().takeWhile { it.key !in prePromptItemKeys && it !is TimelineItem.User }
+    return outcomeOf(own.reversed())
+  }
+
+  /** Newest error wins; otherwise the newest non-blank assistant text is the summary. */
+  private fun outcomeOf(items: List<TimelineItem>): TurnOutcome {
+    val error = items.filterIsInstance<TimelineItem.Error>().lastOrNull()
+    val summary = items.filterIsInstance<TimelineItem.AssistantText>()
+      .lastOrNull { it.markdown.isNotBlank() }?.markdown?.take(MAX_SUMMARY_CHARS)
+    return if (error != null) {
+      TurnOutcome.Error(errorText(error.cause).take(MAX_SUMMARY_CHARS))
+    } else {
+      TurnOutcome.Success(summary)
     }
-    var summary: String? = null
-    for (item in items.asReversed()) {
-      if (item.key in prePromptItemKeys) return TurnOutcome.Success(summary)
-      when (item) {
-        is TimelineItem.Error -> return TurnOutcome.Error(errorText(item.cause).take(MAX_SUMMARY_CHARS))
-
-        is TimelineItem.AssistantText -> {
-          if (summary == null && item.markdown.isNotBlank()) summary = item.markdown.take(MAX_SUMMARY_CHARS)
-        }
-
-        is TimelineItem.User -> return TurnOutcome.Success(summary)
-
-        else -> Unit
-      }
-    }
-    return TurnOutcome.Success(summary)
   }
 
   private fun AgentProcessState.isTerminal(): Boolean =
