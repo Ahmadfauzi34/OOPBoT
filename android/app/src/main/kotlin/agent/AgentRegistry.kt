@@ -313,19 +313,9 @@ internal class AgentRegistry<P : ManagedProcess>(
 
   /** The processes no park blocker stands for, which may be parked to make room; least recently shown first. */
   private fun hiddenIdleByLastShown(): List<P> = entries.entries
-    .filter { canParkToMakeRoom(idleParkState(it.key, idleParkMillis = null)) }
+    .filter { canParkToMakeRoom(it.key.idleParkState(shown = paneOf(it.key) != null, idleParkMillis = null)) }
     .sortedBy { it.value.lastShown }
     .map { it.key }
-
-  /** [process]'s park blockers as they stand now; [idleParkMillis] is the delay in force, null for Never or making room. */
-  private fun idleParkState(process: P, idleParkMillis: Long?): IdleParkState = IdleParkState(
-    shown = paneOf(process) != null,
-    idleParkMillis = idleParkMillis,
-    turnActive = process.busy.value,
-    queuedWork = process.queuedWork.value,
-    // holdsEngine folds in the hold grace, so the handoff between a turn and a background wakeup never reads as idle.
-    backgroundOrWakeupAlive = process.waitingOnBackground.value || process.holdsEngine.value,
-  )
 
   private fun add(key: ChatKey, process: P) {
     val entry = Entry(++tick)
@@ -393,7 +383,7 @@ internal class AgentRegistry<P : ManagedProcess>(
     // How long until the process parks: the idle delay while no blocker stands, null while one does or Never is set.
     // holdsEngine covers turn and background/wakeup changes; the state itself is read live when any input moves.
     combine(process.holdsEngine, process.queuedWork, shownState, idleParkMillis) { _, _, _, millis ->
-      idleParkDelayMillis(idleParkState(process, millis))
+      idleParkDelayMillis(process.idleParkState(shown = paneOf(process) != null, idleParkMillis = millis))
     }
       .distinctUntilChanged()
       .collectLatest { millis ->

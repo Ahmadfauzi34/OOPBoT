@@ -34,3 +34,13 @@ internal fun idleParkDelayMillis(state: IdleParkState): Long? = if (state.parkab
  * only the waiting is skipped, so making room never discards work the engine still owes.
  */
 internal fun canParkToMakeRoom(state: IdleParkState): Boolean = state.parkable
+
+/** This process's park blockers as they stand now; [idleParkMillis] is the delay in force, null for Never or making room. */
+internal fun ManagedProcess.idleParkState(shown: Boolean, idleParkMillis: Long?): IdleParkState = IdleParkState(
+  shown = shown,
+  idleParkMillis = idleParkMillis,
+  turnActive = busy.value,
+  queuedWork = queuedWork.value,
+  // holdsEngine folds in the hold grace, so the handoff between a turn and a background wakeup never reads as idle.
+  backgroundOrWakeupAlive = waitingOnBackground.value || holdsEngine.value,
+)
