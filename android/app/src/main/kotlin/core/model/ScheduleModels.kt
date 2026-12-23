@@ -47,6 +47,7 @@ internal enum class ScheduleRunStatus(val wire: String) {
   Succeeded("succeeded"),
   Failed("failed"),
   Skipped("skipped"),
+  Coalesced("coalesced"),
   Missed("missed"),
   TimedOut("timed_out"),
   ;

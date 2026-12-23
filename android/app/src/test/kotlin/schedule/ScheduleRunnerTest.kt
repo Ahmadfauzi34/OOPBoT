@@ -206,6 +206,10 @@ class ScheduleRunnerTest {
     runCurrent()
 
     assertEquals(2, queueExecutions.get())
+    // 3 overlapping triggers: first queued the follow-up, the other two merged and are recorded Coalesced.
+    val queueStatuses = harness.repository.listRuns(queueJob.id).map { it.status }
+    assertEquals(2, queueStatuses.count { it == ScheduleRunStatus.Coalesced })
+    assertEquals(2, queueStatuses.count { it == ScheduleRunStatus.Succeeded })
     // Seamless Active handoff between run 1 and coalesced run 2 (never dipped to Off mid-queue).
     assertEquals(listOf(KeepAliveMode.Active, KeepAliveMode.Off), harness.modeTransitions)
     // runNow never modified nextRunAt.

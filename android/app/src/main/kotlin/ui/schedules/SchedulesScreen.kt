@@ -379,7 +379,7 @@ internal fun ScheduleStatusChip(status: ScheduleRunStatus) {
 
     ScheduleRunStatus.Failed, ScheduleRunStatus.TimedOut -> colors.destructive to colors.dangerSoft
 
-    ScheduleRunStatus.Never, ScheduleRunStatus.Skipped, ScheduleRunStatus.Missed ->
+    ScheduleRunStatus.Never, ScheduleRunStatus.Skipped, ScheduleRunStatus.Coalesced, ScheduleRunStatus.Missed ->
       colors.foregroundMuted to colors.surface2
   }
   Row(
