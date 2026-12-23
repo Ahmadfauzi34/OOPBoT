@@ -2447,6 +2447,28 @@ impl AcpRpcBridge {
                                 }
                             }
                         }
+                        "remove_queued_follow_up" => {
+                            let message = cmd["message"].as_str().unwrap_or_default();
+                            let removed = match self
+                                .follow_up_queue
+                                .iter()
+                                .position(|(m, _)| m == message)
+                            {
+                                Some(index) => {
+                                    self.follow_up_queue.remove(index);
+                                    true
+                                }
+                                None => false,
+                            };
+                            if removed {
+                                self.emit_queue_update();
+                            }
+                            self.send_response(
+                                &id,
+                                "remove_queued_follow_up",
+                                json!({ "removed": removed }),
+                            );
+                        }
                         "clear_queue" => {
                             let steering: Vec<String> = self
                                 .steering_queue

@@ -405,6 +405,24 @@ internal class AgentProcess(
   }
 
   /**
+   * Like [prompt], but a busy engine queues [message] as a follow-up — its own turn after the running one —
+   * instead of steering into that turn. Scheduled runs use this so firing during a user turn never merges
+   * into it. Returns the engine's `disposition`: `started`, `queued` or `handled`.
+   */
+  suspend fun promptFollowUp(message: String): String {
+    val params = messageParams(message, emptyList()).put("streamingBehavior", "followUp")
+    return call("prompt", params, timeoutMillis = null).optString("disposition")
+  }
+
+  /**
+   * Removes the first queued follow-up whose text is exactly [message]; true when one was still queued.
+   * False means it already left the queue (its turn started, or the queue was cleared), so the caller must
+   * not assume the running turn is the one it queued. Other queued messages are untouched, unlike [clearQueue].
+   */
+  suspend fun removeQueuedFollowUp(message: String): Boolean =
+    call("remove_queued_follow_up", JSONObject().put("message", message)).optBoolean("removed")
+
+  /**
    * Queues [message] as a steer, even while the engine is idle, since the next run the engine starts takes the queued steers into
    * its first turn. Returns the engine's `disposition`: `queued`, or `handled` when an extension consumed it. The engine answers after
    * the extensions' `input` handlers, which can wait on the user, so this waits without a deadline and with no

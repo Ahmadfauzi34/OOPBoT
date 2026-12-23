@@ -31,7 +31,11 @@ internal interface ScheduledAgentSession {
   val timelineState: StateFlow<TimelineState>
   val completedRuns: Long
 
-  suspend fun prompt(message: String): String
+  /** Sends [message] as its own turn: started now when idle, queued as a follow-up behind a running turn. */
+  suspend fun promptFollowUp(message: String): String
+
+  /** Removes [message] from the follow-up queue; false when it already left the queue. */
+  suspend fun removeQueuedFollowUp(message: String): Boolean
 
   suspend fun abort()
 
@@ -80,14 +84,15 @@ internal class AgentProcessJobExecutor(
       )
     }
 
+    val turn = ScheduledTurn()
     return try {
       session.sessionFile.value?.let(onSessionPath)
       session.suppressScheduleProposals().use {
-        runOnSession(session, job, onSessionPath)
+        runOnSession(session, job, onSessionPath, turn)
       }
     } catch (cancelled: CancellationException) {
       withContext(NonCancellable) {
-        abortSession(session)
+        abortSession(session, turn)
       }
       throw cancelled
     } finally {
@@ -100,20 +105,30 @@ internal class AgentProcessJobExecutor(
     session: ScheduledAgentSession,
     job: ScheduledJob,
     onSessionPath: (String) -> Unit,
+    turn: ScheduledTurn,
   ): JobExecutionResult {
     val readyState = withTimeoutOrNull(connectTimeoutMillis) {
       session.state.first { it !is AgentProcessState.Starting && it !is AgentProcessState.Installing }
-    } ?: return abortAndFail(session, job, ScheduleRunStatus.TimedOut, "Timed out connecting to agent")
+    } ?: return abortAndFail(session, job, turn, ScheduleRunStatus.TimedOut, "Timed out connecting to agent")
 
     session.sessionFile.value?.let(onSessionPath)
     val readyError = readyStateFailure(readyState, session, job)
     if (readyError != null) return readyError
 
+    return promptAndFinish(session, job, turn)
+  }
+
+  private suspend fun promptAndFinish(
+    session: ScheduledAgentSession,
+    job: ScheduledJob,
+    turn: ScheduledTurn,
+  ): JobExecutionResult {
     val runsBefore = session.completedRuns
     val prePromptItemKeys = session.timelineState.value.items.mapTo(HashSet()) { it.key }
     val outgoingPrompt = ScheduledPromptEnvelope.format(job, clock())
+    turn.sent(outgoingPrompt, prePromptItemKeys)
     val disposition = try {
-      session.prompt(outgoingPrompt)
+      session.promptFollowUp(outgoingPrompt)
     } catch (error: RpcError) {
       return JobExecutionResult(
         status = ScheduleRunStatus.Failed,
@@ -122,11 +137,21 @@ internal class AgentProcessJobExecutor(
       )
     }
 
-    return if (disposition != "handled" && !awaitTurnCompletion(session, runsBefore)) {
-      abortAndFail(session, job, ScheduleRunStatus.Failed, TURN_START_TIMEOUT_ERROR)
-    } else {
-      buildFinalResult(session, job, prePromptItemKeys)
+    turn.disposition = disposition
+    if (disposition != "handled" && !awaitTurnCompletion(session, runsBefore)) {
+      return abortAndFail(session, job, turn, ScheduleRunStatus.Failed, TURN_START_TIMEOUT_ERROR)
     }
+    if (disposition == "queued" && !session.state.value.isTerminal() && !turn.startedOn(session)) {
+      // The turn ahead ended without draining the queue (aborted, or the queue was cleared): this run
+      // never started, so its result must not be read off that turn. Drop the queued prompt with it.
+      runCatching { session.removeQueuedFollowUp(outgoingPrompt) }
+      return JobExecutionResult(
+        status = ScheduleRunStatus.Failed,
+        sessionPath = session.sessionFile.value ?: job.sessionPath,
+        error = QUEUED_TURN_NEVER_RAN_ERROR,
+      )
+    }
+    return buildFinalResult(session, job, prePromptItemKeys, outgoingPrompt)
   }
 
   private fun readyStateFailure(
@@ -159,6 +184,7 @@ internal class AgentProcessJobExecutor(
     session: ScheduledAgentSession,
     job: ScheduledJob,
     prePromptItemKeys: Set<String>,
+    outgoingPrompt: String,
   ): JobExecutionResult {
     val finalSession = session.sessionFile.value ?: job.sessionPath
     return when (val finalState = session.state.value) {
@@ -174,7 +200,9 @@ internal class AgentProcessJobExecutor(
         error = finalState.stderr.ifBlank { "Agent exited mid-run (code=${finalState.code ?: "unknown"})" },
       )
 
-      else -> when (val outcome = extractTurnOutcome(session.timelineState.value.items, prePromptItemKeys)) {
+      else -> when (
+        val outcome = extractTurnOutcome(session.timelineState.value.items, prePromptItemKeys, outgoingPrompt)
+      ) {
         is TurnOutcome.Error -> JobExecutionResult(
           status = ScheduleRunStatus.Failed,
           sessionPath = finalSession,
@@ -216,11 +244,12 @@ internal class AgentProcessJobExecutor(
   private suspend fun abortAndFail(
     session: ScheduledAgentSession,
     job: ScheduledJob,
+    turn: ScheduledTurn,
     status: ScheduleRunStatus,
     error: String,
   ): JobExecutionResult {
     withContext(NonCancellable) {
-      abortSession(session)
+      abortSession(session, turn)
     }
     return JobExecutionResult(
       status = status,
@@ -229,33 +258,72 @@ internal class AgentProcessJobExecutor(
     )
   }
 
-  private suspend fun abortSession(session: ScheduledAgentSession) {
+  /**
+   * Stops only what this run owns. A prompt still queued behind a user turn is removed from the queue and
+   * the user turn (and its background tasks) keeps running; aborting then would kill the user's work, not
+   * the schedule's. Abort happens only when the scheduled turn itself is the running one: it started
+   * outright, or it left the queue and its prompt item is on the timeline.
+   */
+  private suspend fun abortSession(session: ScheduledAgentSession, turn: ScheduledTurn) {
     val currentState = session.state.value
     if (currentState is AgentProcessState.Starting || currentState is AgentProcessState.Installing) {
       runCatching { opener.parkIfHidden(session) }
       return
     }
+    val prompt = turn.prompt
+    if (prompt == null || turn.disposition == "handled") return
+    if (turn.disposition != "started") {
+      val removed = runCatching { session.removeQueuedFollowUp(prompt) }.getOrDefault(false)
+      if (removed || !turn.startedOn(session)) return
+    }
     runCatching { session.abort() }
     runCatching { session.stopBackgroundTasks() }
   }
 
-  private fun extractTurnOutcome(items: List<TimelineItem>, prePromptItemKeys: Set<String>): TurnOutcome {
-    var summary: String? = null
-    for (item in items.asReversed()) {
-      if (item.key in prePromptItemKeys) return TurnOutcome.Success(summary)
-      when (item) {
-        is TimelineItem.Error -> return TurnOutcome.Error(errorText(item.cause).take(MAX_SUMMARY_CHARS))
+  /** What this run sent and what the engine said, so cleanup can tell its turn from a user's. */
+  private class ScheduledTurn {
+    var prompt: String? = null
+      private set
+    var prePromptItemKeys: Set<String> = emptySet()
+      private set
+    var disposition: String? = null
 
-        is TimelineItem.AssistantText -> {
-          if (summary == null && item.markdown.isNotBlank()) summary = item.markdown.take(MAX_SUMMARY_CHARS)
-        }
-
-        is TimelineItem.User -> return TurnOutcome.Success(summary)
-
-        else -> Unit
-      }
+    fun sent(prompt: String, prePromptItemKeys: Set<String>) {
+      this.prompt = prompt
+      this.prePromptItemKeys = prePromptItemKeys
     }
-    return TurnOutcome.Success(summary)
+
+    /** True once the scheduled prompt's own item is on the timeline: its turn has started. */
+    fun startedOn(session: ScheduledAgentSession): Boolean = session.timelineState.value.items.any { item ->
+      item is TimelineItem.User && item.key !in prePromptItemKeys && item.text == prompt
+    }
+  }
+
+  private fun extractTurnOutcome(
+    items: List<TimelineItem>,
+    prePromptItemKeys: Set<String>,
+    outgoingPrompt: String,
+  ): TurnOutcome {
+    // Anchor at the scheduled prompt's own timeline item when it has one: everything before it belongs to
+    // the turn it queued behind, so that turn's reply or error is never attributed to this run.
+    val anchor = items.indexOfLast { item ->
+      item is TimelineItem.User && item.key !in prePromptItemKeys && item.text == outgoingPrompt
+    }
+    if (anchor >= 0) return outcomeOf(items.subList(anchor + 1, items.size))
+    val own = items.asReversed().takeWhile { it.key !in prePromptItemKeys && it !is TimelineItem.User }
+    return outcomeOf(own.reversed())
+  }
+
+  /** Newest error wins; otherwise the newest non-blank assistant text is the summary. */
+  private fun outcomeOf(items: List<TimelineItem>): TurnOutcome {
+    val error = items.filterIsInstance<TimelineItem.Error>().lastOrNull()
+    val summary = items.filterIsInstance<TimelineItem.AssistantText>()
+      .lastOrNull { it.markdown.isNotBlank() }?.markdown?.take(MAX_SUMMARY_CHARS)
+    return if (error != null) {
+      TurnOutcome.Error(errorText(error.cause).take(MAX_SUMMARY_CHARS))
+    } else {
+      TurnOutcome.Success(summary)
+    }
   }
 
   private fun AgentProcessState.isTerminal(): Boolean =
@@ -272,6 +340,8 @@ internal class AgentProcessJobExecutor(
     const val TURN_START_GRACE_MILLIS = 15_000L
     private const val MAX_SUMMARY_CHARS = 500
     private const val TURN_START_TIMEOUT_ERROR = "Timed out waiting for agent turn to start"
+    private const val QUEUED_TURN_NEVER_RAN_ERROR =
+      "Scheduled prompt queued behind a session turn that ended before it started"
   }
 }
 
@@ -296,7 +366,9 @@ private class ProcessSessionAdapter(val process: AgentProcess) : ScheduledAgentS
   override val timelineState: StateFlow<TimelineState> get() = process.timeline.state
   override val completedRuns: Long get() = process.timeline.completedRuns
 
-  override suspend fun prompt(message: String): String = process.prompt(message)
+  override suspend fun promptFollowUp(message: String): String = process.promptFollowUp(message)
+
+  override suspend fun removeQueuedFollowUp(message: String): Boolean = process.removeQueuedFollowUp(message)
 
   override suspend fun abort() = process.abort()
 
