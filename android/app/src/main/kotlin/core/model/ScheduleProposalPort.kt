@@ -31,6 +31,12 @@ internal interface ScheduleProposalApprover {
   suspend fun createJob(draft: NewScheduledJob): ScheduledJob
 
   suspend fun deleteJob(jobId: String)
+
+  /** Jobs belonging to the chat owning [activeSessionPath]; other chats' jobs are never returned. */
+  suspend fun listJobsForSession(activeSessionPath: String): List<ScheduledJob>
+
+  /** Deletes [jobId] only when it belongs to that chat; null when unknown or another chat's. */
+  suspend fun cancelJobForSession(jobId: String, activeSessionPath: String): ScheduledJob?
 }
 
 /** Validated schedule proposal held by `AgentProcess` while awaiting explicit user approval. */

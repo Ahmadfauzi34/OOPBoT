@@ -129,6 +129,12 @@ internal class AppGraph(
     override suspend fun createJob(draft: NewScheduledJob): ScheduledJob = scheduleRepository.createJob(draft)
 
     override suspend fun deleteJob(jobId: String) = scheduleRepository.deleteJob(jobId)
+
+    override suspend fun listJobsForSession(activeSessionPath: String) =
+      scheduleRepository.listJobsForSession(activeSessionPath)
+
+    override suspend fun cancelJobForSession(jobId: String, activeSessionPath: String) =
+      scheduleRepository.cancelJobForSession(jobId, activeSessionPath)
   }
   private val scheduleProposalHandler = if (scheduleProposalSummaryFormatter != null) {
     DefaultScheduleProposalHandler(

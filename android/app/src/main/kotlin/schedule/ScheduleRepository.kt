@@ -5,6 +5,7 @@ import app.oopbot.core.model.ScheduleRun
 import app.oopbot.core.model.ScheduleRunStatus
 import app.oopbot.core.model.ScheduleSpec
 import app.oopbot.core.model.ScheduledJob
+import app.oopbot.core.model.belongsToSession
 import app.oopbot.data.ScheduleDbStore
 import java.time.ZoneId
 import java.util.UUID
@@ -93,6 +94,7 @@ internal class ScheduleRepository(
       name = draft.name.trim(),
       cwd = draft.cwd.trim(),
       sessionPath = draft.sessionPath,
+      creatorSessionPath = draft.creatorSessionPath,
       prompt = draft.prompt.trim(),
       engine = draft.engine?.takeIf { it.isNotBlank() },
       spec = normalizedSpec,
@@ -144,6 +146,7 @@ internal class ScheduleRepository(
         lastRunAt = existing.lastRunAt,
         lastStatus = existing.lastStatus,
         lastError = existing.lastError,
+        creatorSessionPath = existing.creatorSessionPath,
         createdAt = existing.createdAt,
         updatedAt = now,
       )
@@ -173,6 +176,30 @@ internal class ScheduleRepository(
     withContext(ioDispatcher) {
       store.deleteJob(jobId)
       refreshAndSyncAlarmLocked()
+    }
+  }
+
+  /** Jobs belonging to the chat owning [activeSessionPath] (created there or bound to run there). */
+  suspend fun listJobsForSession(activeSessionPath: String): List<ScheduledJob> = mutex.withLock {
+    ensureInitializedLocked()
+    withContext(ioDispatcher) {
+      store.listJobs().filter { it.belongsToSession(activeSessionPath) }
+    }
+  }
+
+  /**
+   * Deletes [jobId] only when it belongs to the chat owning [activeSessionPath], checked and deleted under the
+   * same lock so ownership cannot change between check and delete. Returns the deleted job, or null when no such
+   * job belongs to that chat (unknown id and another chat's job are indistinguishable to the caller).
+   */
+  suspend fun cancelJobForSession(jobId: String, activeSessionPath: String): ScheduledJob? = mutex.withLock {
+    ensureInitializedLocked()
+    withContext(ioDispatcher) {
+      val job = store.getJob(jobId)?.takeIf { it.belongsToSession(activeSessionPath) }
+        ?: return@withContext null
+      store.deleteJob(job.id)
+      refreshAndSyncAlarmLocked()
+      job
     }
   }
 

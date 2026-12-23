@@ -106,6 +106,8 @@ internal data class ParsedScheduleProposal(
    * - Re-verifies `Once` trigger is still strictly in the future.
    * - Anchors `Interval` to [approvalNowMillis] so a long wait before tapping Allow does not immediately misfire.
    * - Binds `sessionPath` to [activeSessionFile] when [reuseSession] is true (failing if no session file exists yet).
+   * - Always records [activeSessionFile] as creator, so the creating chat can later list/cancel its own schedule
+   *   even when runs open a fresh chat.
    */
   fun toNewScheduledJob(approvalNowMillis: Long, activeSessionFile: String?): ScheduleJobBuildResult {
     val resolvedSession = if (reuseSession) {
@@ -137,6 +139,7 @@ internal data class ParsedScheduleProposal(
         name = name,
         cwd = cwd,
         sessionPath = resolvedSession,
+        creatorSessionPath = activeSessionFile?.takeIf { it.isNotBlank() },
         prompt = prompt,
         spec = finalSpec,
         timezone = timezone,

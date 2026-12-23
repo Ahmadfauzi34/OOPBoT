@@ -1,4 +1,5 @@
-//! SchedulePlugin — Tool `propose_schedule` untuk mengusulkan jadwal agen ke UI Android.
+//! SchedulePlugin — Tool `propose_schedule` untuk mengusulkan jadwal agen ke UI Android,
+//! plus `list_schedules`/`cancel_schedule` sebagai cermin jadwal milik sesi ini.
 //!
 //! Seluruh validasi kalender/cron final, persistensi SQLite, dan registrasi `AlarmManager`
 //! tetap berada 100% di sisi Android (`ScheduleRepository` / `AlarmScheduler`). Plugin ini
@@ -86,15 +87,53 @@ pub type ScheduleProposalCallback = Arc<
         + Sync,
 >;
 
+/// Permintaan baca/batal jadwal milik sesi ini; app Android tetap pemilik DB/alarm dan
+/// yang memverifikasi kepemilikan dari file sesi aktif (agen tidak pernah mengirim id sesi).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScheduleManageRequest {
+    List,
+    Cancel { job_id: String },
+}
+
+/// Hasil permintaan baca/batal dari sisi Android.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScheduleManageResult {
+    Listed { jobs: Vec<Value> },
+    Cancelled { job_id: String, name: String },
+    Invalid { error: String },
+}
+
+/// Satu jawaban channel `"schedules"`, proposal maupun manajemen, agar pending map RPC satu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScheduleChannelResult {
+    Proposal(ScheduleProposalResult),
+    Manage(ScheduleManageResult),
+}
+
+pub type ScheduleManageCallback = Arc<
+    dyn Fn(
+            ScheduleManageRequest,
+        )
+            -> Pin<Box<dyn Future<Output = Result<ScheduleManageResult, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 #[derive(Default)]
 struct SchedulePluginState {
     propose_cb: Mutex<Option<ScheduleProposalCallback>>,
+    manage_cb: Mutex<Option<ScheduleManageCallback>>,
     runtime_cwd: Mutex<Option<PathBuf>>,
 }
 
 impl SchedulePluginState {
     fn set_propose_handler(&self, cb: ScheduleProposalCallback) {
         let mut lock = self.propose_cb.lock().unwrap_or_else(|e| e.into_inner());
+        *lock = Some(cb);
+    }
+
+    fn set_manage_handler(&self, cb: ScheduleManageCallback) {
+        let mut lock = self.manage_cb.lock().unwrap_or_else(|e| e.into_inner());
         *lock = Some(cb);
     }
 
@@ -105,6 +144,13 @@ impl SchedulePluginState {
 
     fn propose_handler(&self) -> Option<ScheduleProposalCallback> {
         self.propose_cb
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn manage_handler(&self) -> Option<ScheduleManageCallback> {
+        self.manage_cb
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -140,6 +186,11 @@ impl SchedulePlugin {
         self.state.set_propose_handler(cb);
     }
 
+    /// Daftarkan callback baca/batal jadwal milik sesi ini ke Android UI via `RpcRuntime`.
+    pub fn set_manage_handler(&self, cb: ScheduleManageCallback) {
+        self.state.set_manage_handler(cb);
+    }
+
     /// Simpan `cwd` runtime RPC untuk validasi awal guardrail `reuseSession` lintas workspace.
     pub fn set_runtime_cwd(&self, cwd: PathBuf) {
         self.state.set_runtime_cwd(cwd);
@@ -161,11 +212,17 @@ impl Plugin for SchedulePlugin {
     }
 
     fn description(&self) -> &str {
-        "Mengusulkan pembuatan jadwal tugas otomatis (`propose_schedule`) melalui persetujuan user di OOPBoT Android."
+        "Mengusulkan pembuatan jadwal tugas otomatis (`propose_schedule`) melalui persetujuan user di OOPBoT Android, dan membaca/membatalkan jadwal milik sesi ini (`list_schedules`/`cancel_schedule`)."
     }
 
     fn register_tools(&self, registry: &mut ToolRegistry) {
         registry.register(Box::new(ProposeScheduleTool {
+            state: Arc::clone(&self.state),
+        }));
+        registry.register(Box::new(ListSchedulesTool {
+            state: Arc::clone(&self.state),
+        }));
+        registry.register(Box::new(CancelScheduleTool {
             state: Arc::clone(&self.state),
         }));
     }
@@ -620,6 +677,111 @@ impl Tool for ProposeScheduleTool {
     }
 }
 
+
+pub struct ListSchedulesTool {
+    state: Arc<SchedulePluginState>,
+}
+
+#[async_trait]
+impl Tool for ListSchedulesTool {
+    fn name(&self) -> &'static str {
+        "list_schedules"
+    }
+
+    fn description(&self) -> &'static str {
+        "List the scheduled tasks this chat owns — schedules created from this chat or bound to run in it — with their ids, kinds, and next run times. Schedules belonging to other chats are not shown; the user sees those in the app's Schedules screen. Use the ids returned here with `cancel_schedule`."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {}
+        })
+    }
+
+    fn preview(&self, _args: &Value) -> String {
+        "list_schedules".to_string()
+    }
+
+    async fn execute(&self, _args: &Value) -> Result<Value, String> {
+        let Some(handler) = self.state.manage_handler() else {
+            return Err(
+                "Daftar jadwal ('list_schedules') hanya tersedia di aplikasi OOPBoT Android"
+                    .to_string(),
+            );
+        };
+        match handler(ScheduleManageRequest::List).await? {
+            ScheduleManageResult::Listed { jobs } => Ok(json!({
+                "status": "listed",
+                "schedules": jobs,
+            })),
+            ScheduleManageResult::Cancelled { .. } => {
+                Err("Unexpected schedule response for list_schedules".to_string())
+            }
+            ScheduleManageResult::Invalid { error } => Err(error),
+        }
+    }
+}
+
+pub struct CancelScheduleTool {
+    state: Arc<SchedulePluginState>,
+}
+
+#[async_trait]
+impl Tool for CancelScheduleTool {
+    fn name(&self) -> &'static str {
+        "cancel_schedule"
+    }
+
+    fn description(&self) -> &'static str {
+        "Cancel one scheduled task this chat owns, by the `jobId` from `list_schedules`. Only schedules created from this chat or bound to run in it can be cancelled here — a schedule belonging to another chat is refused, and the user can cancel it in the app's Schedules screen. Cancelling deletes the schedule and its run history; it does not stop a run already in progress."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "jobId": {
+                    "type": "string",
+                    "description": "Id of the schedule to cancel, exactly as returned by `list_schedules`."
+                }
+            },
+            "required": ["jobId"]
+        })
+    }
+
+    fn preview(&self, args: &Value) -> String {
+        match args["jobId"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(job_id) => format!("cancel_schedule ({})", job_id.chars().take(60).collect::<String>()),
+            None => "cancel_schedule".to_string(),
+        }
+    }
+
+    async fn execute(&self, args: &Value) -> Result<Value, String> {
+        let job_id = optional_non_empty_str_alias(args, "jobId", "job_id", false)?
+            .ok_or_else(|| {
+                "argumen 'jobId' wajib diisi dengan id dari list_schedules".to_string()
+            })?;
+        let Some(handler) = self.state.manage_handler() else {
+            return Err(
+                "Pembatalan jadwal ('cancel_schedule') hanya tersedia di aplikasi OOPBoT Android"
+                    .to_string(),
+            );
+        };
+        match handler(ScheduleManageRequest::Cancel { job_id }).await? {
+            ScheduleManageResult::Cancelled { job_id, name } => Ok(json!({
+                "status": "cancelled",
+                "jobId": job_id,
+                "name": name,
+            })),
+            ScheduleManageResult::Listed { .. } => {
+                Err("Unexpected schedule response for cancel_schedule".to_string())
+            }
+            ScheduleManageResult::Invalid { error } => Err(error),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1001,5 +1163,67 @@ mod tests {
             let err = tool.execute(&bad).await.unwrap_err();
             assert!(err.contains("bertentangan"), "err: {err}");
         }
+    }
+
+    #[tokio::test]
+    async fn list_and_cancel_tools_map_outcomes_and_require_callback() {
+        // Tanpa callback (CLI): error deskriptif, bukan hang.
+        let plugin = SchedulePlugin::new();
+        let mut reg = ToolRegistry::new();
+        plugin.register_tools(&mut reg);
+        let list = reg.get("list_schedules").unwrap();
+        let cancel = reg.get("cancel_schedule").unwrap();
+        assert!(list.execute(&json!({})).await.unwrap_err().contains("Android"));
+        assert!(cancel
+            .execute(&json!({"jobId": "job-1"}))
+            .await
+            .unwrap_err()
+            .contains("Android"));
+        // jobId hilang/kosong ditolak sebelum callback apa pun.
+        assert!(cancel.execute(&json!({})).await.unwrap_err().contains("jobId"));
+        assert!(cancel
+            .execute(&json!({"jobId": "  "}))
+            .await
+            .unwrap_err()
+            .contains("jobId"));
+
+        let seen = Arc::new(Mutex::new(Vec::<ScheduleManageRequest>::new()));
+        let seen_cb = Arc::clone(&seen);
+        plugin.set_manage_handler(Arc::new(move |request| {
+            let seen_cb = Arc::clone(&seen_cb);
+            Box::pin(async move {
+                seen_cb.lock().unwrap().push(request.clone());
+                Ok(match request {
+                    ScheduleManageRequest::List => ScheduleManageResult::Listed {
+                        jobs: vec![json!({"jobId": "job-1", "name": "Mine"})],
+                    },
+                    ScheduleManageRequest::Cancel { job_id } if job_id == "job-1" => {
+                        ScheduleManageResult::Cancelled {
+                            job_id,
+                            name: "Mine".to_string(),
+                        }
+                    }
+                    ScheduleManageRequest::Cancel { .. } => ScheduleManageResult::Invalid {
+                        error: "No schedule with that id belongs to this chat".to_string(),
+                    },
+                })
+            })
+        }));
+
+        let listed = list.execute(&json!({})).await.unwrap();
+        assert_eq!(listed["status"], "listed");
+        assert_eq!(listed["schedules"][0]["jobId"], "job-1");
+
+        let cancelled = cancel.execute(&json!({"job_id": "job-1"})).await.unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+        assert_eq!(cancelled["name"], "Mine");
+
+        // Penolakan app (mis. jadwal sesi lain) diteruskan sebagai error mengajar.
+        let err = cancel
+            .execute(&json!({"jobId": "job-other"}))
+            .await
+            .unwrap_err();
+        assert!(err.contains("belongs to this chat"), "err: {err}");
+        assert_eq!(seen.lock().unwrap().len(), 3);
     }
 }

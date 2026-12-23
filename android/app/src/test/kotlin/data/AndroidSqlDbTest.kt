@@ -200,6 +200,8 @@ class AndroidSqlDbTest {
     v2.close()
 
     val (_, db) = openDb(name)
+    // v5 creator_session_path arrives by ALTER; legacy rows own no creator.
+    assertEquals(null, db.schedules.getJob("legacy-job")?.creatorSessionPath)
     val legacyRuns = db.schedules.listRuns("legacy-job")
     assertEquals(1, legacyRuns.size)
     assertEquals("/s/legacy.jsonl", legacyRuns.single().sessionPath)

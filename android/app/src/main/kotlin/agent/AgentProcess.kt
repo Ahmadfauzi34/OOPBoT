@@ -8,6 +8,8 @@ import app.oopbot.core.model.PendingScheduleDraft
 import app.oopbot.core.model.ScheduleJobBuildOutcome
 import app.oopbot.core.model.ScheduleProposalHandler
 import app.oopbot.core.model.ScheduleProposalParseOutcome
+import app.oopbot.core.model.ScheduleSpec
+import app.oopbot.core.model.ScheduledJob
 import app.oopbot.core.model.withWidget
 import app.oopbot.core.platform.AppStrings
 import app.oopbot.data.RemoteHosts
@@ -978,6 +980,14 @@ internal class AgentProcess(
       }
 
       "propose" -> handleScheduleProposal(current, requestId, data)
+
+      "list" -> handleScheduleManage(current, requestId, jobId = null)
+
+      "cancel_schedule" -> handleScheduleManage(
+        current,
+        requestId,
+        jobId = (data.opt("jobId") as? String)?.trim().orEmpty(),
+      )
     }
   }
 
@@ -1013,6 +1023,108 @@ internal class AgentProcess(
     val proposal = (parsed as ScheduleProposalParseOutcome.Valid).proposal
     val timeoutMillis = (data.opt("timeout") as? Number)?.toLong()?.takeIf { it > 0L }
     enqueueScheduleProposal(current, requestId, proposal, timeoutMillis, now, zone)
+  }
+
+  /**
+   * Answers `list_schedules`/`cancel_schedule` for this chat only. Ownership is derived from this process's active
+   * session file, never from the payload, so an agent cannot name another chat's session to reach its schedules;
+   * no approval card is shown because cancelling is scoped to schedules this chat already owns.
+   */
+  private fun handleScheduleManage(current: Connection, requestId: String, jobId: String?) {
+    processScope.launch(Dispatchers.IO) {
+      val approver = scheduleProposalHandler?.approver
+      val activeSession = sessionFileState.value?.takeIf { it.isNotBlank() }
+      when {
+        approver == null -> sendScheduleResponse(
+          targetConnection = current,
+          requestId = requestId,
+          status = "invalid",
+          error = "Scheduling is unavailable",
+        )
+
+        activeSession == null -> sendScheduleResponse(
+          targetConnection = current,
+          requestId = requestId,
+          status = "invalid",
+          error = "This chat has no session file yet, so it owns no schedules to list or cancel",
+        )
+
+        jobId == null -> {
+          val jobs = approver.listJobsForSession(activeSession)
+          sendScheduleManageResponse(current, requestId, status = "listed") { data ->
+            data.put("jobs", JSONArray().apply { jobs.forEach { put(scheduleJobJson(it)) } })
+          }
+        }
+
+        jobId.isEmpty() -> sendScheduleResponse(
+          targetConnection = current,
+          requestId = requestId,
+          status = "invalid",
+          error = "jobId is required; call list_schedules first",
+        )
+
+        else -> {
+          val cancelled = approver.cancelJobForSession(jobId, activeSession)
+          if (cancelled == null) {
+            sendScheduleResponse(
+              targetConnection = current,
+              requestId = requestId,
+              status = "invalid",
+              error = "No schedule with that id belongs to this chat; " +
+                "call list_schedules for this chat's schedules, or cancel other chats' schedules " +
+                "in the app's Schedules screen",
+            )
+          } else {
+            sendScheduleManageResponse(current, requestId, status = "cancelled") { data ->
+              data.put("jobId", cancelled.id)
+              data.put("name", cancelled.name)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private fun scheduleJobJson(job: ScheduledJob): JSONObject = JSONObject()
+    .put("jobId", job.id)
+    .put("name", job.name)
+    .put("kind", job.spec.kind.wire)
+    .put("everyMinutes", (job.spec as? ScheduleSpec.Interval)?.everyMinutes ?: JSONObject.NULL)
+    .put("expression", (job.spec as? ScheduleSpec.Cron)?.expression ?: JSONObject.NULL)
+    .put("triggerAtMillis", (job.spec as? ScheduleSpec.Once)?.triggerAtMillis ?: JSONObject.NULL)
+    .put("timezone", job.timezone)
+    .put("cwd", job.cwd)
+    .put("targetChat", if (job.sessionPath != null) "current" else "new")
+    .put("prompt", job.prompt)
+    .put("enabled", job.enabled)
+    .put("nextRunAt", job.nextRunAt ?: JSONObject.NULL)
+    .put("lastStatus", job.lastStatus.wire)
+    .put("overlapPolicy", job.overlapPolicy.wire)
+    .put("misfirePolicy", job.misfirePolicy.wire)
+    .put("maxRunMinutes", job.maxRunSeconds / 60)
+
+  private suspend fun sendScheduleManageResponse(
+    targetConnection: Connection,
+    requestId: String,
+    status: String,
+    fill: (JSONObject) -> Unit,
+  ): Boolean {
+    if (targetConnection.closing || connection !== targetConnection) return false
+    val data = JSONObject()
+      .put("kind", "response")
+      .put("requestId", requestId)
+      .put("status", status)
+    fill(data)
+    val line = JSONObject()
+      .put("type", HostProtocol.CHANNEL)
+      .put("topic", SCHEDULES_TOPIC)
+      .put("data", data)
+    return try {
+      targetConnection.channel.sendLine(line.toString())
+      true
+    } catch (_: IOException) {
+      false
+    }
   }
 
   private fun rejectScheduleProposalAsync(current: Connection, requestId: String, error: String) {

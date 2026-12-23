@@ -7,6 +7,7 @@ import app.oopbot.core.model.NewScheduledJob
 import app.oopbot.core.model.ScheduleProposalApprover
 import app.oopbot.core.model.ScheduleSpec
 import app.oopbot.core.model.ScheduledJob
+import app.oopbot.core.model.belongsToSession
 import app.oopbot.core.platform.AppStrings
 import app.oopbot.data.NoticeStore
 import app.oopbot.data.PasswordCipher
@@ -209,6 +210,63 @@ class AgentProcessScheduleProposalTest {
     val errResp = requireNotNull(findScheduleResponse(fixture.inbound, "sched-err"))
     assertEquals("invalid", errResp.optString("status"))
     assertTrue(errResp.optString("error").contains("database is locked"))
+  }
+
+  @Test
+  fun listAndCancelOnlyTouchSchedulesOwnedByThisChat() = runBlocking {
+    val fixture = createFixture()
+    fun seed(id: String, creator: String?, bound: String?) {
+      fixture.approver.jobs[id] = ScheduledJob(
+        id = id,
+        name = id,
+        cwd = "/w",
+        sessionPath = bound,
+        creatorSessionPath = creator,
+        prompt = "check",
+        spec = ScheduleSpec.Interval(everyMinutes = 60, anchorMillis = 0L),
+        timezone = "UTC",
+        nextRunAt = 3_600_000L,
+        createdAt = 0L,
+        updatedAt = 0L,
+      )
+    }
+    // This chat is /s/live.jsonl: created-here (fresh-chat runs) and bound-here are its own; the third is not.
+    seed("mine-created", creator = "/s/live.jsonl", bound = null)
+    seed("mine-bound", creator = null, bound = "/s/live.jsonl")
+    seed("other-chat", creator = "/s/other.jsonl", bound = "/s/other.jsonl")
+
+    sendScheduleChannel(
+      fixture.peer,
+      JSONObject().put("kind", "list").put("requestId", "sched-list"),
+    )
+    awaitUntil { findScheduleResponse(fixture.inbound, "sched-list") != null }
+    val listed = requireNotNull(findScheduleResponse(fixture.inbound, "sched-list"))
+    assertEquals("listed", listed.optString("status"))
+    val listedIds = (0 until listed.optJSONArray("jobs").length())
+      .map { listed.optJSONArray("jobs").optJSONObject(it).optString("jobId") }
+      .toSet()
+    assertEquals(setOf("mine-created", "mine-bound"), listedIds)
+
+    // Cross-session cancel is refused and the other chat's job survives.
+    sendScheduleChannel(
+      fixture.peer,
+      JSONObject().put("kind", "cancel_schedule").put("requestId", "sched-x").put("jobId", "other-chat"),
+    )
+    awaitUntil { findScheduleResponse(fixture.inbound, "sched-x") != null }
+    val refused = requireNotNull(findScheduleResponse(fixture.inbound, "sched-x"))
+    assertEquals("invalid", refused.optString("status"))
+    assertTrue(refused.optString("error").contains("belongs to this chat"))
+    assertTrue(fixture.approver.jobs.containsKey("other-chat"))
+
+    sendScheduleChannel(
+      fixture.peer,
+      JSONObject().put("kind", "cancel_schedule").put("requestId", "sched-c").put("jobId", "mine-created"),
+    )
+    awaitUntil { findScheduleResponse(fixture.inbound, "sched-c") != null }
+    val cancelled = requireNotNull(findScheduleResponse(fixture.inbound, "sched-c"))
+    assertEquals("cancelled", cancelled.optString("status"))
+    assertEquals("mine-created", cancelled.optString("jobId"))
+    assertTrue(!fixture.approver.jobs.containsKey("mine-created"))
   }
 
   private suspend fun createFixture(): Fixture {
@@ -421,6 +479,7 @@ class AgentProcessScheduleProposalTest {
         name = draft.name.trim(),
         cwd = draft.cwd.trim(),
         sessionPath = draft.sessionPath,
+        creatorSessionPath = draft.creatorSessionPath,
         prompt = draft.prompt.trim(),
         engine = draft.engine?.takeIf { it.isNotBlank() },
         spec = draft.spec,
@@ -439,6 +498,15 @@ class AgentProcessScheduleProposalTest {
 
     override suspend fun deleteJob(jobId: String) {
       jobs.remove(jobId)
+    }
+
+    override suspend fun listJobsForSession(activeSessionPath: String): List<ScheduledJob> =
+      jobs.values.filter { it.belongsToSession(activeSessionPath) }
+
+    override suspend fun cancelJobForSession(jobId: String, activeSessionPath: String): ScheduledJob? {
+      val job = jobs[jobId]?.takeIf { it.belongsToSession(activeSessionPath) } ?: return null
+      jobs.remove(jobId)
+      return job
     }
   }
 

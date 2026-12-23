@@ -176,6 +176,8 @@ class ScheduleProposalParserTest {
     assertFalse(fresh.reuseSession)
     val unbound = fresh.toNewScheduledJob(baseNow, activeSessionFile = "/s/creator.jsonl")
     assertNull((unbound as ScheduleJobBuildResult.Ready).draft.sessionPath)
+    // Fresh-chat runs still record the creating chat, so it can list/cancel its own schedule.
+    assertEquals("/s/creator.jsonl", unbound.draft.creatorSessionPath)
 
     for (invalid in listOf("unknown", "", "   ")) {
       val badTarget = ScheduleProposalParser.parse(

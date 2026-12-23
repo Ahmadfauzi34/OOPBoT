@@ -23,8 +23,9 @@ pub use interact::{
     AskCallback, InteractPlugin, NotifyCallback, UiDialogAnswer, UiDialogKind, UiDialogRequest,
 };
 pub use schedules::{
-    ProposeScheduleTool, SchedulePlugin, ScheduleProposal, ScheduleProposalCallback,
-    ScheduleProposalResult, DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS,
+    CancelScheduleTool, ListSchedulesTool, ProposeScheduleTool, ScheduleChannelResult,
+    ScheduleManageRequest, ScheduleManageResult, SchedulePlugin, ScheduleProposal,
+    ScheduleProposalCallback, ScheduleProposalResult, DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS,
 };
 pub use todo::{
     NO_TODOS_MESSAGE, TODO_STATE_ENTRY, TODO_WIDGET_KEY, TaskCreateTool, TaskGetTool, TaskItem,
