@@ -11,7 +11,8 @@ use crate::common::BoxError;
 use crate::config::ModelCatalog;
 use crate::llm::{LlmClient, DEFAULT_GEMINI_BASE_URL};
 use crate::plugins::{
-    BackgroundPlugin, InteractPlugin, PluginRegistry, SchedulePlugin, ScheduleProposal,
+    BackgroundPlugin, InteractPlugin, PluginRegistry, ScheduleChannelResult,
+    ScheduleManageRequest, ScheduleManageResult, SchedulePlugin, ScheduleProposal,
     ScheduleProposalResult, UiDialogAnswer, UiDialogKind, UiDialogRequest,
     DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS,
 };
@@ -27,7 +28,7 @@ use std::time::Instant;
 pub type PendingUiRequests =
     Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<UiDialogAnswer>>>>;
 pub type PendingScheduleRequests =
-    Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<ScheduleProposalResult>>>>;
+    Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<ScheduleChannelResult>>>>;
 pub(super) type ResumeTx = tokio::sync::mpsc::UnboundedSender<(
     QueuedPrompt,
     tokio::sync::watch::Receiver<bool>,
@@ -230,7 +231,7 @@ impl Drop for PendingScheduleRequestGuard {
 
 pub(super) fn parse_schedule_channel_response(
     data: &Value,
-) -> Option<(String, ScheduleProposalResult)> {
+) -> Option<(String, ScheduleChannelResult)> {
     if data["kind"].as_str() != Some("response") {
         return None;
     }
@@ -244,28 +245,37 @@ pub(super) fn parse_schedule_channel_response(
     }
     let status = data["status"].as_str().unwrap_or_default();
     let result = match status {
-        "approved" => ScheduleProposalResult::Approved {
+        "approved" => ScheduleChannelResult::Proposal(ScheduleProposalResult::Approved {
             job_id: data["jobId"].as_str().unwrap_or_default().to_string(),
             next_run_at: data["nextRunAt"].as_i64(),
-        },
-        "rejected" => ScheduleProposalResult::Rejected {
+        }),
+        "rejected" => ScheduleChannelResult::Proposal(ScheduleProposalResult::Rejected {
             reason: data["error"]
                 .as_str()
                 .or_else(|| data["reason"].as_str())
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("User rejected the schedule proposal")
                 .to_string(),
-        },
-        "invalid" => ScheduleProposalResult::Invalid {
+        }),
+        "listed" => ScheduleChannelResult::Manage(ScheduleManageResult::Listed {
+            jobs: data["jobs"].as_array().cloned().unwrap_or_default(),
+        }),
+        "cancelled" => ScheduleChannelResult::Manage(ScheduleManageResult::Cancelled {
+            job_id: data["jobId"].as_str().unwrap_or_default().to_string(),
+            name: data["name"].as_str().unwrap_or_default().to_string(),
+        }),
+        // "invalid" menolak proposal maupun manajemen; waiter yang tidak cocok
+        // jenisnya menolak jawaban ini sebagai tak terduga, bukan menerimanya.
+        "invalid" => ScheduleChannelResult::Manage(ScheduleManageResult::Invalid {
             error: data["error"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or("Invalid schedule proposal")
+                .unwrap_or("Invalid schedule request")
                 .to_string(),
-        },
-        other => ScheduleProposalResult::Invalid {
+        }),
+        other => ScheduleChannelResult::Manage(ScheduleManageResult::Invalid {
             error: format!("Unexpected schedule response status: '{}'", other),
-        },
+        }),
     };
     Some((req_id.to_string(), result))
 }
@@ -670,6 +680,16 @@ impl RpcRuntime {
                         rt.request_schedule_proposal(proposal).await
                     })
                 }));
+                let weak_rt = Arc::downgrade(self);
+                schedules.set_manage_handler(Arc::new(move |request: ScheduleManageRequest| {
+                    let weak_rt = weak_rt.clone();
+                    Box::pin(async move {
+                        let Some(rt) = weak_rt.upgrade() else {
+                            return Err("Runtime RPC sudah dihentikan".to_string());
+                        };
+                        rt.request_schedule_manage(request).await
+                    })
+                }));
             }
         }
     }
@@ -779,7 +799,7 @@ impl RpcRuntime {
     ) -> Result<ScheduleProposalResult, String> {
         let id_num = self.schedule_req_counter.fetch_add(1, Ordering::SeqCst);
         let req_id = format!("sched-{}", id_num);
-        let (tx, rx) = tokio::sync::oneshot::channel::<ScheduleProposalResult>();
+        let (tx, rx) = tokio::sync::oneshot::channel::<ScheduleChannelResult>();
 
         {
             let mut pending = self
@@ -806,9 +826,17 @@ impl RpcRuntime {
         );
 
         match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(result)) => {
+            Ok(Ok(ScheduleChannelResult::Proposal(result))) => {
                 guard.active = false;
                 Ok(result)
+            }
+            Ok(Ok(ScheduleChannelResult::Manage(ScheduleManageResult::Invalid { error }))) => {
+                guard.active = false;
+                Ok(ScheduleProposalResult::Invalid { error })
+            }
+            Ok(Ok(ScheduleChannelResult::Manage(_))) => {
+                guard.active = false;
+                Err("Jawaban jadwal tak terduga untuk proposal".to_string())
             }
             Ok(Err(_)) => {
                 guard.active = false;
@@ -820,10 +848,67 @@ impl RpcRuntime {
         }
     }
 
+    /// Baca/batal jadwal milik sesi ini lewat channel yang sama; app memverifikasi
+    /// kepemilikan dari file sesi aktif, jadi tidak ada kartu persetujuan di sini.
+    pub(super) async fn request_schedule_manage(
+        &self,
+        request: ScheduleManageRequest,
+    ) -> Result<ScheduleManageResult, String> {
+        let id_num = self.schedule_req_counter.fetch_add(1, Ordering::SeqCst);
+        let req_id = format!("sched-{}", id_num);
+        let (tx, rx) = tokio::sync::oneshot::channel::<ScheduleChannelResult>();
+
+        {
+            let mut pending = self
+                .pending_schedule_requests
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            pending.insert(req_id.clone(), tx);
+        }
+        let mut guard = PendingScheduleRequestGuard {
+            pending: Arc::clone(&self.pending_schedule_requests),
+            req_id: req_id.clone(),
+            active: true,
+        };
+
+        let payload = match &request {
+            ScheduleManageRequest::List => json!({
+                "kind": "list",
+                "requestId": req_id,
+            }),
+            ScheduleManageRequest::Cancel { job_id } => json!({
+                "kind": "cancel_schedule",
+                "requestId": req_id,
+                "jobId": job_id,
+            }),
+        };
+        Self::send_channel("schedules", payload);
+
+        // Tanpa kartu persetujuan, jawaban app adalah satu query DB; 30 detik
+        // sudah longgar dan timeout-nya error mengajar, bukan rejected diam.
+        match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
+            Ok(Ok(ScheduleChannelResult::Manage(result))) => {
+                guard.active = false;
+                Ok(result)
+            }
+            Ok(Ok(ScheduleChannelResult::Proposal(_))) => {
+                guard.active = false;
+                Err("Jawaban jadwal tak terduga untuk list/cancel".to_string())
+            }
+            Ok(Err(_)) => {
+                guard.active = false;
+                Err("Koneksi UI terputus saat menunggu jawaban jadwal".to_string())
+            }
+            Err(_) => Err(
+                "Timed out waiting for the app to answer the schedule request".to_string(),
+            ),
+        }
+    }
+
     pub(super) fn resolve_schedule_proposal(
         &self,
         request_id: &str,
-        result: ScheduleProposalResult,
+        result: ScheduleChannelResult,
     ) -> bool {
         let sender = self
             .pending_schedule_requests

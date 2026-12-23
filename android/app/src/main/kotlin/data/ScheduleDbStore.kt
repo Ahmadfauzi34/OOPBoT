@@ -51,7 +51,7 @@ internal class ScheduleDbStore(private val db: SqlDb) {
           "UPDATE scheduled_jobs SET name = ?, cwd = ?, session_path = ?, prompt = ?, engine = ?, " +
             "schedule_kind = ?, schedule_spec = ?, timezone = ?, enabled = ?, overlap_policy = ?, " +
             "misfire_policy = ?, max_run_seconds = ?, next_run_at = ?, last_run_at = ?, " +
-            "last_status = ?, last_error = ?, updated_at = ? WHERE id = ?",
+            "last_status = ?, last_error = ?, updated_at = ?, creator_session_path = ? WHERE id = ?",
           arrayOf(
             job.name,
             job.cwd,
@@ -70,12 +70,13 @@ internal class ScheduleDbStore(private val db: SqlDb) {
             job.lastStatus.wire,
             job.lastError,
             job.updatedAt,
+            job.creatorSessionPath,
             job.id,
           ),
         )
       } else {
         exec(
-          "INSERT INTO scheduled_jobs ($JOB_COLUMNS) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO scheduled_jobs ($JOB_COLUMNS) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           arrayOf(
             job.id,
             job.name,
@@ -96,6 +97,7 @@ internal class ScheduleDbStore(private val db: SqlDb) {
             job.lastError,
             job.createdAt,
             job.updatedAt,
+            job.creatorSessionPath,
           ),
         )
       }
@@ -313,6 +315,7 @@ internal class ScheduleDbStore(private val db: SqlDb) {
       lastError = c.stringOrNull(16),
       createdAt = createdAt,
       updatedAt = c.long(18),
+      creatorSessionPath = c.stringOrNull(19),
     )
   }
 
@@ -333,6 +336,6 @@ internal class ScheduleDbStore(private val db: SqlDb) {
     private const val JOB_COLUMNS =
       "id, name, cwd, session_path, prompt, engine, schedule_kind, schedule_spec, timezone, enabled, " +
         "overlap_policy, misfire_policy, max_run_seconds, next_run_at, last_run_at, last_status, " +
-        "last_error, created_at, updated_at"
+        "last_error, created_at, updated_at, creator_session_path"
   }
 }

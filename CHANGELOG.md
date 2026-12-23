@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Schedule mirror in the engine:** the persistent agent can now see and cancel its own schedules instead of only proposing new ones — `list_schedules` returns the schedules this chat owns (created from it, recorded at proposal-approval time even for fresh-chat runs, or bound to run in it) and `cancel_schedule` deletes one by id, both over the same `"schedules"` channel with the app still owning the database and alarm. Ownership is verified app-side from the active session file (the agent never supplies a session id), checked and deleted under the repository lock, so another chat's schedule is neither listed nor cancellable from here — unknown and foreign ids refuse identically; no approval card is shown for cancelling your own. Database schema v5 adds `creator_session_path`.
 - **Surface profiles pinned:** the two faces of the one binary are now an explicit contract (`interfaces::profile`) instead of implicit dispatcher branches — RPC persistent-agent (`rpc` / `host rpc`: long-lived resumable session, steering queue, wakeup, UI dialogs, transparent idle parking) vs lean CLI (REPL/single-prompt: ephemeral, exit means done, no cross-process queue/wakeup, no stop-idle), with `catalog`/`scan-models` and non-rpc host sub-modes neutral utilities. The dispatcher branches through the profile and a mode-matrix test pins every mode's profile; no mode's behavior changes.
 
 ### Fixed

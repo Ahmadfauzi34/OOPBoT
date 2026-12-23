@@ -122,6 +122,8 @@ internal data class ScheduledJob(
   val name: String,
   val cwd: String,
   val sessionPath: String? = null,
+  /** Session file of the chat that created this job via `propose_schedule`; null for UI-created/legacy jobs. */
+  val creatorSessionPath: String? = null,
   val prompt: String,
   val engine: String? = null,
   val spec: ScheduleSpec,
@@ -157,6 +159,7 @@ internal data class NewScheduledJob(
   val name: String,
   val cwd: String,
   val sessionPath: String? = null,
+  val creatorSessionPath: String? = null,
   val prompt: String,
   val engine: String? = null,
   val spec: ScheduleSpec,
@@ -166,3 +169,10 @@ internal data class NewScheduledJob(
   val misfirePolicy: MisfirePolicy = MisfirePolicy.Skip,
   val maxRunSeconds: Int = ScheduleSpec.DEFAULT_MAX_RUN_SECONDS,
 )
+
+/**
+ * True when this job belongs to the chat owning [activeSessionPath]: created from that chat, or bound to run in it.
+ * This is the authority `list_schedules`/`cancel_schedule` check app-side; the agent never supplies a session id.
+ */
+internal fun ScheduledJob.belongsToSession(activeSessionPath: String): Boolean =
+  creatorSessionPath == activeSessionPath || sessionPath == activeSessionPath

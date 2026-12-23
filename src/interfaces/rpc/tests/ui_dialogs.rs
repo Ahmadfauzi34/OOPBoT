@@ -986,9 +986,11 @@ async fn test_rpc_loop_schedules_channel_stdin_fast_path_and_eof_cleanup() {
 
     assert_eq!(
         rx_rej.await.unwrap(),
-        crate::plugins::ScheduleProposalResult::Rejected {
-            reason: "User clicked reject".into()
-        }
+        crate::plugins::ScheduleChannelResult::Proposal(
+            crate::plugins::ScheduleProposalResult::Rejected {
+                reason: "User clicked reject".into()
+            }
+        )
     );
     // EOF must clear remaining pending_schedule_requests so waiter receives Err (dropped sender).
     assert!(rx_eof.await.is_err());

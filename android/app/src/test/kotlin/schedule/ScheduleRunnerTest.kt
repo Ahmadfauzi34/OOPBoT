@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -463,6 +464,41 @@ class ScheduleRunnerTest {
     assertEquals(1, harness.repository.clearSessionPaths(listOf("/s/archived.jsonl")))
     assertEquals(null, harness.repository.getJob(boundJob.id)?.sessionPath)
     assertEquals(null, harness.repository.jobs.value.first { it.id == boundJob.id }.sessionPath)
+  }
+
+  @Test
+  fun listAndCancelForSessionOnlyTouchOwnedJobsAndCreatorSurvivesUpdate() = runTest {
+    val harness = createHarness(this)
+    harness.now = 5_000L
+    fun draft(name: String, creator: String?, bound: String?) = NewScheduledJob(
+      name = name,
+      cwd = "/w/app",
+      sessionPath = bound,
+      creatorSessionPath = creator,
+      prompt = "check",
+      spec = ScheduleSpec.Interval(everyMinutes = 60, anchorMillis = 10_000L),
+      timezone = "UTC",
+    )
+    val mineCreated = harness.repository.createJob(draft("mine-created", "/s/me.jsonl", null))
+    val mineBound = harness.repository.createJob(draft("mine-bound", null, "/s/me.jsonl"))
+    val other = harness.repository.createJob(draft("other", "/s/other.jsonl", "/s/other.jsonl"))
+    assertEquals("/s/me.jsonl", store.getJob(mineCreated.id)?.creatorSessionPath)
+
+    // An editor-style update carrying no creator must not strip ownership.
+    harness.repository.updateJob(mineCreated.copy(name = "renamed", creatorSessionPath = null))
+    assertEquals("/s/me.jsonl", store.getJob(mineCreated.id)?.creatorSessionPath)
+
+    val owned = harness.repository.listJobsForSession("/s/me.jsonl").map { it.id }.toSet()
+    assertEquals(setOf(mineCreated.id, mineBound.id), owned)
+
+    // Cross-session cancel: refused, row survives; unknown id looks the same.
+    assertNull(harness.repository.cancelJobForSession(other.id, "/s/me.jsonl"))
+    assertNull(harness.repository.cancelJobForSession("no-such-id", "/s/me.jsonl"))
+    assertTrue(store.getJob(other.id) != null)
+
+    val cancelled = harness.repository.cancelJobForSession(mineBound.id, "/s/me.jsonl")
+    assertEquals(mineBound.id, cancelled?.id)
+    assertNull(store.getJob(mineBound.id))
   }
 
   private fun intervalDraft(

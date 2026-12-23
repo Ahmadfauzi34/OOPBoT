@@ -10,7 +10,7 @@ package app.oopbot.data
  */
 internal object OopbotSchema {
   const val DB_NAME = "oopbot.db"
-  const val VERSION = 4
+  const val VERSION = 5
 
   fun create(db: SqlDb) {
     for (statement in STATEMENTS) db.exec(statement)
@@ -23,6 +23,13 @@ internal object OopbotSchema {
         val hasCwd = db.query("PRAGMA table_info(schedule_runs)") { it.string(1) }.any { it == "cwd" }
         if (!hasCwd) {
           db.exec("ALTER TABLE schedule_runs ADD COLUMN cwd TEXT")
+        }
+      }
+      if (oldVersion in 2 until VERSION) {
+        val hasCreator = db.query("PRAGMA table_info(scheduled_jobs)") { it.string(1) }
+          .any { it == "creator_session_path" }
+        if (!hasCreator) {
+          db.exec("ALTER TABLE scheduled_jobs ADD COLUMN creator_session_path TEXT")
         }
       }
       if (oldVersion in 2 until VERSION) {
@@ -150,7 +157,8 @@ internal object OopbotSchema {
       last_status TEXT NOT NULL DEFAULT 'never',
       last_error TEXT,
       created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      creator_session_path TEXT
     )
     """.trimIndent(),
     "CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_next ON scheduled_jobs(enabled, next_run_at)",
