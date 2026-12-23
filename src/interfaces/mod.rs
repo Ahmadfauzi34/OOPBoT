@@ -8,5 +8,6 @@ pub mod acp;
 pub mod cli;
 pub mod ffi;
 pub mod host;
+pub mod mcp_schedules;
 pub mod profile;
 pub mod rpc;

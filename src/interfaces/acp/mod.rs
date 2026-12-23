@@ -8,6 +8,7 @@ pub mod bridge;
 pub mod client;
 pub mod client_ops;
 pub mod protocol;
+pub mod schedules;
 
 #[cfg(test)]
 mod tests;

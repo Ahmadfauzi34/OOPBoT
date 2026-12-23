@@ -1521,3 +1521,220 @@ while True:
 
 
 
+async fn schedule_socket_call(socket_path: &Path, token: &str, payload: Value) -> Value {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let stream = tokio::net::UnixStream::connect(socket_path).await.unwrap();
+    let (read_half, mut write_half) = stream.into_split();
+    let mut line = json!({ "token": token, "payload": payload }).to_string();
+    line.push('\n');
+    write_half.write_all(line.as_bytes()).await.unwrap();
+    write_half.flush().await.unwrap();
+    let mut reader = BufReader::new(read_half);
+    let mut reply = String::new();
+    tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut reply))
+        .await
+        .expect("timeout balasan socket schedules")
+        .unwrap();
+    serde_json::from_str(reply.trim()).unwrap()
+}
+
+#[tokio::test]
+async fn gate_acp_bridge_schedules_channel_propose_list_cancel_and_foreign_refused() {
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_acp_gate_schedules_{}_{}",
+        std::process::id(),
+        epoch_ms()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let params_file = dir.join("session_new_params.json");
+    let script = write_mock_acp_script(
+        &dir,
+        "mock_acp_schedules.py",
+        &format!(
+            r#"
+import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method == "initialize":
+        send({{"jsonrpc": "2.0", "id": req_id, "result": {{
+            "protocolVersion": 1,
+            "agentCapabilities": {{"loadSession": True}}
+        }}}})
+    elif method == "session/new":
+        with open({params_path:?}, "w") as f:
+            json.dump(msg.get("params", {{}}), f)
+        send({{"jsonrpc": "2.0", "id": req_id, "result": {{"sessionId": "acp-sched-1"}}}})
+"#,
+            params_path = params_file.to_string_lossy()
+        ),
+    );
+
+    let (writer, mut out_rx) = ChannelWriter::pair();
+    let cfg = AcpBridgeConfig {
+        engine_id: "antigravity".to_string(),
+        display_name: "Antigravity".to_string(),
+        config_dir: dir.clone(),
+        cwd: dir.clone(),
+        session_path: Some(dir.join("acp_sched.jsonl")),
+        launch: AcpLaunchConfig {
+            command: PathBuf::from("python3"),
+            args: vec![script.to_string_lossy().to_string()],
+            cwd: dir.clone(),
+            env: vec![],
+        },
+    };
+    let bridge = AcpRpcBridge::start(cfg, writer).await.unwrap();
+    let (cmd_tx, reader) = LinePipeReader::new();
+    let loop_handle =
+        tokio::spawn(async move { bridge.run_loop_with_input(reader).await.unwrap() });
+    let _ = recv_until(&mut out_rx, Duration::from_secs(2), |v| {
+        v["topic"] == "oopbot:hello"
+    })
+    .await;
+
+    // session/new mengiklankan server MCP schedules dengan socket+token.
+    let params: Value =
+        serde_json::from_str(&std::fs::read_to_string(&params_file).unwrap()).unwrap();
+    let servers = params["mcpServers"].as_array().unwrap();
+    assert_eq!(servers.len(), 1, "GATE: mcpServers schedules teriklankan");
+    assert_eq!(servers[0]["name"], "oopbot-schedules");
+    assert_eq!(servers[0]["args"], json!(["--mode", "mcp-schedules"]));
+    let env: std::collections::HashMap<String, String> = servers[0]["env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["name"].as_str().unwrap().to_string(),
+                e["value"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let socket_path = PathBuf::from(&env["OOPBOT_SCHEDULE_SOCKET"]);
+    let token = env["OOPBOT_SCHEDULE_TOKEN"].clone();
+    assert!(!token.is_empty());
+
+    // propose: diteruskan ke app sebagai channel schedules, jawaban
+    // persetujuan app kembali ke pemanggil socket.
+    let propose = tokio::spawn({
+        let socket_path = socket_path.clone();
+        let token = token.clone();
+        async move {
+            schedule_socket_call(
+                &socket_path,
+                &token,
+                json!({
+                    "kind": "propose",
+                    "proposal": {
+                        "name": "Cek pagi", "prompt": "cek", "kind": "cron",
+                        "expression": "0 8 * * *", "targetChat": "current",
+                        "reuseSession": true,
+                    },
+                }),
+            )
+            .await
+        }
+    });
+    let channel = recv_until(&mut out_rx, Duration::from_secs(3), |v| {
+        v["type"] == "oopbot_channel" && v["topic"] == "schedules"
+    })
+    .await;
+    assert_eq!(channel["data"]["kind"], "propose");
+    assert_eq!(channel["data"]["proposal"]["name"], "Cek pagi");
+    assert_eq!(channel["data"]["timeout"], 300_000);
+    let request_id = channel["data"]["requestId"].as_str().unwrap().to_string();
+    cmd_tx
+        .send(
+            json!({
+                "type": "oopbot_channel", "topic": "schedules",
+                "data": {
+                    "kind": "response", "requestId": request_id,
+                    "status": "approved", "jobId": "job-1", "nextRunAt": 123,
+                },
+            })
+            .to_string(),
+        )
+        .unwrap();
+    let reply = propose.await.unwrap();
+    assert_eq!(reply["status"], "approved");
+    assert_eq!(reply["jobId"], "job-1");
+
+    // list + cancel milik sendiri, lalu cancel jadwal sesi lain ditolak app
+    // dan penolakannya diteruskan apa adanya.
+    for (payload, app_status, app_extra) in [
+        (
+            json!({ "kind": "list" }),
+            "listed",
+            json!({ "jobs": [{ "jobId": "job-1" }] }),
+        ),
+        (
+            json!({ "kind": "cancel_schedule", "jobId": "job-1" }),
+            "cancelled",
+            json!({ "jobId": "job-1", "name": "Cek pagi" }),
+        ),
+        (
+            json!({ "kind": "cancel_schedule", "jobId": "job-other" }),
+            "invalid",
+            json!({ "error": "No schedule with that id belongs to this chat" }),
+        ),
+    ] {
+        let call = tokio::spawn({
+            let socket_path = socket_path.clone();
+            let token = token.clone();
+            async move { schedule_socket_call(&socket_path, &token, payload).await }
+        });
+        let channel = recv_until(&mut out_rx, Duration::from_secs(3), |v| {
+            v["type"] == "oopbot_channel" && v["topic"] == "schedules"
+        })
+        .await;
+        let request_id = channel["data"]["requestId"].as_str().unwrap().to_string();
+        let mut data = json!({
+            "kind": "response", "requestId": request_id, "status": app_status,
+        });
+        for (k, v) in app_extra.as_object().unwrap() {
+            data[k] = v.clone();
+        }
+        cmd_tx
+            .send(
+                json!({ "type": "oopbot_channel", "topic": "schedules", "data": data }).to_string(),
+            )
+            .unwrap();
+        let reply = call.await.unwrap();
+        assert_eq!(reply["status"], app_status);
+    }
+
+    // Token salah: ditolak di socket, aplikasi tidak pernah disentuh.
+    let refused =
+        schedule_socket_call(&socket_path, "token-salah", json!({ "kind": "list" })).await;
+    assert_eq!(refused["status"], "invalid");
+    cmd_tx
+        .send(json!({ "id": "st-sched", "type": "get_state" }).to_string())
+        .unwrap();
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
+            .await
+            .expect("timeout get_state sesudah token salah")
+            .expect("channel ditutup");
+        assert!(
+            !(ev["type"] == "oopbot_channel" && ev["topic"] == "schedules"),
+            "GATE: token salah tidak boleh mencapai aplikasi"
+        );
+        if ev["type"] == "response" && ev["id"] == "st-sched" {
+            break;
+        }
+    }
+
+    drop(cmd_tx);
+    let _ = tokio::time::timeout(Duration::from_secs(2), loop_handle).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
