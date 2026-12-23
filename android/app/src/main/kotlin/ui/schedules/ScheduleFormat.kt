@@ -234,6 +234,7 @@ internal object ScheduleFormat {
     ScheduleRunStatus.Succeeded -> R.string.schedule_status_succeeded
     ScheduleRunStatus.Failed -> R.string.schedule_status_failed
     ScheduleRunStatus.Skipped -> R.string.schedule_status_skipped
+    ScheduleRunStatus.Coalesced -> R.string.schedule_status_coalesced
     ScheduleRunStatus.Missed -> R.string.schedule_status_missed
     ScheduleRunStatus.TimedOut -> R.string.schedule_status_timed_out
   }

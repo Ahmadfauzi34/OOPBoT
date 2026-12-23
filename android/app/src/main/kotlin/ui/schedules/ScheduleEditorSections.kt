@@ -347,6 +347,10 @@ internal fun AdvancedEditorSection(draft: ScheduleDraft, onChange: (ScheduleDraf
             OverlapPolicy.Queue -> stringResource(R.string.schedule_editor_overlap_queue)
           }
         },
+        caption = when (draft.overlapPolicy) {
+          OverlapPolicy.Skip -> stringResource(R.string.schedule_editor_overlap_skip_caption)
+          OverlapPolicy.Queue -> stringResource(R.string.schedule_editor_overlap_queue_caption)
+        },
       )
       SettingsDivider()
       PolicySegmentRow(
@@ -359,6 +363,10 @@ internal fun AdvancedEditorSection(draft: ScheduleDraft, onChange: (ScheduleDraf
             MisfirePolicy.Skip -> stringResource(R.string.schedule_editor_misfire_skip)
             MisfirePolicy.RunOnce -> stringResource(R.string.schedule_editor_misfire_run_once)
           }
+        },
+        caption = when (draft.misfirePolicy) {
+          MisfirePolicy.Skip -> stringResource(R.string.schedule_editor_misfire_skip_caption)
+          MisfirePolicy.RunOnce -> stringResource(R.string.schedule_editor_misfire_run_once_caption)
         },
       )
       SettingsDivider()
@@ -378,6 +386,7 @@ private fun <T> PolicySegmentRow(
   selected: T,
   onSelect: (T) -> Unit,
   labelFor: @Composable (T) -> String,
+  caption: String,
 ) {
   Column(
     modifier = Modifier.fillMaxWidth().padding(OopbotTokens.Spacing.s16),
@@ -397,6 +406,11 @@ private fun <T> PolicySegmentRow(
         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
       )
     }
+    Text(
+      text = caption,
+      color = oopbotColors.foregroundMuted,
+      fontSize = OopbotTokens.FontSize.sm,
+    )
   }
 }
 

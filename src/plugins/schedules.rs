@@ -610,12 +610,12 @@ impl Tool for ProposeScheduleTool {
                 "overlapPolicy": {
                     "type": "string",
                     "enum": ["skip", "queue"],
-                    "description": "Optional (default \"skip\"). Behavior when a previous run is still active: `skip` or `queue`."
+                    "description": "Optional (default \"skip\"). When a previous run is still active (including waiting for a free run slot): `skip` drops the trigger and records it Skipped; `queue` merges extra triggers into ONE follow-up run after the current run (merged triggers are recorded as coalesced, not queued one by one)."
                 },
                 "misfirePolicy": {
                     "type": "string",
                     "enum": ["skip", "run_once"],
-                    "description": "Optional (default \"skip\"). Behavior when a run is missed past the grace window: `skip` or `run_once`."
+                    "description": "Optional (default \"skip\"). When a trigger is missed past the grace window (5 minutes with exact alarms, 20 minutes inexact, judged when the trigger is claimed): `skip` records it Missed; `run_once` runs once late then jumps to the next future trigger — missed triggers are not replayed one by one."
                 },
                 "maxRunMinutes": {
                     "type": "integer",

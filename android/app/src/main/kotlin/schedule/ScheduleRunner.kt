@@ -120,6 +120,25 @@ internal class ScheduleRunner(
     when (decideOverlap(job, requireEnabled)) {
       OverlapAction.Queued -> return RunNowOutcome.Queued
 
+      OverlapAction.Coalesced -> {
+        scope.launch {
+          try {
+            repository.recordInstantRun(
+              jobId = job.id,
+              atMillis = clock(),
+              status = ScheduleRunStatus.Coalesced,
+              sessionPath = job.sessionPath?.takeIf { isSessionUsable(it, job.updatedAt) },
+              error = OVERLAP_COALESCE_ERROR,
+              cwd = job.cwd,
+              updateJobStatus = false,
+            )
+          } catch (error: OopbotSqlException) {
+            Log.w(TAG, "Failed to record coalesced trigger for scheduled job '${job.name}' (${job.id})", error)
+          }
+        }
+        return RunNowOutcome.Queued
+      }
+
       OverlapAction.Skip -> {
         scope.launch {
           try {
@@ -172,7 +191,8 @@ internal class ScheduleRunner(
       if (job.overlapPolicy == OverlapPolicy.Queue) {
         val existing = queuedRequireEnabled[job.id]
         queuedRequireEnabled[job.id] = if (existing == null) requireEnabled else (existing && requireEnabled)
-        OverlapAction.Queued
+        // First overlapping trigger queues the follow-up; later ones merge into it and are recorded Coalesced.
+        if (existing == null) OverlapAction.Queued else OverlapAction.Coalesced
       } else {
         OverlapAction.Skip
       }
@@ -272,12 +292,13 @@ internal class ScheduleRunner(
     }
   }
 
-  private enum class OverlapAction { Start, Skip, Queued }
+  private enum class OverlapAction { Start, Skip, Queued, Coalesced }
 
   companion object {
     const val MAX_CONCURRENT_RUNS = 2
     private const val MILLIS_PER_SECOND = 1_000L
     private const val TAG = "OOPBoT"
     private const val OVERLAP_SKIP_ERROR = "Previous run still active"
+    private const val OVERLAP_COALESCE_ERROR = "Merged into the queued follow-up run"
   }
 }

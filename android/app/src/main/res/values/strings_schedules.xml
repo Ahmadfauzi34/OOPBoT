@@ -34,6 +34,7 @@
     <string name="schedule_status_succeeded">Succeeded</string>
     <string name="schedule_status_failed">Failed</string>
     <string name="schedule_status_skipped">Skipped</string>
+    <string name="schedule_status_coalesced">Merged</string>
     <string name="schedule_status_missed">Missed</string>
     <string name="schedule_status_timed_out">Timed out</string>
 
@@ -90,6 +91,10 @@
     <string name="schedule_editor_misfire_label">If trigger is missed</string>
     <string name="schedule_editor_misfire_skip">Skip</string>
     <string name="schedule_editor_misfire_run_once">Run once</string>
+    <string name="schedule_editor_overlap_skip_caption">The extra trigger is dropped and recorded as Skipped in run history.</string>
+    <string name="schedule_editor_overlap_queue_caption">Extra triggers merge into one follow-up run after the current run; merged triggers are recorded as Merged. A run waiting for a free slot also counts as active.</string>
+    <string name="schedule_editor_misfire_skip_caption">A trigger missed beyond the grace window is recorded as Missed and not run.</string>
+    <string name="schedule_editor_misfire_run_once_caption">Runs once late, then jumps to the next future trigger — triggers missed while the phone was off are not replayed one by one.</string>
     <string name="schedule_editor_max_run_label">Maximum run time</string>
     <string name="schedule_editor_max_run_5m">5 min</string>
     <string name="schedule_editor_max_run_15m">15 min</string>
@@ -135,7 +140,7 @@
     <string name="schedules_exact_permission_needed">Allow Alarms &amp; reminders in system settings so scheduled prompts aren\'t delayed.</string>
     <string name="schedules_exact_open_settings">Open settings</string>
     <string name="schedules_exact_settings_unavailable">Exact alarm settings aren\'t available on this device</string>
-    <string name="schedules_exact_caption_off">Off by default to save battery. Scheduled runs use inexact alarms and may arrive several minutes late.</string>
-    <string name="schedules_exact_caption_active">Uses exact Android alarms with a 5-minute misfire window.</string>
+    <string name="schedules_exact_caption_off">Off by default to save battery. Inexact alarms may arrive several minutes late; a trigger up to 20 minutes late still runs.</string>
+    <string name="schedules_exact_caption_active">Uses exact Android alarms. A trigger up to 5 minutes late still runs (20 minutes on inexact alarms); the window is judged when the trigger is claimed, not when it was armed.</string>
     <string name="schedules_exact_caption_pending">Waiting for system permission; currently falling back to inexact alarms.</string>
 </resources>
