@@ -8,4 +8,5 @@ pub mod acp;
 pub mod cli;
 pub mod ffi;
 pub mod host;
+pub mod profile;
 pub mod rpc;
