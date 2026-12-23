@@ -16,6 +16,7 @@ use super::protocol::{
     AcpModelOption, AcpPermissionRequest, AcpPlanEntry, AcpSessionMode, AcpSessionUpdate,
     AcpSlashCommand, AcpUsageSample, AcpUsageStats, JsonRpcError,
 };
+use super::schedules::{AcpScheduleChannel, ScheduleChannelEvent};
 use crate::common::time::{epoch_ms, iso_now};
 use crate::common::BoxError;
 use crate::config::{load_engine_manifest, save_engine_manifest};
@@ -405,6 +406,10 @@ pub struct AcpRpcBridge {
     terminals: AcpTerminalManager,
     steering_queue: VecDeque<(String, Vec<(String, String)>)>,
     follow_up_queue: VecDeque<(String, Vec<(String, String)>)>,
+    /// Channel jadwal ACP (server MCP schedules); `None` bila socket gagal
+    /// dibuka — sesi tetap jalan, agen hanya tidak bisa meminta jadwal.
+    schedule_channel: Option<AcpScheduleChannel>,
+    schedule_events: Option<mpsc::UnboundedReceiver<ScheduleChannelEvent>>,
     output: Arc<Mutex<Box<dyn Write + Send + Sync>>>,
 }
 
@@ -438,6 +443,19 @@ impl AcpRpcBridge {
 
         let cwd_str = config.cwd.to_string_lossy().to_string();
 
+        // Channel jadwal: agen ACP boleh propose/list/cancel seperti RPC,
+        // lewat server MCP schedules yang diiklankan di mcpServers sesi.
+        let (schedule_channel, schedule_events) =
+            match AcpScheduleChannel::start(&config.config_dir, config.cwd.clone()) {
+                Some((channel, events)) => (Some(channel), Some(events)),
+                None => (None, None),
+            };
+        let mcp_servers: Vec<Value> = schedule_channel
+            .as_ref()
+            .and_then(|c| c.mcp_server_entry())
+            .into_iter()
+            .collect();
+
         // 2. Pulihkan sesi ACP lama bila tersedia dan didukung; jika gagal fallback ke `session/new`.
         let mut loaded_from_existing = false;
         let session_res = if supports_load {
@@ -445,7 +463,7 @@ impl AcpRpcBridge {
                 match client
                     .request_with_timeout(
                         "session/load",
-                        build_session_load_params(&prev_sid, &cwd_str),
+                        build_session_load_params(&prev_sid, &cwd_str, &mcp_servers),
                         Duration::from_secs(ACP_INIT_TIMEOUT_SECS),
                     )
                     .await
@@ -461,7 +479,7 @@ impl AcpRpcBridge {
                         client
                             .request_with_timeout(
                                 "session/new",
-                                build_session_new_params(&cwd_str),
+                                build_session_new_params(&cwd_str, &mcp_servers),
                                 Duration::from_secs(ACP_INIT_TIMEOUT_SECS),
                             )
                             .await?
@@ -471,7 +489,7 @@ impl AcpRpcBridge {
                 client
                     .request_with_timeout(
                         "session/new",
-                        build_session_new_params(&cwd_str),
+                        build_session_new_params(&cwd_str, &mcp_servers),
                         Duration::from_secs(ACP_INIT_TIMEOUT_SECS),
                     )
                     .await?
@@ -480,7 +498,7 @@ impl AcpRpcBridge {
             client
                 .request_with_timeout(
                     "session/new",
-                    build_session_new_params(&cwd_str),
+                    build_session_new_params(&cwd_str, &mcp_servers),
                     Duration::from_secs(ACP_INIT_TIMEOUT_SECS),
                 )
                 .await?
@@ -528,6 +546,8 @@ impl AcpRpcBridge {
             terminals: AcpTerminalManager::new(),
             steering_queue: VecDeque::new(),
             follow_up_queue: VecDeque::new(),
+            schedule_channel,
+            schedule_events,
             output,
         };
         bridge.sync_thinking_level_from_state();
@@ -1108,13 +1128,19 @@ impl AcpRpcBridge {
             session_path,
         );
         let cwd_str = self.config.cwd.to_string_lossy().to_string();
+        let mcp_servers: Vec<Value> = self
+            .schedule_channel
+            .as_ref()
+            .and_then(|c| c.mcp_server_entry())
+            .into_iter()
+            .collect();
         let session_res = if self.supports_load {
             if let Some(prev_sid) = next_mirror.acp_session_id.clone() {
                 match self
                     .client
                     .request_with_timeout(
                         "session/load",
-                        build_session_load_params(&prev_sid, &cwd_str),
+                        build_session_load_params(&prev_sid, &cwd_str, &mcp_servers),
                         Duration::from_secs(ACP_INIT_TIMEOUT_SECS),
                     )
                     .await
@@ -1129,7 +1155,7 @@ impl AcpRpcBridge {
                         .client
                         .request_with_timeout(
                             "session/new",
-                            build_session_new_params(&cwd_str),
+                            build_session_new_params(&cwd_str, &mcp_servers),
                             Duration::from_secs(ACP_INIT_TIMEOUT_SECS),
                         )
                         .await
@@ -1139,7 +1165,7 @@ impl AcpRpcBridge {
                 self.client
                     .request_with_timeout(
                         "session/new",
-                        build_session_new_params(&cwd_str),
+                        build_session_new_params(&cwd_str, &mcp_servers),
                         Duration::from_secs(ACP_INIT_TIMEOUT_SECS),
                     )
                     .await
@@ -1149,7 +1175,7 @@ impl AcpRpcBridge {
             self.client
                 .request_with_timeout(
                     "session/new",
-                    build_session_new_params(&cwd_str),
+                    build_session_new_params(&cwd_str, &mcp_servers),
                     Duration::from_secs(ACP_INIT_TIMEOUT_SECS),
                 )
                 .await
@@ -1937,6 +1963,7 @@ impl AcpRpcBridge {
             }
         });
 
+        let mut schedule_events = self.schedule_events.take();
         let mut active_turn: Option<StreamingTurnState> = None;
         let mut active_prompt_rx: Option<oneshot::Receiver<Result<Value, JsonRpcError>>> = None;
 
@@ -2010,7 +2037,34 @@ impl AcpRpcBridge {
                     }
                 }
 
-                // 3. Command JSONL masuk dari Android UI
+                // 3. Permintaan jadwal dari server MCP agen ACP: teruskan ke
+                // aplikasi lewat channel schedules yang sama dengan RPC.
+                maybe_sched = async {
+                    match schedule_events.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
+                    }
+                }, if schedule_events.is_some() => {
+                    match maybe_sched {
+                        Some(ScheduleChannelEvent::Request(request)) => {
+                            if let Some(channel) = self.schedule_channel.as_mut() {
+                                if let Some(data) = channel.forward(request) {
+                                    self.send_channel("schedules", data);
+                                }
+                            }
+                        }
+                        Some(ScheduleChannelEvent::Timeout(request_id)) => {
+                            if let Some(channel) = self.schedule_channel.as_mut() {
+                                if let Some(data) = channel.expire(&request_id) {
+                                    self.send_channel("schedules", data);
+                                }
+                            }
+                        }
+                        None => schedule_events = None,
+                    }
+                }
+
+                // 4. Command JSONL masuk dari Android UI
                 maybe_line = cmd_rx.recv() => {
                     let Some(line) = maybe_line else {
                         break;
@@ -2435,7 +2489,11 @@ impl AcpRpcBridge {
                         "oopbot_channel" => {
                             let topic = cmd["topic"].as_str().unwrap_or_default();
                             let data = cmd.get("data").unwrap_or(&Value::Null);
-                            if topic == "tool_approval" {
+                            if topic == "schedules" {
+                                if let Some(channel) = self.schedule_channel.as_mut() {
+                                    channel.resolve(data);
+                                }
+                            } else if topic == "tool_approval" {
                                 let req_id = data["request_id"]
                                     .as_str()
                                     .or_else(|| data["requestId"].as_str())

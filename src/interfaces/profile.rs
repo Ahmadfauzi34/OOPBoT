@@ -13,7 +13,8 @@
 //!   proses efemeral, keluar = selesai, tanpa wakeup/dialog/antrean
 //!   lintas-proses, dan tidak ada stop-idle/parkir di sisi ini.
 //! - [`SurfaceProfile::Neutral`] — mode utilitas satu permintaan
-//!   (`catalog`, `scan-models`, sub-mode host selain `rpc`): bukan agen,
+//!   (`catalog`, `scan-models`, `mcp-schedules` server MCP jadwal untuk
+//!   agen ACP eksternal, sub-mode host selain `rpc`): bukan agen,
 //!   tidak menjanjikan apa pun di atas.
 //!
 //! Dispatcher `main.rs` bercabang lewat profil ini, dan tes matriks di
@@ -65,7 +66,7 @@ impl SurfaceProfile {
                 None | Some("rpc") => Self::RpcPersistent,
                 Some(_) => Self::Neutral,
             },
-            Some("catalog") | Some("scan-models") => Self::Neutral,
+            Some("catalog") | Some("scan-models") | Some("mcp-schedules") => Self::Neutral,
             _ => Self::CliLean,
         }
     }
@@ -117,7 +118,7 @@ mod tests {
         // Sub-mode host kosong = default rpc di dispatcher.
         assert_eq!(SurfaceProfile::for_mode(Some("host"), None), RpcPersistent);
         // Utilitas satu permintaan: netral, bukan permukaan agen.
-        for mode in ["catalog", "scan-models"] {
+        for mode in ["catalog", "scan-models", "mcp-schedules"] {
             assert_eq!(SurfaceProfile::for_mode(Some(mode), None), Neutral);
         }
         for sub in [

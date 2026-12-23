@@ -137,19 +137,19 @@ pub fn build_initialize_params(client_name: &str, client_version: &str) -> Value
 }
 
 /// Parameter `session/new` untuk membuat sesi ACP baru di direktori `cwd`.
-pub fn build_session_new_params(cwd: &str) -> Value {
+pub fn build_session_new_params(cwd: &str, mcp_servers: &[Value]) -> Value {
     json!({
         "cwd": cwd,
-        "mcpServers": []
+        "mcpServers": mcp_servers
     })
 }
 
 /// Parameter `session/load` untuk membuka kembali sesi ACP sebelumnya.
-pub fn build_session_load_params(session_id: &str, cwd: &str) -> Value {
+pub fn build_session_load_params(session_id: &str, cwd: &str, mcp_servers: &[Value]) -> Value {
     json!({
         "sessionId": session_id,
         "cwd": cwd,
-        "mcpServers": []
+        "mcpServers": mcp_servers
     })
 }
 

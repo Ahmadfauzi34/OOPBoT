@@ -48,6 +48,9 @@ async fn main() -> Result<(), BoxError> {
             Ok(())
         }
         (SurfaceProfile::Neutral, Some("scan-models")) => cli::run_scan_models().await,
+        (SurfaceProfile::Neutral, Some("mcp-schedules")) => {
+            oopbot::interfaces::mcp_schedules::run_mcp_schedules_mode().await
+        }
         // CliLean: REPL/single-prompt efemeral, keluar = selesai.
         _ => cli::run_interactive_or_prompt(args).await,
     }

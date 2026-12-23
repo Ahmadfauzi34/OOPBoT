@@ -50,6 +50,8 @@ OPSI:
                                              aplikasi Android OOPBoT, sesi panjang/resumable
                            - `catalog`     : cetak katalog referensi provider & model JSON
                            - `scan-models` : scan daftar model live dari provider & cetak JSON
+                           - `mcp-schedules`: server MCP stdio tool jadwal untuk agen
+                                             ACP eksternal (diluncurkan bridge ACP)
                            Tanpa --mode: profil CLI hemat token (REPL/single-prompt
                            efemeral, keluar = selesai)
         --session <PATH>   Path file sesi JSONL (untuk `--mode rpc`)
