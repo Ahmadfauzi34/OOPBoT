@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.37] - 2026-12-24
+
 ### Added
 - **ACP agents can propose, list, and cancel schedules:** external ACP engines were only ever woken by schedules, never able to ask for one. The ACP bridge now advertises an `oopbot-schedules` MCP server (`oopbot --mode mcp-schedules`, the same schedule tools as the native persistent agent) in `session/new`/`session/load`; its calls forward over a token-guarded local socket to the bridge and on to the app over the same `"schedules"` channel, so proposal approval cards and app-side ownership verification (another chat's schedule is neither listed nor cancellable, foreign and unknown ids refuse identically) apply unchanged. If the socket cannot open, the session still runs without schedule tools.
 - **Schedule mirror in the engine:** the persistent agent can now see and cancel its own schedules instead of only proposing new ones — `list_schedules` returns the schedules this chat owns (created from it, recorded at proposal-approval time even for fresh-chat runs, or bound to run in it) and `cancel_schedule` deletes one by id, both over the same `"schedules"` channel with the app still owning the database and alarm. Ownership is verified app-side from the active session file (the agent never supplies a session id), checked and deleted under the repository lock, so another chat's schedule is neither listed nor cancellable from here — unknown and foreign ids refuse identically; no approval card is shown for cancelling your own. Database schema v5 adds `creator_session_path`.
