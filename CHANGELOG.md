@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Surface profiles pinned:** the two faces of the one binary are now an explicit contract (`interfaces::profile`) instead of implicit dispatcher branches — RPC persistent-agent (`rpc` / `host rpc`: long-lived resumable session, steering queue, wakeup, UI dialogs, transparent idle parking) vs lean CLI (REPL/single-prompt: ephemeral, exit means done, no cross-process queue/wakeup, no stop-idle), with `catalog`/`scan-models` and non-rpc host sub-modes neutral utilities. The dispatcher branches through the profile and a mode-matrix test pins every mode's profile; no mode's behavior changes.
+
 ### Fixed
 - **Idle parking respects queued work:** a hidden chat whose engine held queued steering/follow-up messages could be parked after the idle delay (or to make room), discarding the queue, since parking only checked that no turn or background task held the engine. Parking now decides from one pure predicate — shown, turn running, queued work, and background/wakeup alive each block it — used by both the idle timer and making room; the idle delay and its default are unchanged.
 

@@ -45,10 +45,13 @@ PEMAKAIAN:
 OPSI:
     -m, --model <NAMA>     Model AI (default sesuai provider aktif atau $OOPBOT_MODEL)
     -p, --prompt <TEKS>    Jalankan 1 prompt non-interaktif lalu keluar
-        --mode <MODE>      Mode mesin:
-                           - `rpc`         : daemon JSONL untuk aplikasi Android OOPBoT
+        --mode <MODE>      Mode mesin (profil permukaan, lihat interfaces::profile):
+                           - `rpc`         : profil persistent-agent — daemon JSONL untuk
+                                             aplikasi Android OOPBoT, sesi panjang/resumable
                            - `catalog`     : cetak katalog referensi provider & model JSON
                            - `scan-models` : scan daftar model live dari provider & cetak JSON
+                           Tanpa --mode: profil CLI hemat token (REPL/single-prompt
+                           efemeral, keluar = selesai)
         --session <PATH>   Path file sesi JSONL (untuk `--mode rpc`)
     -y, --yes              Setujui otomatis semua tool (HATI-HATI)
         --max-steps <N>    Batas langkah tool per pesan (default {steps})
