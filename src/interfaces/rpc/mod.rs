@@ -8,6 +8,7 @@ mod compaction;
 mod dispatch;
 mod events;
 mod export_html;
+mod home_context;
 mod providers;
 mod runtime;
 mod session_ops;

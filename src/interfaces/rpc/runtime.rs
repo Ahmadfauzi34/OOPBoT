@@ -1,6 +1,7 @@
 //! State machine runtime RPC (`RpcRuntime`, `ActiveOp`, `QueuedPrompt`, `CoordinatorFinishGuard`),
 //! callback plugin (`BackgroundPlugin`, `InteractPlugin`), dialog UI dua arah, dan frame output JSONL.
 
+use super::home_context::with_home_context;
 use super::{
     active_branch_entries, default_rpc_system_instruction, init_or_load_session, load_providers,
     PendingApprovals, ProviderEndpoint, RpcApprover, RpcEventSink, RpcUiState, OUTPUT_SINK,
@@ -394,6 +395,10 @@ impl Drop for CoordinatorFinishGuard {
 pub struct RpcRuntime {
     pub cwd: PathBuf,
     pub config_dir: PathBuf,
+    /// Instruksi dasar tanpa konteks rumah `.oopbot`; konteks rumah
+    /// ditempel ulang dari file tiap sesi dimuat (`refresh_home_context`)
+    /// supaya editan user atas `.md` akar tercermin di sesi berikutnya.
+    base_system_instruction: String,
     pub plugins: Arc<PluginRegistry>,
     pub agent: AgentHarness,
     pub ui_state: Arc<Mutex<RpcUiState>>,
@@ -544,7 +549,7 @@ impl RpcRuntime {
             .with_defer_settled(Arc::clone(&defer_settled))
             .with_plugins(Arc::clone(&plugins));
         let approver = RpcApprover::new(Arc::clone(&pending_approvals));
-        let mut agent = AgentHarness::with_event_sink_and_tabs(
+        let agent = AgentHarness::with_event_sink_and_tabs(
             "oopbot-rpc",
             client,
             tools,
@@ -554,7 +559,8 @@ impl RpcRuntime {
             tabs,
             None,
         );
-        agent.set_system_instruction(system_instruction);
+        let base_system_instruction = system_instruction;
+        agent.set_system_instruction(with_home_context(&base_system_instruction, &config_dir));
 
         let (completed_seq_tx, _) = tokio::sync::watch::channel(0u64);
         let mutable = RpcMutableState {
@@ -584,6 +590,7 @@ impl RpcRuntime {
         let rt = Self {
             cwd,
             config_dir,
+            base_system_instruction,
             plugins,
             agent,
             ui_state,
@@ -613,6 +620,17 @@ impl RpcRuntime {
         rt.agent.set_thinking_level(&clamped);
         rt.ensure_session_header();
         Ok(rt)
+    }
+
+    /// Muat ulang konteks rumah `.oopbot` dari file akar dan tempelkan ke
+    /// instruksi dasar. Dipanggil tiap sesi dimuat (baru/pindah/fork/clone
+    /// lewat `apply_loaded_session`) supaya editan user tercermin di sesi
+    /// berikutnya tanpa restart proses; cap ditegakkan loader-nya.
+    pub(super) fn refresh_home_context(&self) {
+        self.agent.set_system_instruction(with_home_context(
+            &self.base_system_instruction,
+            &self.config_dir,
+        ));
     }
 
     pub(super) fn install_plugin_callbacks(self: &Arc<Self>) {
