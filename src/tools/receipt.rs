@@ -31,6 +31,14 @@ const MAX_RECALL_CHARS: usize = 4_000;
 /// Cap kepala/ekor pada receipt (karakter per sisi).
 const HEAD_TAIL_CHARS: usize = 300;
 
+/// Cap total ringkasan receipt (karakter), ditegakkan engine — nilai
+/// non-string bersarang dan kunci raksasa tidak boleh membengkakkan
+/// receipt yang justru ada untuk menghemat konteks.
+const MAX_SUMMARY_CHARS: usize = 512;
+
+/// Cap per kunci tingkat atas di ringkasan (karakter).
+const MAX_SUMMARY_KEY_CHARS: usize = 64;
+
 const UNKNOWN_RECEIPT: &str = "receipt tidak dikenal";
 
 pub struct ReceiptStore {
@@ -146,29 +154,51 @@ fn receipt_value(id: &str, tool_name: &str, result: &Value, blob: &str) -> Value
     })
 }
 
+/// Potong ke `max` karakter dengan penanda jujur bila terpotong.
+fn cap_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{kept}…")
+}
+
+/// Bentuk nilai ringkas tanpa menserialisasi isi: objek/array bersarang
+/// hanya dihitung, tidak pernah dituang ke ringkasan.
+fn brief_value(value: &Value) -> String {
+    match value {
+        Value::String(s) => cap_chars(s, 120),
+        Value::Array(items) => format!("[array of {} items]", items.len()),
+        Value::Object(map) => format!("{{object of {} keys}}", map.len()),
+        other => other.to_string(),
+    }
+}
+
 /// Ringkasan deterministik tanpa model: kunci tingkat atas + status/exit
-/// bila ada. Tidak pernah mengarang isi tengah.
+/// bila ada. Tidak pernah mengarang isi tengah, dan totalnya ber-cap
+/// engine apa pun bentuk hasilnya (nilai bersarang, kunci raksasa).
 fn summarize(result: &Value) -> String {
-    match result {
+    let summary = match result {
         Value::Object(map) => {
             let mut parts = Vec::new();
             for key in ["status", "exit_code", "exitCode", "error"] {
                 if let Some(v) = map.get(key) {
-                    let text = match v {
-                        Value::String(s) => s.chars().take(120).collect::<String>(),
-                        other => other.to_string(),
-                    };
-                    parts.push(format!("{key}={text}"));
+                    parts.push(format!("{key}={}", brief_value(v)));
                 }
             }
-            let keys: Vec<&str> = map.keys().take(12).map(String::as_str).collect();
+            let keys: Vec<String> = map
+                .keys()
+                .take(12)
+                .map(|key| cap_chars(key, MAX_SUMMARY_KEY_CHARS))
+                .collect();
             parts.push(format!("keys: {}", keys.join(", ")));
             parts.join("; ")
         }
         Value::Array(items) => format!("array of {} items", items.len()),
         Value::String(s) => format!("text, {} chars", s.chars().count()),
-        other => format!("{other}"),
-    }
+        other => brief_value(other),
+    };
+    cap_chars(&summary, MAX_SUMMARY_CHARS)
 }
 
 fn valid_receipt_id(id: &str) -> bool {
@@ -353,6 +383,54 @@ mod tests {
             slice["content"].as_str().unwrap().chars().count(),
             MAX_RECALL_CHARS
         );
+    }
+
+    #[test]
+    fn summary_cap_holds_for_nested_giant_key_and_array_values() {
+        let (_home, store) = temp_store("summary-cap");
+        store.set_session("chat-a");
+        // Nilai non-string bersarang: error objek raksasa + status array
+        // raksasa tidak boleh dituang ke ringkasan.
+        let nested = store.maybe_receipt(
+            "chat-a",
+            "run_shell",
+            json!({
+                "status": vec!["s".repeat(1_000); 50],
+                "error": { "detail": "e".repeat(50_000), "trace": ["t".repeat(5_000)] },
+                "stdout": "x".repeat(10_000),
+            }),
+        );
+        // Kunci tingkat atas raksasa.
+        let mut giant_key = serde_json::Map::new();
+        giant_key.insert("k".repeat(20_000), json!("v".repeat(10_000)));
+        let keyed = store.maybe_receipt("chat-a", "read_file", Value::Object(giant_key));
+        // Array tingkat atas berisi string raksasa.
+        let array =
+            store.maybe_receipt("chat-a", "list_files", json!(vec!["a".repeat(10_000); 20]));
+        for receipt in [&nested, &keyed, &array] {
+            assert_eq!(receipt["receipt"], json!(true), "{receipt:.200}");
+            let summary = receipt["summary"].as_str().unwrap();
+            assert!(
+                summary.chars().count() <= MAX_SUMMARY_CHARS,
+                "summary {} chars exceeds cap: {summary:.200}",
+                summary.chars().count()
+            );
+            assert!(
+                serde_json::to_string(receipt).unwrap().len() <= RECEIPT_THRESHOLD_BYTES,
+                "receipt itself bloats context"
+            );
+        }
+        // Bentuk bersarang dinyatakan, isinya tidak.
+        let nested_summary = nested["summary"].as_str().unwrap();
+        assert!(
+            nested_summary.contains("[array of 50 items]"),
+            "{nested_summary}"
+        );
+        assert!(
+            nested_summary.contains("{object of 2 keys}"),
+            "{nested_summary}"
+        );
+        assert_eq!(array["summary"], json!("array of 20 items"));
     }
 
     #[test]
