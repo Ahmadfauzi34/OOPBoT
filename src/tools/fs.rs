@@ -2,7 +2,8 @@
 
 use super::{expand_path, str_arg, truncate, Tool};
 use crate::common::machine_home::{
-    is_machine_entry_name, is_oopbot_home, machine_entry_for, machine_refusal,
+    config_dir_from_env, is_machine_entry_name, is_machine_home_roots, machine_entry_for_roots,
+    machine_refusal,
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -21,14 +22,17 @@ const DIFF_LCS_CELL_LIMIT: usize = 25_000;
 
 static EDIT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Machine-owned `~/.oopbot` entries (auth/settings/models JSON, sessions,
-/// engines…) are refused to every agent file tool, read included: the
-/// secret in `auth.json` never enters the context, and no tool spelling
-/// (`~`, `..`, a symlink landing inside) slips past the one list in
-/// `common::machine_home`.
+/// Machine-owned home/config entries (auth/settings/models JSON,
+/// sessions, engines…) are refused to every agent file tool, read
+/// included: the secret in `auth.json` never enters the context, and no
+/// tool spelling (`~`, `..`, a symlink landing inside) slips past the
+/// one list in `common::machine_home`. The guard judges `~/.oopbot` and
+/// the effective `OOPBOT_CONFIG_DIR` alike, so a custom config dir
+/// elsewhere is not an unguarded copy of the same machine files.
 fn refuse_machine_path(path: &Path) -> Result<(), String> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    match machine_entry_for(path, &home) {
+    let config_dir = config_dir_from_env();
+    match machine_entry_for_roots(path, &home, config_dir.as_deref()) {
         Some(entry) => Err(machine_refusal(entry)),
         None => Ok(()),
     }
@@ -1476,7 +1480,8 @@ impl Tool for ListDir {
         let path = expand_path(args["path"].as_str().unwrap_or("."));
         refuse_machine_path(&path)?;
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let hide_machine = is_oopbot_home(&path, &home);
+        let config_dir = config_dir_from_env();
+        let hide_machine = is_machine_home_roots(&path, &home, config_dir.as_deref());
         let mut rd = tokio::fs::read_dir(&path)
             .await
             .map_err(|e| format!("gagal membuka {}: {}", path.display(), e))?;

@@ -79,29 +79,28 @@ fn effective_absolute(path: &Path) -> PathBuf {
     }
 }
 
-/// The machine entry `path` belongs to, when it is `~/.oopbot/<entry>`
+/// The machine entry `path` belongs to under one machine root (the
+/// home `~/.oopbot`, or a custom `OOPBOT_CONFIG_DIR`): `<root>/<entry>`
 /// or anything under it. Judged both lexically (a write target that
 /// does not exist yet, spelled through `..`) and effectively (a symlink
-/// landing inside), against the canonical home where it exists.
-pub(crate) fn machine_entry_for(path: &Path, home: &Path) -> Option<&'static str> {
-    if home.as_os_str().is_empty() {
+/// landing inside), against the canonical root where it exists.
+fn machine_entry_under(path: &Path, root: &Path) -> Option<&'static str> {
+    if root.as_os_str().is_empty() {
         return None;
     }
-    let home_canon = std::fs::canonicalize(home).unwrap_or_else(|_| lexical_absolute(home));
+    let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| lexical_absolute(root));
     for candidate in [lexical_absolute(path), effective_absolute(path)] {
-        for base in [lexical_absolute(home), home_canon.clone()] {
-            let Ok(rel) = candidate.strip_prefix(base.join(".oopbot")) else {
+        for base in [lexical_absolute(root), root_canon.clone()] {
+            let Ok(rel) = candidate.strip_prefix(&base) else {
                 continue;
             };
-            if let Some(first) = rel.components().next() {
-                if let Component::Normal(name) = first {
-                    let name = name.to_string_lossy();
-                    if let Some(entry) = MACHINE_ENTRIES.iter().find(|e| **e == name) {
-                        return Some(entry);
-                    }
-                    if is_machine_entry_name(&name) {
-                        return Some("acp-schedules socket");
-                    }
+            if let Some(Component::Normal(name)) = rel.components().next() {
+                let name = name.to_string_lossy();
+                if let Some(entry) = MACHINE_ENTRIES.iter().find(|e| **e == name) {
+                    return Some(entry);
+                }
+                if is_machine_entry_name(&name) {
+                    return Some("acp-schedules socket");
                 }
             }
         }
@@ -109,19 +108,56 @@ pub(crate) fn machine_entry_for(path: &Path, home: &Path) -> Option<&'static str
     None
 }
 
-/// Whether `path` is the OOPBoT home itself (`~/.oopbot`), lexically or
-/// through a symlink — listings of it hide the machine entries.
-pub(crate) fn is_oopbot_home(path: &Path, home: &Path) -> bool {
+/// The machine entry `path` belongs to in the home (`~/.oopbot`), if any.
+pub(crate) fn machine_entry_for(path: &Path, home: &Path) -> Option<&'static str> {
     if home.as_os_str().is_empty() {
+        return None;
+    }
+    machine_entry_under(path, &home.join(".oopbot"))
+}
+
+/// The machine entry `path` belongs to, judging the home and the
+/// effective config dir (`OOPBOT_CONFIG_DIR` when set elsewhere) alike:
+/// a custom config dir holds the same auth/settings/models/sessions,
+/// so the guard follows it instead of only watching `~/.oopbot`.
+pub(crate) fn machine_entry_for_roots(
+    path: &Path,
+    home: &Path,
+    config_dir: Option<&Path>,
+) -> Option<&'static str> {
+    machine_entry_for(path, home)
+        .or_else(|| config_dir.and_then(|dir| machine_entry_under(path, dir)))
+}
+
+/// The effective config dir from the environment, mirroring the RPC/host
+/// resolution: `OOPBOT_CONFIG_DIR` when set non-empty, else `None` (the
+/// `~/.oopbot` default is already judged through the home).
+pub(crate) fn config_dir_from_env() -> Option<PathBuf> {
+    std::env::var_os("OOPBOT_CONFIG_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| !dir.to_string_lossy().trim().is_empty())
+}
+
+/// Whether `path` is one machine root itself, lexically or through a
+/// symlink — listings of it hide the machine entries.
+fn is_machine_root(path: &Path, root: &Path) -> bool {
+    if root.as_os_str().is_empty() {
         return false;
     }
-    let home_canon = std::fs::canonicalize(home).unwrap_or_else(|_| lexical_absolute(home));
+    let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| lexical_absolute(root));
     [lexical_absolute(path), effective_absolute(path)]
         .iter()
-        .any(|candidate| {
-            *candidate == lexical_absolute(home).join(".oopbot")
-                || *candidate == home_canon.join(".oopbot")
-        })
+        .any(|candidate| *candidate == lexical_absolute(root) || *candidate == root_canon)
+}
+
+/// Whether `path` is the OOPBoT home itself (`~/.oopbot`).
+pub(crate) fn is_oopbot_home(path: &Path, home: &Path) -> bool {
+    !home.as_os_str().is_empty() && is_machine_root(path, &home.join(".oopbot"))
+}
+
+/// Whether `path` is the home or the effective config dir itself.
+pub(crate) fn is_machine_home_roots(path: &Path, home: &Path, config_dir: Option<&Path>) -> bool {
+    is_oopbot_home(path, home) || config_dir.is_some_and(|dir| is_machine_root(path, dir))
 }
 
 /// The refusal an agent tool returns for a machine-owned path: it names
@@ -129,23 +165,72 @@ pub(crate) fn is_oopbot_home(path: &Path, home: &Path) -> bool {
 /// surfaces), never the file's contents.
 pub(crate) fn machine_refusal(entry: &str) -> String {
     format!(
-        "~/.oopbot/{entry} is OOPBoT's own machine file: agents cannot read or edit it. \
-         Use the app's settings/session surfaces instead; user-owned home files \
-         (workspace/, memori/, the root .md files) stay open."
+        "The {entry} entry in OOPBoT's home/config dir is a machine file: agents \
+         cannot read or edit it. Use the app's settings/session surfaces instead; \
+         user-owned home files (workspace/, memori/, the root .md files) stay open."
     )
 }
 
-/// Whether a shell command mentions a machine-owned path, in any common
-/// spelling (`~/.oopbot/auth.json`, `$HOME/.oopbot/sessions/…`, a bare
-/// `.oopbot/settings.json`). Shell cannot be path-guarded like the file
-/// tools, so a mention makes the command confirmation-gated instead of
-/// silently allowed.
+/// Whether a shell command mentions a machine-owned path. Shell cannot
+/// be path-guarded like the file tools, so a mention makes the command
+/// confirmation-gated instead of silently allowed. The gate is spelling-
+/// tolerant: naming `.oopbot` together with a machine entry name
+/// anywhere in the command counts (`cd ~/.oopbot && cat auth.json`,
+/// `D=$HOME/.oopbot; cat $D/auth.json`, a quoted `'auth.json'`), as does
+/// a glob reaching into the home (`cat ~/.oopbot/*.json`,
+/// `~/.oopbot/a*.json`) and a parent-relative entry (`cat ../auth.json`
+/// from the pinned workspace). Honest bound: a command that builds the
+/// path without ever spelling `.oopbot` or an entry name (string
+/// construction, decoding, a variable set in an earlier command) cannot
+/// be caught by mention scanning — the file tools refuse outright, the
+/// shell gate only makes the spelled-out cases the user's decision.
 pub(crate) fn shell_mentions_machine_path(command: &str) -> bool {
     let normalized = command.replace('\\', "/");
-    MACHINE_ENTRIES
+    // Parent-relative entry, e.g. cwd ~/.oopbot/workspace + ../auth.json.
+    if MACHINE_ENTRIES
         .iter()
-        .any(|entry| normalized.contains(&format!(".oopbot/{entry}")))
-        || normalized.contains(".oopbot/acp-schedules-")
+        .any(|entry| normalized.contains(&format!("../{entry}")))
+        || normalized.contains("../acp-schedules-")
+    {
+        return true;
+    }
+    if !normalized.contains(".oopbot") {
+        return false;
+    }
+    // Entry named anywhere alongside the home, in any position/spelling.
+    // Token-bounded so `attempt`/`binary` do not trip `tmp`/`bin`.
+    if MACHINE_ENTRIES
+        .iter()
+        .any(|entry| contains_entry_token(&normalized, entry))
+        || normalized.contains("acp-schedules-")
+    {
+        return true;
+    }
+    // Glob into the home: .oopbot/ followed, within the same path token,
+    // by a glob metacharacter.
+    normalized.match_indices(".oopbot/").any(|(idx, _)| {
+        normalized[idx + ".oopbot/".len()..]
+            .chars()
+            .take_while(|c| !matches!(c, ' ' | '\t' | '\n' | ';' | '|' | '&' | '"' | '\'' | '`'))
+            .any(|c| matches!(c, '*' | '?' | '['))
+    })
+}
+
+/// Whether `entry` occurs in `text` as a path-ish token: not glued to a
+/// letter/digit/underscore on either side (`/auth.json`, `'sessions/'`,
+/// `../.env` count; `attempt`, `binary`, `auth.json5` do not).
+fn contains_entry_token(text: &str, entry: &str) -> bool {
+    text.match_indices(entry).any(|(idx, _)| {
+        let before_ok = text[..idx]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        let after_ok = text[idx + entry.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        before_ok && after_ok
+    })
 }
 
 #[cfg(test)]
@@ -154,7 +239,7 @@ mod tests {
 
     fn home_with_machine(tag: &str) -> PathBuf {
         let home =
-            std::env::temp_dir().join(format!("oopbot-machine-home-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("oopbot-machine-home-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join(".oopbot/sessions")).unwrap();
         std::fs::create_dir_all(home.join(".oopbot/workspace")).unwrap();
@@ -197,10 +282,56 @@ mod tests {
     }
 
     #[test]
+    fn custom_config_dir_is_guarded_like_the_home() {
+        let home = home_with_machine("config");
+        let config = home.join("elsewhere-config");
+        std::fs::create_dir_all(config.join("sessions")).unwrap();
+        std::fs::write(config.join("auth.json"), "{}").unwrap();
+        // Without the config root the custom dir is open (the old hole);
+        // with it, the same entries are refused and listings hide them.
+        assert_eq!(machine_entry_for(&config.join("auth.json"), &home), None);
+        assert_eq!(
+            machine_entry_for_roots(&config.join("auth.json"), &home, Some(&config)),
+            Some("auth.json")
+        );
+        assert_eq!(
+            machine_entry_for_roots(&config.join("sessions/x.jsonl"), &home, Some(&config)),
+            Some("sessions")
+        );
+        assert_eq!(
+            machine_entry_for_roots(&config.join("workspace"), &home, Some(&config)),
+            None
+        );
+        assert!(is_machine_home_roots(&config, &home, Some(&config)));
+        assert!(is_machine_home_roots(
+            &home.join(".oopbot"),
+            &home,
+            Some(&config)
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn shell_mentions_are_detected() {
         assert!(shell_mentions_machine_path("cat ~/.oopbot/auth.json"));
         assert!(shell_mentions_machine_path("rm -rf $HOME/.oopbot/sessions"));
         assert!(!shell_mentions_machine_path("ls ~/.oopbot/workspace"));
         assert!(!shell_mentions_machine_path("cat auth.json"));
+        // Auditor probes: split spellings must still gate.
+        assert!(shell_mentions_machine_path("cd ~/.oopbot && cat auth.json"));
+        assert!(shell_mentions_machine_path("cat ~/.oopbot/*.json"));
+        assert!(shell_mentions_machine_path("cat ~/.oopbot/a*.json"));
+        assert!(shell_mentions_machine_path(
+            "D=$HOME/.oopbot; cat $D/auth.json"
+        ));
+        assert!(shell_mentions_machine_path("cat ../auth.json"));
+        assert!(shell_mentions_machine_path(
+            "python3 -c \"open('/x/.oopbot/'+'auth.json')\""
+        ));
+        assert!(!shell_mentions_machine_path("ls ~/.oopbot/memori"));
+        assert!(!shell_mentions_machine_path("cat ../MEMORY.md"));
+        assert!(!shell_mentions_machine_path(
+            "ls ~/.oopbot/workspace && echo attempt binary"
+        ));
     }
 }
