@@ -237,6 +237,7 @@ internal class ExplorerTrees(private val files: WorkspaceFolders, private val pe
   companion object {
     /** A tree's identity: home and shared are one tree each whatever workspace shows them, a workspace tree is its folder's. */
     private fun treeKey(root: String, kind: FilesRootKind): String = when (kind) {
+      FilesRootKind.Oopbot -> "\u0000oopbot"
       FilesRootKind.Home -> "\u0000home"
       FilesRootKind.Shared -> "\u0000shared"
       FilesRootKind.Workspace -> root
@@ -320,6 +321,7 @@ internal class FileExplorerState(
   /** The cache snapshot's key: home's and shared's own, so no root reads another's snapshot. */
   private val cacheKey: String
     get() = when (kind) {
+      FilesRootKind.Oopbot -> "\u0000oopbot"
       FilesRootKind.Home -> "\u0000home"
       FilesRootKind.Shared -> "\u0000shared"
       FilesRootKind.Workspace -> root

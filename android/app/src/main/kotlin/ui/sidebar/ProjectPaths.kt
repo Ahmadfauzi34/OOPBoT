@@ -1,5 +1,7 @@
 package app.oopbot.ui.sidebar
 
+import app.oopbot.core.model.OopbotHome
+
 /** [cwd] with the Termux [home] prefix shown as `~`. */
 internal fun tildePath(cwd: String, home: String): String = when {
   cwd == home -> "~"
@@ -7,9 +9,12 @@ internal fun tildePath(cwd: String, home: String): String = when {
   else -> cwd
 }
 
-/** A project's display name: its folder's name, or `~` for home. */
-internal fun projectName(cwd: String, home: String): String =
-  if (cwd == home) "~" else cwd.trimEnd('/').substringAfterLast('/').ifEmpty { cwd }
+/** A project's display name: `OOPBoT` for the pinned home workspace, its folder's name, or `~` for home. */
+internal fun projectName(cwd: String, home: String): String = when {
+  OopbotHome.isWorkspace(cwd) -> "OOPBoT"
+  cwd == home -> "~"
+  else -> cwd.trimEnd('/').substringAfterLast('/').ifEmpty { cwd }
+}
 
 /**
  * The index of the place [path] lies in, or -1 when it is in none (for example `/`). The longest

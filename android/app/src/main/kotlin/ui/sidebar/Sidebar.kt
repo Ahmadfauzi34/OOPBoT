@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.oopbot.R
 import app.oopbot.app.appGraph
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.Pane
 import app.oopbot.core.model.sameFolder
 import app.oopbot.data.Workspace
@@ -131,7 +132,7 @@ internal fun Sidebar(
           showThen(workspace.cwd) { actions.openWorkspace(Pane.Secondary, workspace.cwd).also { if (it) shown() } }
         }
       },
-      onRemove = { removal.askToRemove(workspace) },
+      onRemove = if (OopbotHome.isWorkspace(workspace.cwd)) null else ({ removal.askToRemove(workspace) }),
     )
   }
   RemoveWorkspaceDialog(removal, names)
@@ -272,7 +273,12 @@ internal fun removalStops(counts: RemovalCounts): List<String> {
 
 /** A workspace's sheet under its path: Open in split screen when [onOpenInSplit] is given, and Remove workspace. */
 @Composable
-private fun WorkspaceActions(path: String, onDismiss: () -> Unit, onOpenInSplit: (() -> Unit)?, onRemove: () -> Unit) {
+private fun WorkspaceActions(
+  path: String,
+  onDismiss: () -> Unit,
+  onOpenInSplit: (() -> Unit)?,
+  onRemove: (() -> Unit)?,
+) {
   OopbotSheet(onDismissRequest = onDismiss) { dismiss ->
     // A long path keeps its end, the folder that tells workspaces apart.
     Text(
@@ -290,12 +296,14 @@ private fun WorkspaceActions(path: String, onDismiss: () -> Unit, onOpenInSplit:
         onClick = { dismiss(onOpenInSplit) },
       )
     }
-    SheetRow(
-      label = stringResource(R.string.archive_remove_workspace),
-      icon = R.drawable.ic_lucide_folder_minus,
-      labelColor = oopbotColors.destructive,
-      onClick = { dismiss(onRemove) },
-    )
+    if (onRemove != null) {
+      SheetRow(
+        label = stringResource(R.string.archive_remove_workspace),
+        icon = R.drawable.ic_lucide_folder_minus,
+        labelColor = oopbotColors.destructive,
+        onClick = { dismiss(onRemove) },
+      )
+    }
   }
 }
 

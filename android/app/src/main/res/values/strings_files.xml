@@ -6,6 +6,7 @@
     <string name="files_new_folder">New folder</string>
     <string name="files_new_folder_here">New folder here</string>
     <string name="files_root_workspace">Workspace</string>
+    <string name="files_root_oopbot">OOPBoT</string>
     <string name="files_root_home">Termux home</string>
     <string name="files_root_shared">Shared storage</string>
     <string name="files_collapse_all">Collapse all folders</string>

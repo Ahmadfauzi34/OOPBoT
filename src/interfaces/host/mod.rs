@@ -24,6 +24,7 @@ mod files_ops;
 mod engines;
 mod ensure;
 mod git;
+mod home_seed;
 mod providers;
 mod remote;
 mod sessions;
@@ -90,6 +91,8 @@ pub async fn run_host_mode(mode: &str, port: u16) -> Result<(), BoxError> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(&home).join(".oopbot"));
     let _ = std::fs::create_dir_all(&config_dir);
+    // Rumah .oopbot: seed workspace/memori/.md create-if-absent (no-op bila sudah ada).
+    home_seed::seed_oopbot_home(&config_dir);
 
     // Cek shared storage
     let shared_storage = Path::new("/sdcard").exists()

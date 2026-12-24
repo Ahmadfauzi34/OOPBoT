@@ -106,7 +106,7 @@ internal fun ExplorerPanel(
   val folder = cwd?.let(::folderKey)
   // A remote workspace's engine home is another machine's, so home is offered only for a local one.
   val remote = folder?.let { rememberFolderNames().isRemote(it) } == true
-  var rootKind by remember(folder) { mutableStateOf(FilesRootKind.Workspace) }
+  var rootKind by remember(folder) { mutableStateOf(defaultRootKind(folder)) }
   val shownKind = if (remote) FilesRootKind.Workspace else rootKind
   val state = folder?.let { trees[it, shownKind] }
   val repository = folder?.let { repositories[it] }

@@ -40,11 +40,16 @@ internal class FileError(private val reason: HostText, val code: String? = null)
 
 /**
  * Which root a files request browses, as the engine's allowlist spells it: the chat's [Workspace], whose
- * path the client sends, Termux's [Home], which the engine resolves from its own `$HOME`, or Android's
- * [Shared] storage (`/sdcard`), which the engine resolves itself too — the client sends no path for
- * either, and the engine refuses one.
+ * path the client sends, OOPBoT's own home [Oopbot] (`~/.oopbot`), Termux's [Home], which the engine
+ * resolves from its own `$HOME`, or Android's [Shared] storage (`/sdcard`), which the engine resolves
+ * itself too — the client sends no path for any of those three, and the engine refuses one.
  */
-internal enum class FilesRootKind(val wire: String) { Workspace("workspace"), Home("home"), Shared("shared") }
+internal enum class FilesRootKind(val wire: String) {
+  Workspace("workspace"),
+  Oopbot("oopbot"),
+  Home("home"),
+  Shared("shared"),
+}
 
 /** How a files search matches: by entry [Name], or by text [Content] inside files. */
 internal enum class SearchMode(val wire: String) { Name("name"), Content("content") }

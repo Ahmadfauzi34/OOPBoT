@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.oopbot.R
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FilesRootKind
 import app.oopbot.ui.sidebar.FolderNames
@@ -29,7 +30,7 @@ import app.oopbot.ui.theme.OopbotTokens
 import app.oopbot.ui.theme.oopbotColors
 import app.oopbot.workspace.FileTab
 
-/** The root the Files tree browses: this workspace, Termux's home, or shared storage. */
+/** The root the Files tree browses: this workspace, OOPBoT's home, Termux's home, or shared storage. */
 @Composable
 internal fun RootPicker(kind: FilesRootKind, onSelect: (FilesRootKind) -> Unit) {
   val colors = oopbotColors
@@ -58,6 +59,7 @@ internal fun RootPicker(kind: FilesRootKind, onSelect: (FilesRootKind) -> Unit) 
           text = stringResource(
             when (option) {
               FilesRootKind.Workspace -> R.string.files_root_workspace
+              FilesRootKind.Oopbot -> R.string.files_root_oopbot
               FilesRootKind.Home -> R.string.files_root_home
               FilesRootKind.Shared -> R.string.files_root_shared
             },
@@ -72,9 +74,10 @@ internal fun RootPicker(kind: FilesRootKind, onSelect: (FilesRootKind) -> Unit) 
   }
 }
 
-/** [file]'s full path: under `~/` for Termux home, `/sdcard/` for shared, else its workspace path resolved. */
+/** [file]'s full path: under `~/.oopbot/`, `~/` for Termux home, `/sdcard/` for shared, else resolved. */
 @Composable
 internal fun rememberFullPath(file: FileTab): String = when (file.kind) {
+  FilesRootKind.Oopbot -> "~/.oopbot/" + file.path
   FilesRootKind.Home -> "~/" + file.path
   FilesRootKind.Shared -> "/sdcard/" + file.path
   FilesRootKind.Workspace -> rememberFolderNames().absolutePath(file.cwd, file.path)
@@ -82,7 +85,15 @@ internal fun rememberFullPath(file: FileTab): String = when (file.kind) {
 
 /** [entry]'s full path in [state]'s root: under `~/` or `/sdcard/`, else resolved by [names]. */
 internal fun fullPath(state: FileExplorerState, names: FolderNames, entry: FileEntry): String = when (state.kind) {
+  FilesRootKind.Oopbot -> "~/.oopbot/" + entry.path
   FilesRootKind.Home -> "~/" + entry.path
   FilesRootKind.Shared -> "/sdcard/" + entry.path
   FilesRootKind.Workspace -> names.absolutePath(state.root, entry.path)
 }
+
+/**
+ * The root a workspace's explorer opens on: the pinned OOPBoT workspace opens on its home root, so the
+ * `.md` files and `memori/` beside `workspace/` are visible at once; every other workspace on itself.
+ */
+internal fun defaultRootKind(folder: String?): FilesRootKind =
+  if (folder != null && OopbotHome.isWorkspace(folder)) FilesRootKind.Oopbot else FilesRootKind.Workspace
