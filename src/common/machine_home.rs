@@ -174,18 +174,55 @@ pub(crate) fn machine_refusal(entry: &str) -> String {
 /// Whether a shell command mentions a machine-owned path. Shell cannot
 /// be path-guarded like the file tools, so a mention makes the command
 /// confirmation-gated instead of silently allowed. The gate is spelling-
-/// tolerant: naming `.oopbot` together with a machine entry name
-/// anywhere in the command counts (`cd ~/.oopbot && cat auth.json`,
-/// `D=$HOME/.oopbot; cat $D/auth.json`, a quoted `'auth.json'`), as does
-/// a glob reaching into the home (`cat ~/.oopbot/*.json`,
-/// `~/.oopbot/a*.json`) and a parent-relative entry (`cat ../auth.json`
-/// from the pinned workspace). Honest bound: a command that builds the
-/// path without ever spelling `.oopbot` or an entry name (string
-/// construction, decoding, a variable set in an earlier command) cannot
-/// be caught by mention scanning — the file tools refuse outright, the
-/// shell gate only makes the spelled-out cases the user's decision.
+/// tolerant: naming `.oopbot` (or the effective config dir through
+/// `$OOPBOT_CONFIG_DIR` / `${OOPBOT_CONFIG_DIR}`) together with a machine
+/// entry name anywhere in the command counts (`cd ~/.oopbot && cat
+/// auth.json`, `D=$HOME/.oopbot; cat $D/auth.json`,
+/// `cat $OOPBOT_CONFIG_DIR/auth.json`), as does a glob reaching into the
+/// home (`cat ~/.oopbot/*.json`, `~/.oopbot/a*.json`) and a
+/// parent-relative entry (`cat ../auth.json` from the pinned workspace).
+/// Quotes and backslash escapes are normalized away before scanning, so
+/// splitting a name with them (`~/.oopbot/'auth'.json`,
+/// `~/.oopbot/auth\.json`) does not slip past. Honest bound: a command
+/// that builds the path without ever spelling `.oopbot`,
+/// `OOPBOT_CONFIG_DIR`, or an entry name (string construction, decoding,
+/// a variable set in an earlier command) cannot be caught by mention
+/// scanning — the file tools refuse outright, the shell gate only makes
+/// the spelled-out cases the user's decision.
 pub(crate) fn shell_mentions_machine_path(command: &str) -> bool {
-    let normalized = command.replace('\\', "/");
+    shell_scan_variants(command)
+        .iter()
+        .any(|normalized| shell_scan_normalized(normalized))
+}
+
+/// Spellings of `command` with shell quoting removed, for mention
+/// scanning. Quotes (`'`, `"`, backtick) drop out entirely, joining the
+/// fragments they split (`'auth'.json` → `auth.json`). A backslash is
+/// ambiguous — path separator in one spelling, escape in another
+/// (`.oopbot\auth.json` vs `auth\.json`) — so both readings are
+/// produced and either one gating is enough.
+fn shell_scan_variants(command: &str) -> [String; 2] {
+    let unquoted: String = command
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '`'))
+        .collect();
+    let separator = unquoted.replace('\\', "/");
+    let mut escaped = String::with_capacity(unquoted.len());
+    let mut chars = unquoted.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            // `\x` spells literal `x` in shell; keep only `x`.
+            if let Some(next) = chars.next() {
+                escaped.push(next);
+            }
+        } else {
+            escaped.push(c);
+        }
+    }
+    [separator, escaped]
+}
+
+fn shell_scan_normalized(normalized: &str) -> bool {
     // Parent-relative entry, e.g. cwd ~/.oopbot/workspace + ../auth.json.
     if MACHINE_ENTRIES
         .iter()
@@ -194,26 +231,31 @@ pub(crate) fn shell_mentions_machine_path(command: &str) -> bool {
     {
         return true;
     }
-    if !normalized.contains(".oopbot") {
+    if !normalized.contains(".oopbot") && !normalized.contains("OOPBOT_CONFIG_DIR") {
         return false;
     }
-    // Entry named anywhere alongside the home, in any position/spelling.
-    // Token-bounded so `attempt`/`binary` do not trip `tmp`/`bin`.
+    // Entry named anywhere alongside the home/config dir, in any
+    // position/spelling. Token-bounded so `attempt`/`binary` do not
+    // trip `tmp`/`bin`.
     if MACHINE_ENTRIES
         .iter()
-        .any(|entry| contains_entry_token(&normalized, entry))
+        .any(|entry| contains_entry_token(normalized, entry))
         || normalized.contains("acp-schedules-")
     {
         return true;
     }
-    // Glob into the home: .oopbot/ followed, within the same path token,
-    // by a glob metacharacter.
-    normalized.match_indices(".oopbot/").any(|(idx, _)| {
-        normalized[idx + ".oopbot/".len()..]
-            .chars()
-            .take_while(|c| !matches!(c, ' ' | '\t' | '\n' | ';' | '|' | '&' | '"' | '\'' | '`'))
-            .any(|c| matches!(c, '*' | '?' | '['))
-    })
+    // Glob into the home/config dir: the root spelling followed, within
+    // the same path token, by a glob metacharacter.
+    [".oopbot/", "OOPBOT_CONFIG_DIR}/", "OOPBOT_CONFIG_DIR/"]
+        .iter()
+        .any(|root| {
+            normalized.match_indices(root).any(|(idx, _)| {
+                normalized[idx + root.len()..]
+                    .chars()
+                    .take_while(|c| !matches!(c, ' ' | '\t' | '\n' | ';' | '|' | '&'))
+                    .any(|c| matches!(c, '*' | '?' | '['))
+            })
+        })
 }
 
 /// Whether `entry` occurs in `text` as a path-ish token: not glued to a
@@ -333,5 +375,34 @@ mod tests {
         assert!(!shell_mentions_machine_path(
             "ls ~/.oopbot/workspace && echo attempt binary"
         ));
+        // Auditor probes, round two: quotes/escapes splitting the entry
+        // name, and the config dir named through its env var, must gate.
+        assert!(shell_mentions_machine_path("cat ~/.oopbot/'auth'.json"));
+        assert!(shell_mentions_machine_path("cat ~/.oopbot/\"auth\".json"));
+        assert!(shell_mentions_machine_path("cat ~/.oopbot/auth\\.json"));
+        assert!(shell_mentions_machine_path("cat ~/.oopbot/'sessions'/x.jsonl"));
+        assert!(shell_mentions_machine_path("cat ../'auth'.json"));
+        assert!(shell_mentions_machine_path(
+            "cat $OOPBOT_CONFIG_DIR/auth.json"
+        ));
+        assert!(shell_mentions_machine_path(
+            "cat ${OOPBOT_CONFIG_DIR}/auth.json"
+        ));
+        assert!(shell_mentions_machine_path(
+            "cat \"$OOPBOT_CONFIG_DIR\"/'auth'.json"
+        ));
+        assert!(shell_mentions_machine_path("cat $OOPBOT_CONFIG_DIR/*.json"));
+        assert!(shell_mentions_machine_path(
+            "cat ${OOPBOT_CONFIG_DIR}/a*.json"
+        ));
+        // User-owned spellings stay ungated, quoted or via the env var.
+        assert!(!shell_mentions_machine_path("cat ~/.oopbot/'MEMORY'.md"));
+        assert!(!shell_mentions_machine_path(
+            "ls $OOPBOT_CONFIG_DIR/workspace"
+        ));
+        assert!(!shell_mentions_machine_path(
+            "cat ${OOPBOT_CONFIG_DIR}/MEMORY.md"
+        ));
+        assert!(!shell_mentions_machine_path("echo 'auth' is a word"));
     }
 }
