@@ -83,7 +83,9 @@ impl AcpScheduleChannel {
         // Born inside system/: the folder boundary guards it, no
         // name-list entry needed. The comment on the token fallback
         // below still holds — socket 0600 inside the machine folder.
-        let socket_dir = crate::common::system_dir::system_dir(config_dir);
+        // Effective dir, not raw system/: a `system` symlink/file
+        // falls back to the root so the socket never binds outside.
+        let socket_dir = crate::common::system_dir::effective_machine_dir(config_dir);
         let socket_path =
             socket_dir.join(format!("acp-schedules-{}-{}.sock", std::process::id(), seq));
         let _ = std::fs::create_dir_all(&socket_dir);

@@ -100,6 +100,29 @@ pub(crate) fn system_dir(config_dir: &Path) -> PathBuf {
     config_dir.join(SYSTEM_DIR_NAME)
 }
 
+/// The one assessment every machine path shares: `system/` may be
+/// used only when it is a real directory or absent (migration
+/// creates it at start). A `system` that exists as a symlink/file
+/// is never followed — every path below falls back to the legacy
+/// root instead, so no write, translation, socket, or backup step
+/// can land outside the home through it.
+pub(crate) fn system_is_real_or_absent(config_dir: &Path) -> bool {
+    match system_dir(config_dir).symlink_metadata() {
+        Ok(meta) => meta.file_type().is_dir(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// The directory machine entries effectively live in: `system/` when
+/// [`system_is_real_or_absent`], else the legacy config root.
+pub(crate) fn effective_machine_dir(config_dir: &Path) -> PathBuf {
+    if system_is_real_or_absent(config_dir) {
+        system_dir(config_dir)
+    } else {
+        config_dir.to_path_buf()
+    }
+}
+
 /// Where a machine entry is written: inside `system/`, unless
 /// `system` exists but is not a real directory (symlink/file) — then
 /// the legacy root, so a write never follows a symlink out of the
@@ -107,11 +130,7 @@ pub(crate) fn system_dir(config_dir: &Path) -> PathBuf {
 /// `system` still resolves inside it: migration creates it at start,
 /// before any write.
 pub(crate) fn machine_write_path(config_dir: &Path, entry: &str) -> PathBuf {
-    let system = system_dir(config_dir);
-    match system.symlink_metadata() {
-        Ok(meta) if !meta.file_type().is_dir() => config_dir.join(entry),
-        _ => system.join(entry),
-    }
+    effective_machine_dir(config_dir).join(entry)
 }
 
 /// Where a machine entry is read from during the transition: the
@@ -151,6 +170,11 @@ pub(crate) fn translate_legacy_machine_path(config_dir: &Path, path: &Path) -> P
     if !MACHINE_ENTRIES.contains(&first.as_ref()) {
         return path.to_path_buf();
     }
+    if !system_is_real_or_absent(config_dir) {
+        // `system` is a symlink/file: translating would point the
+        // caller outside the home. Stay on the legacy root path.
+        return path.to_path_buf();
+    }
     system_dir(config_dir).join(rel)
 }
 
@@ -179,6 +203,16 @@ pub(crate) fn translate_oopbot_session_path(path: &Path) -> PathBuf {
             continue;
         };
         if home == ".oopbot" && entry == "sessions" {
+            // Same assessment as the config-dir paths: a `system`
+            // symlink/file under this home is never translated
+            // through; the legacy root path stands.
+            let config_dir: PathBuf = components[..=idx]
+                .iter()
+                .map(|component| component.as_os_str())
+                .collect();
+            if !system_is_real_or_absent(&config_dir) {
+                return path.to_path_buf();
+            }
             let mut out = PathBuf::new();
             for (pos, component) in components.iter().enumerate() {
                 out.push(component.as_os_str());
@@ -261,11 +295,7 @@ fn migrate_with_probe(
     // does not judge them machine-owned. A `system/` that is not a
     // real directory rejects the migration whole; nothing moves and
     // reads fall back to the root.
-    let system_is_real_dir = system
-        .symlink_metadata()
-        .map(|meta| meta.file_type().is_dir())
-        .unwrap_or(false);
-    if !system_is_real_dir {
+    if !system_is_real_or_absent(config_dir) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "system/ bukan direktori nyata (symlink/file); migrasi ditolak, entri tetap di root",
@@ -706,6 +736,25 @@ mod tests {
             machine_read_path(&config, "auth.json"),
             config.join("auth.json")
         );
+        // M1-sisa-2 probe: session translation/resolution must not
+        // point through the symlink either — a stored legacy path
+        // stays on the root, whether or not a file was planted
+        // outside, so a recreated transcript is born in the root.
+        let legacy = config.join("sessions/proj/s1.jsonl");
+        assert_eq!(translate_legacy_machine_path(&config, &legacy), legacy);
+        assert_eq!(resolve_session_path(&config, &legacy), legacy);
+        write(&outside.join("sessions/proj/s1.jsonl"), "planted");
+        assert_eq!(resolve_session_path(&config, &legacy), legacy);
+        assert_eq!(sessions_dir(&config), config.join("sessions"));
+        assert_eq!(effective_machine_dir(&config), config);
+        // Same for the config-dir-less spelling: a home whose
+        // `system` is a symlink keeps its legacy session path.
+        let home = config.join(".oopbot");
+        std::fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(&outside, home.join("system")).unwrap();
+        let home_legacy = home.join("sessions/proj/s1.jsonl");
+        assert_eq!(translate_oopbot_session_path(&home_legacy), home_legacy);
+        assert_eq!(resolve_oopbot_session_path(&home_legacy), home_legacy);
         let _ = std::fs::remove_dir_all(&config);
         let _ = std::fs::remove_dir_all(&outside);
 

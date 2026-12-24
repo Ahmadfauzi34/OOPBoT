@@ -587,7 +587,10 @@ pub(super) fn handle_backup_restore(
     // aside so replacing system/ wholesale cannot delete live
     // sessions or quarantined credentials; they go back afterwards.
     let preserve_dir = old_dir.join(".system-preserve");
-    let system_dir = crate::common::system_dir::system_dir(config_dir);
+    // Effective dir, not raw system/: preserve never renames
+    // through a `system` symlink/file; live entries are then the
+    // legacy root ones.
+    let system_dir = crate::common::system_dir::effective_machine_dir(config_dir);
     for name in BACKUP_SYSTEM_EXCLUDED {
         let current = system_dir.join(name);
         if current.symlink_metadata().is_ok() {
@@ -662,7 +665,10 @@ fn restore_preserved_system(config_dir: &Path, preserve_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(preserve_dir) else {
         return;
     };
-    let system_dir = crate::common::system_dir::system_dir(config_dir);
+    // Re-assessed after the restore landed: if the backup brought
+    // a `system` symlink/file, preserved entries go back to the
+    // root, never through it.
+    let system_dir = crate::common::system_dir::effective_machine_dir(config_dir);
     let _ = std::fs::create_dir_all(&system_dir);
     for entry in entries.flatten() {
         let target = system_dir.join(entry.file_name());
