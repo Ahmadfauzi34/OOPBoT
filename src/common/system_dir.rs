@@ -48,6 +48,12 @@
 //!   path. New sockets are born in `system/`; a root socket belongs to
 //!   an old-version process, stays guarded by the legacy list, and
 //!   vanishes when that process exits.
+//! - Symlinks are never followed or moved: a `system/` that is a
+//!   symlink (or not a real directory) rejects the migration whole —
+//!   nothing moves, reads fall back to the root — and a root entry
+//!   that is a symlink stays in the root under the legacy guard with
+//!   an honest per-entry error, never renamed into `system/` where
+//!   later writes would follow it out of the home.
 //! - No completion marker: the folder state is the marker.
 
 use super::machine_home::MACHINE_ENTRIES;
@@ -237,8 +243,23 @@ fn migrate_with_probe(
     // two starters is harmless — both then contend on the same lock.
     match std::fs::create_dir(&system) {
         Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && system.is_dir() => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
+    }
+    // Never migrate through a symlink: `is_dir()` would follow one
+    // out of the home and land credentials where the folder guard
+    // does not judge them machine-owned. A `system/` that is not a
+    // real directory rejects the migration whole; nothing moves and
+    // reads fall back to the root.
+    let system_is_real_dir = system
+        .symlink_metadata()
+        .map(|meta| meta.file_type().is_dir())
+        .unwrap_or(false);
+    if !system_is_real_dir {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "system/ bukan direktori nyata (symlink/file); migrasi ditolak, entri tetap di root",
+        ));
     }
     let _lock = MigrationLock::acquire(&system.join(".migration.lock"))?;
     // Auth safety gate: prove system/ is writable before anything
@@ -248,7 +269,17 @@ fn migrate_with_probe(
     let mut outcome = MigrationOutcome::default();
     for entry in MIGRATION_ORDER {
         let root_path = config_dir.join(entry);
-        if root_path.symlink_metadata().is_err() {
+        let Ok(root_meta) = root_path.symlink_metadata() else {
+            continue;
+        };
+        if root_meta.file_type().is_symlink() {
+            // Never rename a symlink into system/: later writes
+            // would follow it out of the home. It stays in the root
+            // under the legacy guard; the error is honest and the
+            // entry retries (and re-reports) at the next start.
+            outcome
+                .errors
+                .push(format!("{entry}: symlink di root tidak dimigrasi"));
             continue;
         }
         let system_path = system.join(entry);
@@ -629,6 +660,88 @@ mod tests {
         assert!(system.join(".migration.lock").is_file());
         assert!(config.join(".migration.lock").symlink_metadata().is_err());
         let _ = std::fs::remove_dir_all(&config);
+    }
+
+    /// M1 regression: a `system/` symlink pointing outside rejects
+    /// the migration whole — credentials never land outside the
+    /// home, auth stays readable from the root fallback. A plain
+    /// file at `system/` rejects the same way.
+    #[cfg(unix)]
+    #[test]
+    fn system_symlink_or_file_rejects_migration_and_root_fallback_holds() {
+        let config = temp_config("system-symlink");
+        let outside = temp_config("system-outside");
+        write(&config.join("auth.json"), "root-auth");
+        std::os::unix::fs::symlink(&outside, system_dir(&config)).unwrap();
+        assert!(migrate_machine_entries(&config).is_err());
+        assert_eq!(
+            std::fs::read_to_string(config.join("auth.json")).unwrap(),
+            "root-auth"
+        );
+        assert!(outside.join("auth.json").symlink_metadata().is_err());
+        assert_eq!(
+            machine_read_path(&config, "auth.json"),
+            config.join("auth.json")
+        );
+        let _ = std::fs::remove_dir_all(&config);
+        let _ = std::fs::remove_dir_all(&outside);
+
+        let config = temp_config("system-file");
+        write(&config.join("auth.json"), "root-auth");
+        write(&system_dir(&config), "not a directory");
+        assert!(migrate_machine_entries(&config).is_err());
+        assert_eq!(
+            std::fs::read_to_string(config.join("auth.json")).unwrap(),
+            "root-auth"
+        );
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    /// M1 regression: root entries that are symlinks (a directory
+    /// entry and `auth.json`) are never renamed into `system/` —
+    /// they stay in the root with an honest error, while real
+    /// entries beside them still migrate.
+    #[cfg(unix)]
+    #[test]
+    fn root_symlink_entries_are_not_renamed_into_system() {
+        let config = temp_config("root-symlink");
+        let outside = temp_config("root-symlink-outside");
+        write(&outside.join("s1.jsonl"), "outside-session");
+        write(&outside.join("auth-target.json"), "outside-auth");
+        std::os::unix::fs::symlink(&outside, config.join("sessions")).unwrap();
+        std::os::unix::fs::symlink(outside.join("auth-target.json"), config.join("auth.json"))
+            .unwrap();
+        write(&config.join("settings.json"), "settings-bytes");
+
+        let outcome = migrate_machine_entries(&config).unwrap();
+        assert_eq!(outcome.moved, 1, "only the real entry moves");
+        assert_eq!(outcome.quarantined, 0);
+        assert_eq!(outcome.errors.len(), 2, "{:?}", outcome.errors);
+        assert!(config
+            .join("sessions")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(config
+            .join("auth.json")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let system = system_dir(&config);
+        assert!(system.join("sessions").symlink_metadata().is_err());
+        assert!(system.join("auth.json").symlink_metadata().is_err());
+        assert_eq!(
+            std::fs::read_to_string(system.join("settings.json")).unwrap(),
+            "settings-bytes"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.join("s1.jsonl")).unwrap(),
+            "outside-session"
+        );
+        let _ = std::fs::remove_dir_all(&config);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     /// Falsifier 8: both copies of `auth.json` — `system/` is read,
