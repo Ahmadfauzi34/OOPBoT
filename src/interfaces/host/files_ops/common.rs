@@ -102,7 +102,7 @@ pub(super) fn trash_dir(root: &str, kind: &str, home: &str) -> Result<PathBuf, F
         ));
     }
     let base = home_path.join(".oopbot-trash");
-    if kind == "home" || kind == "shared" {
+    if kind == "oopbot" || kind == "home" || kind == "shared" {
         // Shared storage's trash also lives under home, never on /sdcard
         // itself, where other apps would see (and could clear) it.
         return Ok(base.join(kind));

@@ -1,5 +1,6 @@
 package app.oopbot.data
 
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.folderKey
 import app.oopbot.core.model.sameFolder
 import app.oopbot.host.SessionInfo
@@ -28,6 +29,7 @@ class WorkspacesTest {
     val result = workspaces(sessions, added = listOf("/w/new", "/w/older", "/w/b"))
     assertEquals(
       listOf(
+        OopbotHome.WORKSPACE to emptyList(),
         "/w/new" to emptyList(),
         "/w/older" to emptyList(),
         "/w/a" to listOf("a2", "a1"),
@@ -40,8 +42,30 @@ class WorkspacesTest {
   @Test
   fun trailingSlashesAreTheSameFolder() {
     val result = workspaces(listOf(session("x", "/w/a/")), added = listOf("/w/a", "/w/c/", "/w/c"))
-    assertEquals(listOf("/w/c" to emptyList(), "/w/a" to listOf("x")), summary(result))
+    assertEquals(
+      listOf(OopbotHome.WORKSPACE to emptyList(), "/w/c" to emptyList(), "/w/a" to listOf("x")),
+      summary(result),
+    )
     assertTrue(sameFolder("/w/a/", "/w/a"))
     assertEquals("/", folderKey("/"))
+  }
+
+  @Test
+  fun oopbotHomeIsPinnedFirstWithItsChatsAndNeverDuplicated() {
+    val sessions = listOf(session("a1", "/w/a"), session("h1", OopbotHome.WORKSPACE + "/"))
+    val result = workspaces(sessions, added = listOf(OopbotHome.WORKSPACE, "/w/new"))
+    assertEquals(
+      listOf(
+        OopbotHome.WORKSPACE to listOf("h1"),
+        "/w/new" to emptyList(),
+        "/w/a" to listOf("a1"),
+      ),
+      summary(result),
+    )
+  }
+
+  @Test
+  fun oopbotHomeShowsEvenWithNoChatsOrAddedFolders() {
+    assertEquals(listOf(OopbotHome.WORKSPACE to emptyList()), summary(workspaces(emptyList(), emptyList())))
   }
 }

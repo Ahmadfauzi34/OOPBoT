@@ -51,6 +51,7 @@ import app.oopbot.R
 import app.oopbot.app.appGraph
 import app.oopbot.core.model.ExplorerSort
 import app.oopbot.core.model.ExplorerTab
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.SortKey
 import app.oopbot.core.model.folderKey
 import app.oopbot.host.FilesRootKind
@@ -106,7 +107,12 @@ internal fun ExplorerPanel(
   val folder = cwd?.let(::folderKey)
   // A remote workspace's engine home is another machine's, so home is offered only for a local one.
   val remote = folder?.let { rememberFolderNames().isRemote(it) } == true
-  var rootKind by remember(folder) { mutableStateOf(FilesRootKind.Workspace) }
+  // The pinned OOPBoT workspace opens its explorer on the home root, so the `.md` files and `memori/`
+  // beside `workspace/` are visible at once; every other workspace opens on itself.
+  var rootKind by remember(folder) {
+    val pinned = folder != null && OopbotHome.isWorkspace(folder)
+    mutableStateOf(if (pinned) FilesRootKind.Oopbot else FilesRootKind.Workspace)
+  }
   val shownKind = if (remote) FilesRootKind.Workspace else rootKind
   val state = folder?.let { trees[it, shownKind] }
   val repository = folder?.let { repositories[it] }

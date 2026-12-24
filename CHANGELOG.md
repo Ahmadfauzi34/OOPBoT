@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **OOPBoT home workspace (`~/.oopbot`), stage A:** the sidebar now pins an **OOPBoT** entry from first install, and a chat with no workspace chosen starts in `~/.oopbot/workspace/` instead of littering Termux's home (an existing last-opened workspace is not hijacked). On host start the engine seeds the home create-if-absent — `workspace/`, `memori/` (`harian/`, `orang/`, `grup/`, `topik/`), `data/`, and root `README.md`/`AGENTS.md`/`MEMORY.md`/`USER.md`/`IDENTITY.md` — never overwriting edits, and re-seeding is a no-op. The pinned workspace's Explorer opens on the new allowlisted `oopbot` files root (`~/.oopbot`, engine-resolved like `home`/`shared`), so the `.md` files and `memori/` beside `workspace/` are visible at once. Nothing moves: auth, sessions, settings, engines and extensions already lived in `~/.oopbot` as the engine config dir and stay exactly there; the seeded README says so and warns against sharing them. Loading the home `.md` files into agent context is a later stage.
+
 ## [0.5.37] - 2026-12-24
 
 ### Added

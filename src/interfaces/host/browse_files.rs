@@ -167,16 +167,17 @@ pub(super) async fn handle_files_mode(
     run_files_loop(home, reader, writer)
 }
 
-/// The root a files request may browse: an allowlist, never a free path for `home`/`shared`.
+/// The root a files request may browse: an allowlist, never a free path for `oopbot`/`home`/`shared`.
 /// `workspace` (the default when `rootKind` is absent, as older clients send) takes the workspace
-/// path in `root`; `home` is this engine's own `$HOME` and `shared` is Android's shared storage
-/// (`/sdcard`), both resolved here, and a client-sent `root` with either is refused. Any other
-/// `rootKind` is refused. A shared root the engine can't open (Android storage permission not
-/// granted to Termux) fails at listing time as `files_no_access`, not here.
+/// path in `root`; `oopbot` is OOPBoT's own home (`$HOME/.oopbot`), `home` is this engine's own
+/// `$HOME` and `shared` is Android's shared storage (`/sdcard`), all resolved here, and a
+/// client-sent `root` with any of them is refused. Any other `rootKind` is refused. A shared root
+/// the engine can't open (Android storage permission not granted to Termux) fails at listing time
+/// as `files_no_access`, not here.
 pub(super) fn resolve_files_root(req: &Value, home: &str) -> Result<String, FilesErr> {
     match req["rootKind"].as_str() {
         None | Some("workspace") => Ok(req["root"].as_str().unwrap_or("").to_string()),
-        Some("home") | Some("shared") => {
+        Some("oopbot") | Some("home") | Some("shared") => {
             if req["root"].as_str().is_some_and(|root| !root.is_empty()) {
                 return Err(FilesErr::simple(
                     "outside_workspace",
@@ -184,10 +185,10 @@ pub(super) fn resolve_files_root(req: &Value, home: &str) -> Result<String, File
                     "That root takes no client path.",
                 ));
             }
-            Ok(if req["rootKind"].as_str() == Some("shared") {
-                "/sdcard".to_string()
-            } else {
-                home.to_string()
+            Ok(match req["rootKind"].as_str() {
+                Some("shared") => "/sdcard".to_string(),
+                Some("oopbot") => format!("{}/.oopbot", home.trim_end_matches('/')),
+                _ => home.to_string(),
             })
         }
         Some(_) => Err(FilesErr::simple(
@@ -456,6 +457,7 @@ pub(super) fn rel_join(parent: &str, name: &str) -> String {
 /// itself was already resolved (and refused) by `resolve_files_root`.
 fn root_kind_of(req: &Value) -> &'static str {
     match req["rootKind"].as_str() {
+        Some("oopbot") => "oopbot",
         Some("home") => "home",
         Some("shared") => "shared",
         _ => "workspace",

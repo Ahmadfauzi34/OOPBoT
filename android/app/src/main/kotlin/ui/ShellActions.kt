@@ -7,6 +7,7 @@ import app.oopbot.agent.ChatKey
 import app.oopbot.agent.RpcError
 import app.oopbot.agent.TooManyRunning
 import app.oopbot.app.AppGraph
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.Pane
 import app.oopbot.core.model.folderKey
 import app.oopbot.core.model.sameFolder
@@ -127,7 +128,7 @@ internal class ShellActions(private val graph: AppGraph) {
    */
   private fun mostRecent(cwd: String?, except: AgentProcess?): AgentProcess {
     val newest = newestIn(cwd, except?.sessionFile?.value)
-      ?: return registry.open(cwd ?: graph.preferences.lastProjectCwd.value ?: home, null)
+      ?: return registry.open(cwd ?: OopbotHome.freshChatCwd(graph.preferences.lastProjectCwd.value), null)
     return registry.open(newest.cwd, newest.path)
   }
 
@@ -250,6 +251,9 @@ internal class ShellActions(private val graph: AppGraph) {
    * gone, so a pane never opens a chat of a workspace that is about to go, which would start its engine only to stop it.
    */
   fun removeWorkspaces(cwds: Collection<String>) {
+    // The pinned OOPBoT home workspace is the app's own entry; it is never removed.
+    val cwds = cwds.filterNot(OopbotHome::isWorkspace)
+    if (cwds.isEmpty()) return
     val open = cwds.flatMap(::processesIn)
     val removed = cwds.flatMap { cwd ->
       val paths = sessionArchive.active.value.filter { sameFolder(it.cwd, cwd) }.map { it.path } +
