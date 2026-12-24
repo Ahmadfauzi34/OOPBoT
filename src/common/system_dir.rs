@@ -3,7 +3,8 @@
 //! `.md` files).
 //!
 //! Stage 1 of the migration (one transition release): every machine
-//! entry is written through [`machine_write_path`] (always `system/`),
+//! entry is written through [`machine_write_path`] (`system/`, or the
+//! legacy root while `system` exists but is not a real directory),
 //! read through [`machine_read_path`] (`system/` first, the legacy root
 //! copy only when no `system/` copy exists), and moved root → `system/`
 //! by [`migrate_machine_entries`] at host/CLI/RPC start, before
@@ -99,9 +100,18 @@ pub(crate) fn system_dir(config_dir: &Path) -> PathBuf {
     config_dir.join(SYSTEM_DIR_NAME)
 }
 
-/// Where a machine entry is written: always inside `system/`.
+/// Where a machine entry is written: inside `system/`, unless
+/// `system` exists but is not a real directory (symlink/file) — then
+/// the legacy root, so a write never follows a symlink out of the
+/// home after the migration rejected that same `system`. An absent
+/// `system` still resolves inside it: migration creates it at start,
+/// before any write.
 pub(crate) fn machine_write_path(config_dir: &Path, entry: &str) -> PathBuf {
-    system_dir(config_dir).join(entry)
+    let system = system_dir(config_dir);
+    match system.symlink_metadata() {
+        Ok(meta) if !meta.file_type().is_dir() => config_dir.join(entry),
+        _ => system.join(entry),
+    }
 }
 
 /// Where a machine entry is read from during the transition: the
@@ -683,6 +693,19 @@ mod tests {
             machine_read_path(&config, "auth.json"),
             config.join("auth.json")
         );
+        // M1-sisa probe: the first write after the rejection (a token
+        // refresh) must land in the root too, never follow the
+        // symlink outside, and reads must keep choosing the root.
+        write(&machine_write_path(&config, "auth.json"), "refreshed-auth");
+        assert!(outside.join("auth.json").symlink_metadata().is_err());
+        assert_eq!(
+            std::fs::read_to_string(config.join("auth.json")).unwrap(),
+            "refreshed-auth"
+        );
+        assert_eq!(
+            machine_read_path(&config, "auth.json"),
+            config.join("auth.json")
+        );
         let _ = std::fs::remove_dir_all(&config);
         let _ = std::fs::remove_dir_all(&outside);
 
@@ -690,6 +713,10 @@ mod tests {
         write(&config.join("auth.json"), "root-auth");
         write(&system_dir(&config), "not a directory");
         assert!(migrate_machine_entries(&config).is_err());
+        assert_eq!(
+            machine_write_path(&config, "auth.json"),
+            config.join("auth.json")
+        );
         assert_eq!(
             std::fs::read_to_string(config.join("auth.json")).unwrap(),
             "root-auth"
@@ -912,6 +939,11 @@ mod tests {
         assert_eq!(
             machine_read_path(&config, "settings.json"),
             config.join("settings.json")
+        );
+        assert_eq!(
+            machine_write_path(&config, "settings.json"),
+            system_dir(&config).join("settings.json"),
+            "absent system/ still resolves inside it"
         );
         write(&system_dir(&config).join("settings.json"), "system");
         assert_eq!(
