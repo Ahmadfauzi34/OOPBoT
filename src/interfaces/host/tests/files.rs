@@ -676,3 +676,50 @@ fn test_files_search_name_content_caps_and_refusals() {
     assert_eq!(flat["truncated"], true);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn test_files_machine_entries_hidden_and_refused() {
+    let base = std::env::temp_dir().join(format!("oopbot_files_machine_{}", epoch_ms()));
+    let home = base.join("home");
+    let root = home.join(".oopbot");
+    std::fs::create_dir_all(root.join("sessions")).unwrap();
+    std::fs::create_dir_all(root.join("workspace")).unwrap();
+    std::fs::write(root.join("auth.json"), "{\"secret\":1}").unwrap();
+    std::fs::write(root.join("settings.json"), "{}").unwrap();
+    std::fs::write(root.join("sessions/chat.jsonl"), "transcript").unwrap();
+    std::fs::write(root.join("MEMORY.md"), "index").unwrap();
+    let home_str = home.to_string_lossy();
+    let reqs = concat!(
+        "{\"type\":\"oopbot_files_list\",\"id\":1,\"rootKind\":\"oopbot\",\"path\":\".\"}\n",
+        "{\"type\":\"oopbot_files_read\",\"id\":2,\"rootKind\":\"oopbot\",\"path\":\"auth.json\"}\n",
+        "{\"type\":\"oopbot_files_read\",\"id\":3,\"rootKind\":\"home\",\"path\":\".oopbot/settings.json\"}\n",
+        "{\"type\":\"oopbot_files_list\",\"id\":4,\"rootKind\":\"oopbot\",\"path\":\"sessions\"}\n",
+        "{\"type\":\"oopbot_files_trash\",\"id\":5,\"rootKind\":\"oopbot\",\"paths\":[\"auth.json\"]}\n",
+        "{\"type\":\"oopbot_files_create\",\"id\":6,\"rootKind\":\"oopbot\",\"path\":\".\",\"name\":\"models.json\"}\n",
+        "{\"type\":\"oopbot_files_search\",\"id\":7,\"rootKind\":\"oopbot\",\"query\":\"secret\",\"mode\":\"content\"}\n",
+        "{\"type\":\"oopbot_files_read\",\"id\":8,\"rootKind\":\"oopbot\",\"path\":\"MEMORY.md\"}\n",
+    );
+    let mut out = Vec::new();
+    run_files_loop(&home_str, Cursor::new(reqs.as_bytes().to_vec()), &mut out).unwrap();
+    let lines: Vec<Value> = String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    let by_id = |id: i64| lines.iter().find(|v| v["id"] == id).unwrap().clone();
+    let listing = by_id(1);
+    let names: Vec<&str> = listing["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["name"].as_str())
+        .collect();
+    assert!(names.contains(&"MEMORY.md") && names.contains(&"workspace"));
+    assert!(!names.contains(&"auth.json") && !names.contains(&"sessions"));
+    for id in [2, 3, 4, 5, 6] {
+        assert_eq!(by_id(id)["errorCode"], "files_machine_protected", "id {id}");
+    }
+    assert!(by_id(7)["results"].as_array().unwrap().is_empty());
+    assert_eq!(by_id(8)["content"], "index");
+    assert!(root.join("auth.json").exists());
+    let _ = std::fs::remove_dir_all(&base);
+}

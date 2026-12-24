@@ -200,6 +200,8 @@ fn test_is_dangerous_shell_command_dangerous_cases() {
         "echo test > /dev/sda",
         "cargo build && rm -rf /tmp/build",
         "time rm -rf /tmp/build",
+        "cat ~/.oopbot/auth.json",
+        "rm ~/.oopbot/sessions/chat.jsonl",
     ];
 
     let shell_tool = RunShell;

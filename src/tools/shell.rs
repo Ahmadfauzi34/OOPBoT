@@ -1,6 +1,7 @@
 //! Built-in tool `run_shell`, resolusi shell bash/sh (Termux & Linux), serta deteksi perintah destruktif.
 
 use super::{str_arg, truncate, Tool};
+use crate::common::machine_home::shell_mentions_machine_path;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::process::Stdio;
@@ -282,6 +283,13 @@ impl Tool for RunShell {
 /// Perintah aman seperti `ls`, `cat`, `cargo test`, `git status`, `git diff`, `mkdir`
 /// akan mengembalikan `false` agar agen dapat bekerja otonom tanpa mengganggu user.
 pub fn is_dangerous_shell_command(cmd: &str) -> bool {
+    // Machine-owned ~/.oopbot files (auth.json, sessions/, …) are refused
+    // to the file tools outright; shell cannot be path-guarded the same
+    // way, so merely naming one makes the command confirmation-gated —
+    // the user, not the agent, decides whether it runs.
+    if shell_mentions_machine_path(cmd) {
+        return true;
+    }
     let trimmed = cmd.trim();
     if trimmed.is_empty() {
         return false;

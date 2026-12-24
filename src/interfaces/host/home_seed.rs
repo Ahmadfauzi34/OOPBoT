@@ -78,13 +78,13 @@ OOPBoT tuntas berarti menghapus folder ini manual.
 - `AGENTS.md`, `MEMORY.md`, `USER.md`, `IDENTITY.md` — instruksi, indeks
   memori, profilmu, dan persona agen. Edit bebas; editanmu yang menang.
 
-## Milik sistem (terlihat, jangan edit manual)
+## Milik sistem
 
 - `data/` — hasil/log/indeks turunan agen (lihat `data/README.md`).
-- `engines/`, `extensions/` — engine dan ekstensi terpasang.
-- File konfigurasi engine yang sudah lama tinggal di sini (auth, sesi,
-  settings): jangan dibagikan atau di-commit — isinya kredensial dan
-  riwayat chatmu.
+- File mesin engine (auth, settings, models, sesi, engines, extensions)
+  disembunyikan dari Explorer dan tidak bisa dibaca/diedit agen; kelola
+  lewat permukaan aplikasi sendiri. Jangan dibagikan atau di-commit —
+  isinya kredensial dan riwayat chatmu.
 ";
 
 const AGENTS: &str = "\

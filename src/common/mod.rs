@@ -5,6 +5,7 @@
 //! - [`time`]: timestamp Unix epoch & konversi/parsing ISO-8601 UTC.
 
 pub mod error;
+pub(crate) mod machine_home;
 pub(crate) mod fs;
 pub(crate) mod time;
 

@@ -1,6 +1,9 @@
 //! Built-in filesystem tools: `read_file`, `write_file`, `edit_file`, dan `list_dir`.
 
 use super::{expand_path, str_arg, truncate, Tool};
+use crate::common::machine_home::{
+    is_machine_entry_name, is_oopbot_home, machine_entry_for, machine_refusal,
+};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::io::ErrorKind;
@@ -17,6 +20,19 @@ const DIFF_CONTEXT_LINES: usize = 2;
 const DIFF_LCS_CELL_LIMIT: usize = 25_000;
 
 static EDIT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Machine-owned `~/.oopbot` entries (auth/settings/models JSON, sessions,
+/// engines…) are refused to every agent file tool, read included: the
+/// secret in `auth.json` never enters the context, and no tool spelling
+/// (`~`, `..`, a symlink landing inside) slips past the one list in
+/// `common::machine_home`.
+fn refuse_machine_path(path: &Path) -> Result<(), String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    match machine_entry_for(path, &home) {
+        Some(entry) => Err(machine_refusal(entry)),
+        None => Ok(()),
+    }
+}
 
 // ---------------------------------------------------------------------------
 // read_file
@@ -124,6 +140,7 @@ impl Tool for ReadFile {
 
     async fn execute(&self, args: &Value) -> Result<Value, String> {
         let path = expand_path(str_arg(args, "path")?);
+        refuse_machine_path(&path)?;
         let line_range = resolve_read_line_range(args)?;
         let bytes = tokio::fs::read(&path)
             .await
@@ -206,6 +223,7 @@ impl Tool for WriteFile {
 
     async fn execute(&self, args: &Value) -> Result<Value, String> {
         let path = expand_path(str_arg(args, "path")?);
+        refuse_machine_path(&path)?;
         let content = str_arg(args, "content")?;
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             tokio::fs::create_dir_all(parent)
@@ -1300,6 +1318,7 @@ impl Tool for EditFile {
         }
         let ops = parse_edits(args)?;
         let path = expand_path(raw_path);
+        refuse_machine_path(&path)?;
         let display_path = path.display().to_string();
 
         let sym_meta = tokio::fs::symlink_metadata(&path).await.map_err(|e| {
@@ -1455,6 +1474,9 @@ impl Tool for ListDir {
 
     async fn execute(&self, args: &Value) -> Result<Value, String> {
         let path = expand_path(args["path"].as_str().unwrap_or("."));
+        refuse_machine_path(&path)?;
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let hide_machine = is_oopbot_home(&path, &home);
         let mut rd = tokio::fs::read_dir(&path)
             .await
             .map_err(|e| format!("gagal membuka {}: {}", path.display(), e))?;
@@ -1462,6 +1484,10 @@ impl Tool for ListDir {
         let mut entries = Vec::new();
         let mut truncated = false;
         while let Some(entry) = rd.next_entry().await.map_err(|e| e.to_string())? {
+            // Listing the home itself never names its machine entries.
+            if hide_machine && is_machine_entry_name(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
             if entries.len() >= MAX_DIR_ENTRIES {
                 truncated = true;
                 break;
