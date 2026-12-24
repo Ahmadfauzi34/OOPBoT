@@ -25,12 +25,10 @@ internal object OopbotHome {
    * ownership, archive marks, drafts, and caches keyed by the old spelling still meet the new one.
    * A path already in `system/`, or outside the home, passes through unchanged.
    */
-  fun canonicalSessionPath(path: String): String =
-    path.replace("/.oopbot/sessions/", "/.oopbot/system/sessions/")
+  fun canonicalSessionPath(path: String): String = path.replace("/.oopbot/sessions/", "/.oopbot/system/sessions/")
 
   /** The pre-migration spelling of [path], for reading rows still keyed by it. */
-  fun legacySessionPath(path: String): String =
-    path.replace("/.oopbot/system/sessions/", "/.oopbot/sessions/")
+  fun legacySessionPath(path: String): String = path.replace("/.oopbot/system/sessions/", "/.oopbot/sessions/")
 
   /** Whether [cwd] is the pinned OOPBoT workspace (trailing slash or not). */
   fun isWorkspace(cwd: String): Boolean = sameFolder(cwd, WORKSPACE)

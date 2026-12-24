@@ -2,9 +2,9 @@ package app.oopbot.data
 
 import android.util.Log
 import app.oopbot.core.model.ChatLocation
-import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.InboxEntry
 import app.oopbot.core.model.InboxReason
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.host.RemotePath
 import app.oopbot.host.SessionInfo
 import org.json.JSONArray

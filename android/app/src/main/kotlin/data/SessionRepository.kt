@@ -2,8 +2,8 @@ package app.oopbot.data
 
 import android.util.Log
 import app.oopbot.core.model.ExtensionWidget
-import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.KeptBySession
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.host.HostRejected
 import app.oopbot.host.SessionHost
 import app.oopbot.host.SessionInfo

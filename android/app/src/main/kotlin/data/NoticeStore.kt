@@ -61,16 +61,14 @@ internal class NoticeStore(
     }
   }
 
-  private fun loadFromStorage(sessionPath: String): List<SavedNotice> =
-    if (db != null) {
-      loadFromDb(sessionPath)
-    } else {
-      // Notice files are keyed by a hash of the session path; rows
-      // written under the pre-system/ spelling hash differently.
-      (fileOf(sessionPath) ?: fileOf(OopbotHome.legacySessionPath(sessionPath)))
-        ?.let(::readFile)
-        .orEmpty()
-    }
+  private fun loadFromStorage(sessionPath: String): List<SavedNotice> {
+    if (db != null) return loadFromDb(sessionPath)
+    // Notice files are keyed by a hash of the session path; rows
+    // written under the pre-system/ spelling hash differently.
+    return (fileOf(sessionPath) ?: fileOf(OopbotHome.legacySessionPath(sessionPath)))
+      ?.let(::readFile)
+      .orEmpty()
+  }
 
   private fun loadFromDb(sessionPath: String): List<SavedNotice> {
     val database = db ?: return emptyList()
