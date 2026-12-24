@@ -36,6 +36,11 @@ impl RpcRuntime {
         // Sesi baru/pindah/fork/clone: muat ulang konteks rumah dari file,
         // editan user atas .md akar ~/.oopbot tercermin tanpa restart.
         self.refresh_home_context();
+        // Scope receipt mengikuti sesi aktif: receipt chat sebelumnya
+        // tidak terlihat dari chat ini (id asing = tak dikenal).
+        if let Some(store) = &self.receipt_store {
+            store.set_session(&new_id);
+        }
         self.agent
             .replace_active_history(&new_id, new_name.as_deref(), llm_history);
         self.emit_active_widgets();

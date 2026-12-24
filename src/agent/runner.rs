@@ -128,6 +128,13 @@ impl AgentHarness {
         Ok((turn.text, turn.usage))
     }
 
+    fn receiptify(&self, tool_name: &str, result: Value) -> Value {
+        match self.receipt_store() {
+            Some(store) => store.maybe_receipt(&self.active_session_id(), tool_name, result),
+            None => result,
+        }
+    }
+
     /// Jalankan satu function call dan pancarkan event `ToolCallStart` + `ToolCallEnd`.
     /// Mengembalikan `None` jika dibatalkan saat menunggu konfirmasi atau eksekusi tool.
     async fn run_tool_cancellable(
@@ -247,6 +254,13 @@ impl AgentHarness {
 
         match exec_res {
             Ok(result) => {
+                // Hasil besar jadi receipt beralamat (bila store terpasang,
+                // RPC persistent): event, timeline, dan konteks model
+                // melihat receipt yang sama; isi penuh di blob disk.
+                let result = self.receiptify(
+                    tool.name(),
+                    strip_internal_tool_fields_for_llm(tool.name(), result),
+                );
                 self.emit(
                     AgentEvent::ToolCallEnd {
                         step_index,
@@ -258,10 +272,10 @@ impl AgentHarness {
                     },
                     collector,
                 );
-                Some(strip_internal_tool_fields_for_llm(tool.name(), result))
+                Some(result)
             }
             Err(e) => {
-                let err_val = json!({ "error": e });
+                let err_val = self.receiptify(tool.name(), json!({ "error": e }));
                 self.emit(
                     AgentEvent::ToolCallEnd {
                         step_index,

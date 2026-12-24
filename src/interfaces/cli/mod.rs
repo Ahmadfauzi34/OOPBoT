@@ -282,6 +282,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cli_lean_tidak_punya_recall_get() {
+        // Receipt/recall hanya permukaan RPC persistent; registry dasar
+        // yang dipakai CLI tidak mendaftarkannya.
+        let tools = crate::tools::ToolRegistry::with_defaults();
+        assert!(!tools.names().contains(&"recall_get"));
+    }
+
+    #[test]
     fn cli_system_instruction_tanpa_plugin_dan_flag_tidak_berubah() {
         let plugins = PluginRegistry::with_defaults();
         assert_eq!(

@@ -261,4 +261,16 @@ mod tests {
             "konteks lama menumpuk: {sys:.200}"
         );
     }
+
+    #[test]
+    fn rpc_home_session_registers_recall_get() {
+        let home = temp_home("recall");
+        let server =
+            super::super::RpcServer::new_in_dir(home, None, None, Vec::new()).unwrap();
+        assert!(
+            server.agent.tool_names().contains(&"recall_get"),
+            "RPC persistent berumah .oopbot wajib punya recall_get: {:?}",
+            server.agent.tool_names()
+        );
+    }
 }
