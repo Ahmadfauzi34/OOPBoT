@@ -108,7 +108,7 @@
     <string name="host_files_unreadable">Can\'t read this (<xliff:g id="code" example="EIO">%1$s</xliff:g>).</string>
     <string name="host_files_unreadable_unknown">Can\'t read this (unknown error).</string>
     <string name="host_files_outside_workspace">That path is outside the workspace.</string>
-    <string name="host_files_machine_protected">That is OOPBoT's own machine file, managed by the app.</string>
+    <string name="host_files_machine_protected">That is an OOPBoT machine file, managed by the app.</string>
     <!-- A file that is a device or a pipe rather than a regular file. -->
     <string name="host_files_not_regular">This isn\'t a regular file.</string>
     <string name="host_files_folder_name_invalid">Folder names can\'t be empty, contain <xliff:g id="slash">/</xliff:g> or be <xliff:g id="dot">.</xliff:g> or <xliff:g id="dots">..</xliff:g></string>
