@@ -152,7 +152,7 @@ pub(crate) fn shell_mentions_machine_path(command: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn home_with_machine() -> PathBuf {
+    fn home_with_machine(tag: &str) -> PathBuf {
         let home =
             std::env::temp_dir().join(format!("oopbot-machine-home-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn machine_paths_are_named_and_user_paths_are_open() {
-        let home = home_with_machine();
+        let home = home_with_machine("paths");
         let root = home.join(".oopbot");
         assert_eq!(
             machine_entry_for(&root.join("auth.json"), &home),
@@ -189,7 +189,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlink_into_machine_area_is_judged_by_landing() {
-        let home = home_with_machine();
+        let home = home_with_machine("symlink");
         let link = home.join("innocent.json");
         std::os::unix::fs::symlink(home.join(".oopbot/auth.json"), &link).unwrap();
         assert_eq!(machine_entry_for(&link, &home), Some("auth.json"));
