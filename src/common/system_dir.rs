@@ -158,6 +158,14 @@ pub(crate) fn sessions_dir(config_dir: &Path) -> PathBuf {
 /// the migration (app DB, schedule ownership, engine manifest
 /// `command`, session `parentSession`): the store is not rewritten
 /// wholesale, the prefix is translated where it is read.
+///
+/// The already-canonical spelling (`<config_dir>/system/sessions/…`)
+/// is judged by the same assessment: while `system` is a real
+/// directory (or absent) it stands, but a `system` symlink/file
+/// de-translates it back to the legacy root entry — canonical
+/// spellings are minted unconditionally by the app's session index
+/// and sent back to the engine, so leaving them unjudged would let
+/// a write/delete follow the symlink out of the home.
 pub(crate) fn translate_legacy_machine_path(config_dir: &Path, path: &Path) -> PathBuf {
     let Ok(rel) = path.strip_prefix(config_dir) else {
         return path.to_path_buf();
@@ -166,6 +174,20 @@ pub(crate) fn translate_legacy_machine_path(config_dir: &Path, path: &Path) -> P
     let Some(Component::Normal(first)) = components.next() else {
         return path.to_path_buf();
     };
+    if first == SYSTEM_DIR_NAME {
+        // Canonical spelling: only a machine entry under `system/`
+        // de-translates, and only while `system` is not a real
+        // directory.
+        let Some(Component::Normal(entry)) = components.next() else {
+            return path.to_path_buf();
+        };
+        if !MACHINE_ENTRIES.contains(&entry.to_string_lossy().as_ref())
+            || system_is_real_or_absent(config_dir)
+        {
+            return path.to_path_buf();
+        }
+        return config_dir.join(rel.strip_prefix(SYSTEM_DIR_NAME).unwrap_or(rel));
+    }
     let first = first.to_string_lossy();
     if !MACHINE_ENTRIES.contains(&first.as_ref()) {
         return path.to_path_buf();
@@ -185,6 +207,13 @@ pub(crate) fn translate_legacy_machine_path(config_dir: &Path, path: &Path) -> P
 /// `system/`, never back in the root.
 pub(crate) fn resolve_session_path(config_dir: &Path, path: &Path) -> PathBuf {
     let translated = translate_legacy_machine_path(config_dir, path);
+    if translated != path && !system_is_real_or_absent(config_dir) {
+        // De-translated canonical spelling: the root path stands
+        // unconditionally — falling back to the stored path because
+        // only the copy through the `system` symlink exists would
+        // reopen the outside-the-home write this assessment closes.
+        return translated;
+    }
     if translated == path || translated.exists() || !path.exists() {
         translated
     } else {
@@ -196,20 +225,27 @@ pub(crate) fn resolve_session_path(config_dir: &Path, path: &Path) -> PathBuf {
 /// that name the home themselves (`…/.oopbot/sessions/…` →
 /// `…/.oopbot/system/sessions/…`). Only the exact `.oopbot` segment
 /// followed by `sessions` is rewritten; anything else passes through.
+/// The canonical spelling (`…/.oopbot/system/sessions/…`) is judged
+/// by the same assessment as [`translate_legacy_machine_path`]: a
+/// `system` symlink/file under that home de-translates it back to
+/// `…/.oopbot/sessions/…`.
 pub(crate) fn translate_oopbot_session_path(path: &Path) -> PathBuf {
     let components: Vec<Component> = path.components().collect();
     for (idx, pair) in components.windows(2).enumerate() {
         let (Component::Normal(home), Component::Normal(entry)) = (pair[0], pair[1]) else {
             continue;
         };
-        if home == ".oopbot" && entry == "sessions" {
-            // Same assessment as the config-dir paths: a `system`
-            // symlink/file under this home is never translated
-            // through; the legacy root path stands.
-            let config_dir: PathBuf = components[..=idx]
-                .iter()
-                .map(|component| component.as_os_str())
-                .collect();
+        if home != ".oopbot" {
+            continue;
+        }
+        // Same assessment as the config-dir paths: a `system`
+        // symlink/file under this home is never translated through;
+        // the legacy root path stands.
+        let config_dir: PathBuf = components[..=idx]
+            .iter()
+            .map(|component| component.as_os_str())
+            .collect();
+        if entry == "sessions" {
             if !system_is_real_or_absent(&config_dir) {
                 return path.to_path_buf();
             }
@@ -222,6 +258,20 @@ pub(crate) fn translate_oopbot_session_path(path: &Path) -> PathBuf {
             }
             return out;
         }
+        if entry == SYSTEM_DIR_NAME
+            && matches!(components.get(idx + 2), Some(Component::Normal(next)) if *next == "sessions")
+            && !system_is_real_or_absent(&config_dir)
+        {
+            // Canonical spelling through a bad `system`: drop the
+            // `system` segment, landing on the legacy root entry.
+            let mut out = PathBuf::new();
+            for (pos, component) in components.iter().enumerate() {
+                if pos != idx + 1 {
+                    out.push(component.as_os_str());
+                }
+            }
+            return out;
+        }
     }
     path.to_path_buf()
 }
@@ -230,6 +280,12 @@ pub(crate) fn translate_oopbot_session_path(path: &Path) -> PathBuf {
 /// whose config dir the caller does not hold.
 pub(crate) fn resolve_oopbot_session_path(path: &Path) -> PathBuf {
     let translated = translate_oopbot_session_path(path);
+    if translated.components().count() < path.components().count() {
+        // De-translated canonical spelling (the `system` segment was
+        // dropped because it is not a real directory): the root path
+        // stands unconditionally, never the copy through the symlink.
+        return translated;
+    }
     if translated == path || translated.exists() || !path.exists() {
         translated
     } else {
@@ -745,6 +801,29 @@ mod tests {
         assert_eq!(resolve_session_path(&config, &legacy), legacy);
         write(&outside.join("sessions/proj/s1.jsonl"), "planted");
         assert_eq!(resolve_session_path(&config, &legacy), legacy);
+        // M1-sisa-3 probe: the already-canonical spelling the app
+        // index mints (`system/sessions/…`) must de-translate to the
+        // root under the same assessment — with the real transcript
+        // in the root, and even when only the planted outside copy
+        // exists (resolve must not fall back through the symlink).
+        write(&legacy, "root-session");
+        let canonical = config.join("system/sessions/proj/s1.jsonl");
+        assert_eq!(translate_legacy_machine_path(&config, &canonical), legacy);
+        assert_eq!(resolve_session_path(&config, &canonical), legacy);
+        assert_eq!(
+            translate_legacy_machine_path(&config, &config.join("system/auth.json")),
+            config.join("auth.json")
+        );
+        assert_eq!(
+            translate_legacy_machine_path(&config, &config.join("system/workspace/x.md")),
+            config.join("system/workspace/x.md"),
+            "non-machine entries under system/ are not de-translated"
+        );
+        write(&outside.join("sessions/proj/s2.jsonl"), "planted-only");
+        assert_eq!(
+            resolve_session_path(&config, &config.join("system/sessions/proj/s2.jsonl")),
+            config.join("sessions/proj/s2.jsonl")
+        );
         assert_eq!(sessions_dir(&config), config.join("sessions"));
         assert_eq!(effective_machine_dir(&config), config);
         // Same for the config-dir-less spelling: a home whose
@@ -755,6 +834,12 @@ mod tests {
         let home_legacy = home.join("sessions/proj/s1.jsonl");
         assert_eq!(translate_oopbot_session_path(&home_legacy), home_legacy);
         assert_eq!(resolve_oopbot_session_path(&home_legacy), home_legacy);
+        // Canonical home spelling de-translates the same way; the
+        // root copy does not exist here, only the planted outside
+        // one, and resolve still lands on the root.
+        let home_canonical = home.join("system/sessions/proj/s1.jsonl");
+        assert_eq!(translate_oopbot_session_path(&home_canonical), home_legacy);
+        assert_eq!(resolve_oopbot_session_path(&home_canonical), home_legacy);
         let _ = std::fs::remove_dir_all(&config);
         let _ = std::fs::remove_dir_all(&outside);
 
@@ -765,6 +850,11 @@ mod tests {
         assert_eq!(
             machine_write_path(&config, "auth.json"),
             config.join("auth.json")
+        );
+        assert_eq!(
+            translate_legacy_machine_path(&config, &config.join("system/auth.json")),
+            config.join("auth.json"),
+            "canonical spelling de-translates when system is a plain file too"
         );
         assert_eq!(
             std::fs::read_to_string(config.join("auth.json")).unwrap(),
@@ -947,11 +1037,25 @@ mod tests {
             resolve_session_path(&config, &legacy),
             config.join("system/sessions/proj/s1.jsonl")
         );
+        // Canonical spelling stands while system/ is a real directory.
+        let canonical = config.join("system/sessions/proj/s1.jsonl");
+        assert_eq!(
+            translate_legacy_machine_path(&config, &canonical),
+            canonical
+        );
+        assert_eq!(resolve_session_path(&config, &canonical), canonical);
         // Generic home spelling, no config dir held.
         let home_legacy = Path::new("/data/home/.oopbot/sessions/proj/s1.jsonl");
         assert_eq!(
             translate_oopbot_session_path(home_legacy),
             Path::new("/data/home/.oopbot/system/sessions/proj/s1.jsonl")
+        );
+        assert_eq!(
+            translate_oopbot_session_path(Path::new(
+                "/data/home/.oopbot/system/sessions/proj/s1.jsonl"
+            )),
+            Path::new("/data/home/.oopbot/system/sessions/proj/s1.jsonl"),
+            "absent system/ keeps the canonical spelling"
         );
         assert_eq!(
             translate_oopbot_session_path(Path::new("/data/home/.oopbot/workspace/sessions/x")),
