@@ -95,7 +95,10 @@ pub struct AgentHarness {
     tools: ToolRegistry,
     approver: Box<dyn Approver>,
     event_sink: Box<dyn EventSink>,
-    system_instruction: String,
+    /// Di balik Mutex supaya permukaan RPC bisa memuat ulang konteks
+    /// rumah `.oopbot` saat sesi berganti tanpa `&mut` harness; turn
+    /// yang berjalan memakai snapshot-nya sendiri (runner.rs).
+    system_instruction: Mutex<String>,
     max_steps: usize,
     catalog: Mutex<ModelCatalog>,
     tabs: Mutex<WorkspaceTabs>,
@@ -219,7 +222,7 @@ impl AgentHarness {
             tools,
             approver,
             event_sink,
-            system_instruction,
+            system_instruction: Mutex::new(system_instruction),
             max_steps,
             catalog: Mutex::new(catalog),
             tabs: Mutex::new(tabs),
@@ -278,10 +281,22 @@ impl AgentHarness {
     }
 
     /// Ganti system instruction (jalur RPC memakai instruksinya sendiri,
-    /// bukan default CLI yang dibangun di konstruktor).
-    pub fn set_system_instruction(&mut self, instruction: String) {
-        if self.system_instruction != instruction {
-            self.system_instruction = instruction;
+    /// bukan default CLI yang dibangun di konstruktor, dan memuat ulang
+    /// konteks rumah `.oopbot` tiap sesi berganti).
+    pub fn set_system_instruction(&self, instruction: String) {
+        let changed = {
+            let mut current = self
+                .system_instruction
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if *current == instruction {
+                false
+            } else {
+                *current = instruction;
+                true
+            }
+        };
+        if changed {
             let decls = self.tools.declarations();
             let mut tabs = self.tabs.lock().unwrap_or_else(|e| e.into_inner());
             for tab in tabs.list_mut() {
@@ -293,8 +308,11 @@ impl AgentHarness {
         }
     }
 
-    pub fn system_instruction(&self) -> &str {
-        &self.system_instruction
+    pub fn system_instruction(&self) -> String {
+        self.system_instruction
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Teruskan perubahan kredensial ke client (dipakai refresh_credentials RPC).
@@ -569,7 +587,7 @@ impl AgentHarness {
         h = fnv1a_update(h, &[0]);
         h = fnv1a_update(h, self.client.base_url().as_bytes());
         h = fnv1a_update(h, &[0]);
-        h = fnv1a_update(h, self.system_instruction.as_bytes());
+        h = fnv1a_update(h, self.system_instruction().as_bytes());
         h = fnv1a_update(h, &[0]);
         let decls_json = serde_json::to_string(decls).unwrap_or_default();
         h = fnv1a_update(h, decls_json.as_bytes());
@@ -685,16 +703,17 @@ impl AgentHarness {
             let (obs, base) = self.observed_context_pair_for(active, &decls);
             (active.history.clone(), obs, base)
         };
+        let system_instruction = self.system_instruction();
         let last_observed = Self::calibrated_observed_tokens(
             &policy,
-            &self.system_instruction,
+            &system_instruction,
             &decls,
             &history,
             observed,
             baseline,
         );
         ContextManager::new(policy).evaluate(
-            &self.system_instruction,
+            &system_instruction,
             &decls,
             &history,
             last_observed,
@@ -716,9 +735,10 @@ impl AgentHarness {
             let (obs, base) = self.observed_context_pair_for(active, &decls);
             (active.history.clone(), obs, base)
         };
+        let system_instruction = self.system_instruction();
         let last_observed = Self::calibrated_observed_tokens(
             &policy,
-            &self.system_instruction,
+            &system_instruction,
             &decls,
             &history,
             observed,
@@ -727,7 +747,7 @@ impl AgentHarness {
         let manager = ContextManager::new(policy);
         let prepared = manager
             .prepare_or_compact(
-                &self.system_instruction,
+                &system_instruction,
                 &decls,
                 &history,
                 last_observed,

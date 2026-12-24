@@ -1,0 +1,264 @@
+//! Konteks rumah OOPBoT (`~/.oopbot`) untuk sesi RPC persistent (tahap B).
+//!
+//! Hanya empat file `.md` akar rumah yang dimuat — `AGENTS.md`,
+//! `MEMORY.md`, `USER.md`, `IDENTITY.md` — masing-masing ber-cap dan
+//! dengan cap gabungan, ditegakkan di sini (engine), bukan diharapkan
+//! dari kedisiplinan file. Isi `memori/` TIDAK dimuat: ia dicari/dibaca
+//! atas permintaan (recall tahap berikutnya), jadi rumah yang terlihat
+//! tidak berubah jadi bloat konteks tiap turn. File yang terpotong
+//! dinyatakan jujur di dalam konteksnya sendiri, lengkap dengan alamat
+//! file penuhnya, supaya agen tahu ada yang belum ia lihat.
+//!
+//! Scope sengaja sempit: hanya rumah sendiri (config dir bernama
+//! `.oopbot`, guard yang sama dengan seed tahap A). `AGENTS.md` folder
+//! workspace asing tidak pernah dimuat dari sini, dan CLI lean tidak
+//! memanggil loader ini sama sekali — profilnya hemat token.
+
+use std::io::Read;
+use std::path::Path;
+
+/// File akar rumah yang dimuat, urut prioritas bila cap gabungan habis.
+const HOME_CONTEXT_FILES: &[&str] = &["AGENTS.md", "MEMORY.md", "USER.md", "IDENTITY.md"];
+
+/// Cap isi per file (karakter). Empat file × cap ini = cap gabungan,
+/// jadi tidak ada file yang kelaparan karena file sebelumnya raksasa.
+const MAX_CHARS_PER_FILE: usize = 4_000;
+
+/// Cap gabungan isi keempat file (karakter, di luar label/penanda).
+const MAX_CHARS_TOTAL: usize = 16_000;
+
+/// Batas baca mentah per file: cukup untuk cap karakter terburuk
+/// (4 byte/karakter UTF-8) plus ruang menentukan terpotong atau tidak,
+/// tanpa pernah memuat file raksasa utuh ke memori.
+const MAX_READ_BYTES: u64 = (MAX_CHARS_PER_FILE * 4 + 4) as u64;
+
+/// Satu file rumah yang terbaca: isi terpotong ber-cap + fakta potongnya.
+struct HomeFile {
+    name: &'static str,
+    shown: String,
+    /// Total karakter file bila diketahui persis; `None` bila file lebih
+    /// besar dari batas baca sehingga hitungan persisnya tidak diambil.
+    total_chars: Option<usize>,
+}
+
+impl HomeFile {
+    fn truncated(&self) -> bool {
+        self.total_chars
+            .is_none_or(|total| total > self.shown.chars().count())
+    }
+}
+
+/// Baca satu file rumah ber-cap. `None` bila file tidak ada, bukan file
+/// biasa, tidak terbaca, atau kosong — rumah setengah jadi bukan error.
+fn read_home_file(home: &Path, name: &'static str, budget: usize) -> Option<HomeFile> {
+    let path = home.join(name);
+    if !path.is_file() {
+        return None;
+    }
+    let mut raw = Vec::new();
+    std::fs::File::open(&path)
+        .ok()?
+        .take(MAX_READ_BYTES)
+        .read_to_end(&mut raw)
+        .ok()?;
+    let text = String::from_utf8_lossy(&raw);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Hitungan persis hanya bila seluruh file terbaca dalam batas baca;
+    // selain itu penanda jujur cukup menyatakan terpotong tanpa angka
+    // karangan.
+    let total_chars = (raw.len() as u64 <= MAX_READ_BYTES - 4).then(|| trimmed.chars().count());
+    let cap = MAX_CHARS_PER_FILE.min(budget);
+    let shown: String = trimmed.chars().take(cap).collect();
+    Some(HomeFile {
+        name,
+        shown,
+        total_chars,
+    })
+}
+
+/// Rakit seksi konteks rumah untuk ditempel ke system instruction RPC.
+/// String kosong bila bukan rumah `.oopbot` atau tidak ada file terbaca,
+/// sehingga pemanggil bisa menempel tanpa cabang khusus.
+pub(super) fn load_home_context(config_dir: &Path) -> String {
+    if config_dir.file_name().is_none_or(|name| name != ".oopbot") {
+        return String::new();
+    }
+    let mut budget = MAX_CHARS_TOTAL;
+    let mut sections = Vec::new();
+    let mut omitted: Vec<&str> = Vec::new();
+    for name in HOME_CONTEXT_FILES {
+        if budget == 0 {
+            if config_dir.join(name).is_file() {
+                omitted.push(name);
+            }
+            continue;
+        }
+        let Some(file) = read_home_file(config_dir, name, budget) else {
+            continue;
+        };
+        budget -= file.shown.chars().count();
+        let mut section = format!("### ~/.oopbot/{}\n\n{}", file.name, file.shown);
+        if file.truncated() {
+            let shown = file.shown.chars().count();
+            section.push_str(&match file.total_chars {
+                Some(total) => format!(
+                    "\n\n[truncated: showing first {shown} of {total} chars; \
+                     read ~/.oopbot/{} for the rest]",
+                    file.name
+                ),
+                None => format!(
+                    "\n\n[truncated: showing first {shown} chars of a larger file; \
+                     read ~/.oopbot/{} for the rest]",
+                    file.name
+                ),
+            });
+        }
+        sections.push(section);
+    }
+    if sections.is_empty() && omitted.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "## OOPBoT home context (~/.oopbot)\n\n\
+         Loaded from the user's own OOPBoT home at session start; the files \
+         are the source of truth and the user's edits win. Only these root \
+         files are loaded — `~/.oopbot/memori/` is not loaded wholesale; \
+         search or read it on demand instead of assuming its contents.",
+    );
+    for section in sections {
+        out.push_str("\n\n");
+        out.push_str(&section);
+    }
+    if !omitted.is_empty() {
+        out.push_str(&format!(
+            "\n\n[omitted by the home-context cap: {}; read them on demand]",
+            omitted.join(", ")
+        ));
+    }
+    out
+}
+
+/// Tempel seksi rumah ke instruksi dasar; tanpa seksi, instruksi utuh.
+pub(super) fn with_home_context(base: &str, config_dir: &Path) -> String {
+    let home = load_home_context(config_dir);
+    if home.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}\n\n{home}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_home(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("oopbot-home-context-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join(".oopbot");
+        std::fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    #[test]
+    fn loads_root_files_but_not_memori() {
+        let home = temp_home("scope");
+        std::fs::write(home.join("AGENTS.md"), "kerja di workspace").unwrap();
+        std::fs::write(home.join("USER.md"), "Nama: Ahmad").unwrap();
+        std::fs::create_dir_all(home.join("memori/harian")).unwrap();
+        std::fs::write(home.join("memori/harian/2026-12-24.md"), "rahasia harian").unwrap();
+        std::fs::write(home.join("README.md"), "peta rumah").unwrap();
+
+        let ctx = load_home_context(&home);
+        assert!(ctx.contains("kerja di workspace"), "{ctx}");
+        assert!(ctx.contains("Nama: Ahmad"), "{ctx}");
+        assert!(
+            !ctx.contains("rahasia harian"),
+            "memori/ ikut termuat: {ctx}"
+        );
+        assert!(!ctx.contains("peta rumah"), "README ikut termuat: {ctx}");
+        assert!(ctx.contains("memori/` is not loaded"), "{ctx}");
+    }
+
+    #[test]
+    fn giant_memory_is_capped_with_honest_marker() {
+        let home = temp_home("giant");
+        let giant = "z".repeat(50_000);
+        std::fs::write(home.join("MEMORY.md"), &giant).unwrap();
+        std::fs::write(home.join("USER.md"), "Nama: Ahmad").unwrap();
+
+        let ctx = load_home_context(&home);
+        // Cap per file ditegakkan engine: isi z tidak melebihi cap, ekor
+        // file tidak bocor, dan file sesudahnya tidak kelaparan.
+        assert_eq!(ctx.matches('z').count(), MAX_CHARS_PER_FILE, "{ctx:.200}");
+        assert!(ctx.contains("[truncated:"), "{ctx:.200}");
+        assert!(ctx.contains("read ~/.oopbot/MEMORY.md"), "{ctx:.200}");
+        assert!(
+            ctx.contains("Nama: Ahmad"),
+            "USER.md kelaparan cap: {ctx:.200}"
+        );
+        assert!(
+            ctx.chars().count() <= MAX_CHARS_TOTAL + 1_000,
+            "seksi rumah melewati cap gabungan: {}",
+            ctx.chars().count()
+        );
+    }
+
+    #[test]
+    fn truncation_marker_states_exact_total_when_known() {
+        let home = temp_home("exact");
+        std::fs::write(home.join("AGENTS.md"), "y".repeat(MAX_CHARS_PER_FILE + 500)).unwrap();
+
+        let ctx = load_home_context(&home);
+        assert!(
+            ctx.contains(&format!(
+                "showing first {MAX_CHARS_PER_FILE} of {} chars",
+                MAX_CHARS_PER_FILE + 500
+            )),
+            "{ctx:.200}"
+        );
+    }
+
+    #[test]
+    fn custom_config_dir_and_missing_files_load_nothing() {
+        let dir =
+            std::env::temp_dir().join(format!("oopbot-home-context-custom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "bukan rumah").unwrap();
+        assert_eq!(load_home_context(&dir), "");
+
+        let home = temp_home("empty");
+        assert_eq!(load_home_context(&home), "");
+        std::fs::write(home.join("USER.md"), "   \n").unwrap();
+        assert_eq!(load_home_context(&home), "");
+        assert_eq!(with_home_context("BASE", &home), "BASE");
+    }
+
+    #[test]
+    fn rpc_session_loads_home_and_refresh_reflects_edits() {
+        let home = temp_home("rpc");
+        std::fs::write(home.join("USER.md"), "Nama: Ahmad").unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let sys = server.agent.system_instruction();
+        assert!(sys.contains("OOPBoT home context"), "{sys:.200}");
+        assert!(sys.contains("Nama: Ahmad"), "{sys:.200}");
+
+        // Falsifier plan: edit USER.md, sesi berikutnya mencerminkannya —
+        // refresh yang sama dipanggil apply_loaded_session.
+        std::fs::write(home.join("USER.md"), "Nama: Ahmad Fauzi").unwrap();
+        server.refresh_home_context();
+        let sys = server.agent.system_instruction();
+        assert!(sys.contains("Nama: Ahmad Fauzi"), "{sys:.200}");
+        assert!(
+            !sys.contains("Nama: Ahmad\n"),
+            "konteks lama menumpuk: {sys:.200}"
+        );
+    }
+}

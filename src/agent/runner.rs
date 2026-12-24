@@ -367,6 +367,9 @@ impl AgentHarness {
             &collector,
         );
 
+        // Snapshot instruksi turn ini: refresh konteks rumah saat sesi
+        // berganti tidak mengubah prompt di tengah turn berjalan.
+        let system_instruction = self.system_instruction();
         let turn_policy = self.context_policy();
         let context_mgr = self
             .auto_compact
@@ -401,14 +404,14 @@ impl AgentHarness {
             if let Some(mgr) = &context_mgr {
                 let effective_observed = Self::calibrated_observed_tokens(
                     mgr.policy(),
-                    &self.system_instruction,
+                    &system_instruction,
                     &decls,
                     &history,
                     last_observed_input,
                     last_observed_baseline,
                 );
                 let pre_budget = mgr.evaluate(
-                    &self.system_instruction,
+                    &system_instruction,
                     &decls,
                     &history,
                     effective_observed,
@@ -426,7 +429,7 @@ impl AgentHarness {
                 if !skip_redundant_compact {
                     let prepared = mgr
                         .prepare_or_compact(
-                            &self.system_instruction,
+                            &system_instruction,
                             &decls,
                             &history,
                             effective_observed,
@@ -450,7 +453,7 @@ impl AgentHarness {
                                         "Lanjutkan pengerjaan tugas saat ini berdasarkan ringkasan konteks di atas.",
                                     ));
                                     post_budget = mgr.evaluate(
-                                        &self.system_instruction,
+                                        &system_instruction,
                                         &decls,
                                         &history,
                                         None,
@@ -514,7 +517,7 @@ impl AgentHarness {
                         }
                         Err(e) => {
                             let current_budget = mgr.evaluate(
-                                &self.system_instruction,
+                                &system_instruction,
                                 &decls,
                                 &history,
                                 effective_observed,
@@ -562,7 +565,7 @@ impl AgentHarness {
 
             let sent_estimated_tokens = crate::context::evaluate_budget(
                 &turn_policy,
-                &self.system_instruction,
+                &system_instruction,
                 &decls,
                 &history,
                 None,
@@ -576,7 +579,7 @@ impl AgentHarness {
                 }
                 res = self.client.generate_with_options(
                     &active_model,
-                    &self.system_instruction,
+                    &system_instruction,
                     &history,
                     &decls,
                     &gen_options,

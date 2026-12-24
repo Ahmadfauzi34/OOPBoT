@@ -87,6 +87,8 @@ fn reg_edit_file_strips_internal_details_from_llm_payload_only() {
 
     let sys = default_system_instruction(&crate::tools::ToolRegistry::with_defaults());
     assert!(sys.contains("edit_file"));
+    // CLI lean tidak dibebani konteks rumah .oopbot; itu hanya sesi RPC.
+    assert!(!sys.contains("OOPBoT home context"));
 }
 
 #[test]

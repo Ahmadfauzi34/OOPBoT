@@ -33,6 +33,9 @@ impl RpcRuntime {
             *s = RpcUiState::from_loaded_session(loaded);
         }
         self.plugins.replay_branch(&branch_entries);
+        // Sesi baru/pindah/fork/clone: muat ulang konteks rumah dari file,
+        // editan user atas .md akar ~/.oopbot tercermin tanpa restart.
+        self.refresh_home_context();
         self.agent
             .replace_active_history(&new_id, new_name.as_deref(), llm_history);
         self.emit_active_widgets();
