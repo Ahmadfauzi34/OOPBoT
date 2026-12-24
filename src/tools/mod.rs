@@ -3,14 +3,18 @@
 //!
 //! - [`shell`]: [`RunShell`], [`resolve_command_shell`], [`is_dangerous_shell_command`].
 //! - [`fs`]: [`ReadFile`], [`WriteFile`], [`EditFile`], [`ListDir`].
+//! - [`receipt`]: [`ReceiptStore`], [`RecallGetTool`] — hasil tool besar
+//!   jadi blob beralamat di `~/.oopbot/data/results/`, konteks menerima receipt.
 
 mod fs;
+mod receipt;
 mod shell;
 
 #[cfg(test)]
 mod tests;
 
 pub use fs::{EditFile, ListDir, ReadFile, WriteFile};
+pub use receipt::{RecallGetTool, ReceiptStore};
 pub use shell::{
     is_dangerous_shell_command, resolve_command_shell, resolve_command_shell_with, RunShell,
 };

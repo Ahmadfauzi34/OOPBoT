@@ -17,7 +17,7 @@ use crate::plugins::{
     ScheduleProposalResult, UiDialogAnswer, UiDialogKind, UiDialogRequest,
     DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS,
 };
-use crate::tools::ToolRegistry;
+use crate::tools::{RecallGetTool, ReceiptStore, ToolRegistry};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
@@ -400,6 +400,9 @@ pub struct RpcRuntime {
     /// supaya editan user atas `.md` akar tercermin di sesi berikutnya.
     base_system_instruction: String,
     pub plugins: Arc<PluginRegistry>,
+    /// Store receipt hasil tool besar di `~/.oopbot/data/results/`
+    /// (plan log tahap A); `None` bila config dir bukan rumah `.oopbot`.
+    pub(super) receipt_store: Option<Arc<ReceiptStore>>,
     pub agent: AgentHarness,
     pub ui_state: Arc<Mutex<RpcUiState>>,
     pub pending_approvals: PendingApprovals,
@@ -434,6 +437,12 @@ impl RpcRuntime {
         // Selalu aktifkan tool interaksi dua arah (`notify_user` & `ask_user`) pada mode RPC.
         plugins.activate("oopbot-interact");
         plugins.register_active_tools(&mut tools);
+        // Receipt + recall_get hanya permukaan persistent berumah
+        // `.oopbot`; CLI lean tidak mendaftarkan tool ini sama sekali.
+        let receipt_store = ReceiptStore::for_home(&config_dir);
+        if let Some(store) = &receipt_store {
+            tools.register(Box::new(RecallGetTool::new(Arc::clone(store))));
+        }
         if let Some(plugin) = plugins.get_plugin("oopbot-background") {
             if let Some(bg) = plugin
                 .as_any()
@@ -549,7 +558,7 @@ impl RpcRuntime {
             .with_defer_settled(Arc::clone(&defer_settled))
             .with_plugins(Arc::clone(&plugins));
         let approver = RpcApprover::new(Arc::clone(&pending_approvals));
-        let agent = AgentHarness::with_event_sink_and_tabs(
+        let mut agent = AgentHarness::with_event_sink_and_tabs(
             "oopbot-rpc",
             client,
             tools,
@@ -559,6 +568,10 @@ impl RpcRuntime {
             tabs,
             None,
         );
+        if let Some(store) = &receipt_store {
+            store.set_session(&session_id);
+            agent.set_receipt_store(Arc::clone(store));
+        }
         let base_system_instruction = system_instruction;
         agent.set_system_instruction(with_home_context(&base_system_instruction, &config_dir));
 
@@ -592,6 +605,7 @@ impl RpcRuntime {
             config_dir,
             base_system_instruction,
             plugins,
+            receipt_store,
             agent,
             ui_state,
             pending_approvals,

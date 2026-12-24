@@ -27,7 +27,7 @@ use crate::context::{
     BudgetSnapshot, ContextManager, ContextPolicy, ContextSummarizer, PreparedContext,
 };
 use crate::llm::{user_message_with_images, user_text, LlmClient, TokenUsage};
-use crate::tools::ToolRegistry;
+use crate::tools::{ReceiptStore, ToolRegistry};
 use async_trait::async_trait;
 pub(crate) use runner::build_default_system_instruction;
 use runner::default_system_instruction;
@@ -109,6 +109,10 @@ pub struct AgentHarness {
     /// Aktifkan auto-compaction di dalam `runner.rs` (dipakai jalur CLI; RPC mengelola
     /// compaction tree JSONL-nya sendiri sehingga tetap `false`).
     auto_compact: bool,
+    /// Store receipt hasil tool besar (plan log tahap A). Hanya dipasang
+    /// permukaan RPC persistent berumah `.oopbot`; `None` (CLI lean)
+    /// berarti hasil tool tetap inline seperti sebelumnya.
+    receipt_store: Option<Arc<ReceiptStore>>,
     /// Peringatan pemulihan saat memuat `tabs.json` korup (terpisah dari `last_persist_error`
     /// agar tidak terhapus oleh penyimpanan sukses berikutnya seperti `set_active_model`).
     load_warning: Mutex<Option<String>>,
@@ -229,6 +233,7 @@ impl AgentHarness {
             tabs_path,
             thinking_level: Mutex::new("medium".to_string()),
             auto_compact: false,
+            receipt_store: None,
             load_warning: Mutex::new(None),
             last_persist_error: Mutex::new(None),
         }
@@ -545,6 +550,25 @@ impl AgentHarness {
 
     pub fn set_auto_compact(&mut self, enabled: bool) {
         self.auto_compact = enabled;
+    }
+
+    /// Pasang store receipt hasil tool besar. Permukaan RPC persistent
+    /// saja; CLI lean tidak memanggil ini.
+    pub fn set_receipt_store(&mut self, store: Arc<ReceiptStore>) {
+        self.receipt_store = Some(store);
+    }
+
+    pub(crate) fn receipt_store(&self) -> Option<&Arc<ReceiptStore>> {
+        self.receipt_store.as_ref()
+    }
+
+    pub(crate) fn active_session_id(&self) -> String {
+        self.tabs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active()
+            .id
+            .clone()
     }
 
     pub fn auto_compact_enabled(&self) -> bool {
