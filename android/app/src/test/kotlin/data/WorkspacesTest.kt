@@ -66,6 +66,6 @@ class WorkspacesTest {
 
   @Test
   fun oopbotHomeShowsEvenWithNoChatsOrAddedFolders() {
-    assertEquals(listOf(OopbotHome.WORKSPACE to emptyList()), summary(workspaces(emptyList(), emptyList())))
+    assertEquals(listOf(OopbotHome.WORKSPACE to emptyList<String>()), summary(workspaces(emptyList(), emptyList())))
   }
 }

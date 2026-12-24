@@ -88,6 +88,13 @@ import kotlinx.coroutines.launch
  * workspace is remembered, Changes until one is; while Changes isn't there Files shows without forgetting it. When
  * Changes goes away while the panel is open, [snackbar] says why. Tapping a commit in Changes calls [onOpenCommit].
  */
+/**
+ * The root a workspace's explorer opens on: the pinned OOPBoT workspace opens on its home root, so the
+ * `.md` files and `memori/` beside `workspace/` are visible at once; every other workspace on itself.
+ */
+internal fun defaultRootKind(folder: String?): FilesRootKind =
+  if (folder != null && OopbotHome.isWorkspace(folder)) FilesRootKind.Oopbot else FilesRootKind.Workspace
+
 @Composable
 internal fun ExplorerPanel(
   cwd: String?,
@@ -107,12 +114,7 @@ internal fun ExplorerPanel(
   val folder = cwd?.let(::folderKey)
   // A remote workspace's engine home is another machine's, so home is offered only for a local one.
   val remote = folder?.let { rememberFolderNames().isRemote(it) } == true
-  // The pinned OOPBoT workspace opens its explorer on the home root, so the `.md` files and `memori/`
-  // beside `workspace/` are visible at once; every other workspace opens on itself.
-  var rootKind by remember(folder) {
-    val pinned = folder != null && OopbotHome.isWorkspace(folder)
-    mutableStateOf(if (pinned) FilesRootKind.Oopbot else FilesRootKind.Workspace)
-  }
+  var rootKind by remember(folder) { mutableStateOf(defaultRootKind(folder)) }
   val shownKind = if (remote) FilesRootKind.Workspace else rootKind
   val state = folder?.let { trees[it, shownKind] }
   val repository = folder?.let { repositories[it] }
