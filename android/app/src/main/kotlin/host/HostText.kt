@@ -164,6 +164,7 @@ private val templates: Map<String, Template> = mapOf(
   "files_unreadable" to Template.Text(R.string.host_files_unreadable, listOf("code")),
   "files_unreadable_unknown" to Template.Text(R.string.host_files_unreadable_unknown),
   "files_outside_workspace" to Template.Text(R.string.host_files_outside_workspace),
+  "files_machine_protected" to Template.Text(R.string.host_files_machine_protected),
   "files_not_regular" to Template.Text(R.string.host_files_not_regular),
   "files_folder_name_invalid" to Template.Text(R.string.host_files_folder_name_invalid),
   "files_name_taken" to Template.Text(R.string.host_files_name_taken, listOf("name")),

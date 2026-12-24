@@ -1,3 +1,4 @@
+use crate::common::machine_home::{is_machine_entry_name, is_oopbot_home, machine_entry_for};
 use crate::common::BoxError;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -464,6 +465,67 @@ fn root_kind_of(req: &Value) -> &'static str {
     }
 }
 
+/// The reply shape a refused files request answers in, so the client
+/// hears why in the form it expected.
+fn files_reply_kind(req: &Value) -> (&'static str, bool) {
+    match req["type"].as_str() {
+        Some("oopbot_files_list") => ("oopbot_files_listing", true),
+        Some("oopbot_files_mkdir") => ("oopbot_files_made", false),
+        Some("oopbot_files_create") => ("oopbot_files_created", false),
+        Some("oopbot_files_rename") => ("oopbot_files_renamed", false),
+        Some("oopbot_files_trash") => ("oopbot_files_trashed", false),
+        Some("oopbot_files_trash_list") => ("oopbot_files_trash_listing", true),
+        Some("oopbot_files_restore") => ("oopbot_files_restored", false),
+        Some("oopbot_files_purge") => ("oopbot_files_purged", false),
+        Some("oopbot_files_move") => ("oopbot_files_moved", false),
+        Some("oopbot_files_copy") => ("oopbot_files_copied", false),
+        Some("oopbot_files_write") => ("oopbot_files_written", false),
+        Some("oopbot_files_read_chunk") => ("oopbot_files_chunk", false),
+        Some("oopbot_files_upload_chunk") => ("oopbot_files_uploaded", false),
+        Some("oopbot_files_search") => ("oopbot_files_search_results", false),
+        _ => ("oopbot_files_file", false),
+    }
+}
+
+/// The machine-entry refusal for a files request, when any path it names
+/// — `path`, each of `paths`, a transfer `dest`, or the `name` a
+/// create/mkdir/rename/upload would land on — resolves into a
+/// machine-owned `~/.oopbot` entry. Search names no path; its walk skips
+/// machine entries itself.
+fn machine_files_refusal(req: &Value, root: &str, home: &str) -> Option<FilesErr> {
+    let root_path = Path::new(root);
+    if !root_path.is_absolute() {
+        return None;
+    }
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(path) = req["path"].as_str() {
+        candidates.push(path.to_string());
+        if let Some(name) = req["name"].as_str() {
+            candidates.push(rel_join(path, name.trim()));
+        }
+    }
+    if let Some(paths) = req["paths"].as_array() {
+        candidates.extend(paths.iter().filter_map(|p| p.as_str().map(str::to_string)));
+    }
+    if let Some(dest) = req["dest"].as_str() {
+        candidates.push(dest.to_string());
+    }
+    for candidate in candidates {
+        if candidate == "." || candidate.is_empty() {
+            continue;
+        }
+        let joined = root_path.join(candidate.replace('\\', "/"));
+        if machine_entry_for(&joined, Path::new(home)).is_some() {
+            return Some(FilesErr::simple(
+                "files_machine_protected",
+                "files_machine_protected",
+                "That is OOPBoT's own machine file, managed by the app.",
+            ));
+        }
+    }
+    None
+}
+
 pub(super) fn run_files_loop<R: BufRead, W: Write>(
     home: &str,
     mut reader: R,
@@ -496,23 +558,7 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
         let root = match resolve_files_root(&req, home) {
             Ok(root) => root,
             Err(ferr) => {
-                let (kind, entries) = match req["type"].as_str() {
-                    Some("oopbot_files_list") => ("oopbot_files_listing", true),
-                    Some("oopbot_files_mkdir") => ("oopbot_files_made", false),
-                    Some("oopbot_files_create") => ("oopbot_files_created", false),
-                    Some("oopbot_files_rename") => ("oopbot_files_renamed", false),
-                    Some("oopbot_files_trash") => ("oopbot_files_trashed", false),
-                    Some("oopbot_files_trash_list") => ("oopbot_files_trash_listing", true),
-                    Some("oopbot_files_restore") => ("oopbot_files_restored", false),
-                    Some("oopbot_files_purge") => ("oopbot_files_purged", false),
-                    Some("oopbot_files_move") => ("oopbot_files_moved", false),
-                    Some("oopbot_files_copy") => ("oopbot_files_copied", false),
-                    Some("oopbot_files_write") => ("oopbot_files_written", false),
-                    Some("oopbot_files_read_chunk") => ("oopbot_files_chunk", false),
-                    Some("oopbot_files_upload_chunk") => ("oopbot_files_uploaded", false),
-                    Some("oopbot_files_search") => ("oopbot_files_search_results", false),
-                    _ => ("oopbot_files_file", false),
-                };
+                let (kind, entries) = files_reply_kind(&req);
                 let reply = files_err_reply(kind, id, req["path"].as_str(), &ferr, entries);
                 writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
                 writer.flush()?;
@@ -522,6 +568,20 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
         };
         let root = root.as_str();
         let path = req["path"].as_str().unwrap_or(".");
+
+        // Machine-owned ~/.oopbot entries are refused to every files
+        // operation — read, write, rename, trash, transfer, upload —
+        // judged on the resolved location, so reaching them through the
+        // home or workspace root spelling changes nothing. Listing the
+        // home itself stays allowed; its machine entries are filtered.
+        if let Some(ferr) = machine_files_refusal(&req, root, home) {
+            let (kind, entries) = files_reply_kind(&req);
+            let reply = files_err_reply(kind, id, req["path"].as_str(), &ferr, entries);
+            writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
+            writer.flush()?;
+            line.clear();
+            continue;
+        }
 
         match req["type"].as_str() {
             Some("oopbot_files_list") => {
@@ -535,7 +595,17 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                             }
                             Ok(dir_entries) => {
                                 let mut entries = Vec::new();
+                                // Listing OOPBoT's own home never names its machine
+                                // entries (auth.json, sessions/, …), whichever root
+                                // spelling reached it; the app's own surfaces are
+                                // how those are managed.
+                                let hide_machine = is_oopbot_home(&target_dir, Path::new(home));
                                 for entry in dir_entries.flatten() {
+                                    if hide_machine
+                                        && is_machine_entry_name(&entry.file_name().to_string_lossy())
+                                    {
+                                        continue;
+                                    }
                                     let p = entry.path();
                                     let Ok(canon_entry) = std::fs::canonicalize(&p) else {
                                         continue;

@@ -1,7 +1,8 @@
 //! Search family: capped name/content substring search.
 
-use super::common::{canonical_root, refused};
 use super::super::browse_files::{rel_join, FilesErr};
+use super::common::{canonical_root, refused};
+use crate::common::machine_home::is_machine_entry_name;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -87,6 +88,11 @@ pub(in super::super) fn search_with_limits(
             }
             let name = entry.file_name().to_string_lossy().to_string();
             if rel_dir == "." && name == ".oopbot-trash" {
+                continue;
+            }
+            // Machine-owned ~/.oopbot entries are invisible to search too:
+            // neither named nor content-read, whichever root reached them.
+            if dir.file_name().is_some_and(|n| n == ".oopbot") && is_machine_entry_name(&name) {
                 continue;
             }
             let path = entry.path();
