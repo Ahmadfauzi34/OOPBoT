@@ -2,6 +2,8 @@ GRAPH FRAMEWORK CONTRACTS & RAIL (INTELLIGENT REPOSITORY RAIL)
 
 This repository follows the **graph (Documentation-as-Contract)** hierarchical system to enforce global development coherence and absolute quality standards across all folders.
 
+**Experimental status:** OOPBoT is a very small project — an experimental system design heading toward a persistent-agent goal, not a stable product. Sudden and breaking changes can happen at any time, and formats/layouts (including the `~/.oopbot/` home) are not yet stable; do not assume cross-version compatibility. Migrations must still be safe and honest about their downgrade path, but stability promises are not part of the contract yet.
+
 ### Core Contracts & System Behavior
 - **Durable Hierarchies:** `AGENTS.md` files located in directory subtrees hold binding work contracts, runtime side-effects, and quality specifications for that domain. All edits and code increments within a subtree must trace direct authority from its closest governing `AGENTS.md`.
 - **The graph Pass Process:**

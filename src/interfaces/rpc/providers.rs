@@ -1,5 +1,6 @@
 use super::{RpcMutableState, RpcRuntime};
 use crate::common::fs::read_json_file;
+use crate::common::system_dir::machine_read_path;
 use crate::config::store as config_store;
 use crate::config::{
     builtin_providers, infer_api_from_provider, infer_input_from_id, infer_reasoning_from_id,
@@ -146,7 +147,7 @@ impl RpcRuntime {
             }
         }
 
-        let settings = read_json_file(&self.config_dir.join("settings.json"));
+        let settings = read_json_file(&machine_read_path(&self.config_dir, "settings.json"));
         if let Some(patterns_arr) = settings["enabledModels"].as_array() {
             let patterns: Vec<String> = patterns_arr
                 .iter()
@@ -209,8 +210,7 @@ impl RpcRuntime {
         if !ep.has_auth || ep.api_key.trim().is_empty() {
             return None;
         }
-        let models_path = self.config_dir.join("models.json");
-        let models_json = read_json_file(&models_path);
+        let models_json = read_json_file(&machine_read_path(&self.config_dir, "models.json"));
         let prov_entry = &models_json["providers"][&active_provider];
         let has_saved_models = prov_entry["models"]
             .as_array()
@@ -282,8 +282,8 @@ impl RpcRuntime {
 
 pub(super) fn load_providers(config_dir: &Path, catalog: &ModelCatalog) -> HashMap<String, ProviderEndpoint> {
     let mut map = HashMap::new();
-    let auth_json = read_json_file(&config_dir.join("auth.json"));
-    let models_json = read_json_file(&config_dir.join("models.json"));
+    let auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
+    let models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
 
     // 1. Muat seluruh provider referensi bawaan dari src/config/builtin_providers.rs
     for entry in builtin_providers() {

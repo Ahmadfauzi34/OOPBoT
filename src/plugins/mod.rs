@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn test_extract_plugin_id() {
         assert_eq!(
-            extract_plugin_id("/data/data/com.termux/files/home/.oopbot/extensions/oopbot-todo/index.js"),
+            extract_plugin_id("/data/data/com.termux/files/home/.oopbot/system/extensions/oopbot-todo/index.js"),
             "oopbot-todo"
         );
         assert_eq!(extract_plugin_id("oopbot-web-access"), "oopbot-web-access");
@@ -332,7 +332,9 @@ mod tests {
         let mut registry = PluginRegistry::with_defaults();
         assert!(!registry.is_active("oopbot-todo"));
 
-        // Aktivasi via path ekstensi Android
+        // Aktivasi via path ekstensi Android (lokasi system/ sesudah
+        // migrasi, dan lokasi root lama selama transisi)
+        assert!(registry.activate("/home/user/.oopbot/system/extensions/oopbot-todo/index.js"));
         assert!(registry.activate("/home/user/.oopbot/extensions/oopbot-todo/index.js"));
         assert!(registry.is_active("oopbot-todo"));
 

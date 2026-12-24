@@ -8,6 +8,7 @@ use super::{
 };
 use crate::agent::{AgentHarness, WorkspaceTabs};
 use crate::common::fs::read_json_file;
+use crate::common::system_dir::{machine_read_path, migrate_machine_entries_best_effort};
 use crate::common::BoxError;
 use crate::config::ModelCatalog;
 use crate::llm::{LlmClient, DEFAULT_GEMINI_BASE_URL};
@@ -426,6 +427,9 @@ impl RpcRuntime {
         extensions: Vec<String>,
     ) -> Result<Self, BoxError> {
         let _ = std::fs::create_dir_all(&config_dir);
+        // Migrasi entri mesin root -> system/ sebelum auth/settings
+        // dibaca; siapa pun start duluan (host, RPC, CLI) hasilnya sama.
+        migrate_machine_entries_best_effort(&config_dir);
 
         let mut tools = ToolRegistry::with_defaults();
         let mut plugins = PluginRegistry::with_defaults();
@@ -469,7 +473,7 @@ impl RpcRuntime {
         let catalog = ModelCatalog::builtin();
         let mut providers = load_providers(&config_dir, &catalog);
 
-        let settings = read_json_file(&config_dir.join("settings.json"));
+        let settings = read_json_file(&machine_read_path(&config_dir, "settings.json"));
         let mut active_provider = settings["defaultProvider"]
             .as_str()
             .filter(|s| !s.trim().is_empty())

@@ -1,7 +1,7 @@
 //! Seed rumah OOPBoT (`~/.oopbot`) saat engine host pertama terjangkau.
 //!
-//! Rumah ini sudah lama jadi config dir engine (auth, sesi, settings,
-//! engines, extensions tinggal di sini); seed hanya menambahkan perabot
+//! Rumah ini sudah lama jadi config dir engine (entri mesinnya di
+//! `system/`); seed hanya menambahkan perabot
 //! yang terlihat user — `workspace/`, `memori/`, dan file `.md` akar —
 //! secara create-if-absent: file yang sudah ada, termasuk editan user,
 //! tidak pernah ditimpa, dan seed ulang adalah no-op. Kegagalan sebagian
@@ -81,10 +81,11 @@ OOPBoT tuntas berarti menghapus folder ini manual.
 ## Milik sistem
 
 - `data/` — hasil/log/indeks turunan agen (lihat `data/README.md`).
-- File mesin engine (auth, settings, models, sesi, engines, extensions)
-  disembunyikan dari Explorer dan tidak bisa dibaca/diedit agen; kelola
-  lewat permukaan aplikasi sendiri. Jangan dibagikan atau di-commit —
-  isinya kredensial dan riwayat chatmu.
+- `system/` — file mesin engine (auth, settings, models, sesi,
+  engines, extensions) tinggal di sini; disembunyikan dari Explorer
+  dan tidak bisa dibaca/diedit agen, kelola lewat permukaan aplikasi
+  sendiri. Jangan dibagikan atau di-commit — isinya kredensial dan
+  riwayat chatmu.
 ";
 
 const AGENTS: &str = "\
@@ -161,7 +162,9 @@ const DATA_README: &str = "\
 
 Milik sistem: terlihat supaya transparan, jangan edit manual.
 
-- `results/` — blob hasil tool yang disimpan beralamat (receipt).
+- `results/` — blob hasil tool yang disimpan beralamat (receipt);
+  terlihat untukmu di Explorer, agen hanya membacanya lewat
+  `recall_get` ber-scope chat-nya.
 - `log/` — arsip event/log agen.
 - Indeks turunan (mis. `index.db`) aman dihapus; dibangun ulang dari
   sumbernya.

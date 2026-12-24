@@ -202,6 +202,10 @@ fn test_is_dangerous_shell_command_dangerous_cases() {
         "time rm -rf /tmp/build",
         "cat ~/.oopbot/auth.json",
         "rm ~/.oopbot/sessions/chat.jsonl",
+        "cat ~/.oopbot/system/auth.json",
+        "echo x > ~/.oopbot/system/extensions/ext/index.js",
+        "cat ~/.oopbot/data/results/scope/r.json",
+        "cat ../data/results/r.json",
     ];
 
     let shell_tool = RunShell;

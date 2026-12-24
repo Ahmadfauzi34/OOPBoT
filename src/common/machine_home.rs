@@ -1,20 +1,33 @@
-//! Machine-owned entries at the root of OOPBoT's home (`~/.oopbot`).
+//! Machine-owned area of OOPBoT's home (`~/.oopbot`): the `system/`
+//! folder, plus — for one transition release — the legacy machine
+//! entries still sitting at the root.
 //!
-//! The home doubles as the engine config dir, so credentials
-//! (`auth.json`), engine config (`settings.json`, `models.json`),
-//! session transcripts (`sessions/`), and installed engines/extensions
-//! sit beside the user-owned furniture (`workspace/`, `memori/`, the
-//! root `.md` files, `data/`). The machine entries are not the agent's
-//! to read or edit and not the Explorer's to show: every surface that
-//! lists, reads, or writes files judges a path against this one list,
-//! so hiding cannot drift between the Explorer and the agent tools.
-//! The app itself keeps full access through its own host operations
-//! (auth status, session listing), which never pass through here.
+//! The home doubles as the engine config dir. Machine entries
+//! (credentials `auth.json`, engine config `settings.json` /
+//! `models.json`, session transcripts `sessions/`, installed
+//! `engines/` / `extensions/` / `bin/`, …) now live under
+//! `<config>/system/` (see `system_dir`), beside the user-owned
+//! furniture (`workspace/`, `memori/`, the root `.md` files, `data/`).
+//! The folder boundary is the guard: anything under `system/` is
+//! machine-owned, so a new machine entry born there is closed without
+//! joining a name list. The legacy root names stay guarded until the
+//! transition fallback is retired, because an old-version process can
+//! still write them at the root between starts. `extensions/` and
+//! `bin/` are closed in full with no exception — both are code the
+//! machine runs. `data/results/` (and `data/log/`) deliberately stay
+//! outside `system/` so the owner keeps inspecting receipts in the
+//! Explorer, but they are closed to the agent's direct access: the
+//! only agent route is the per-chat-scoped `recall_get`. The app
+//! itself keeps full access through its own host operations (auth
+//! status, session listing), which never pass through here.
 
 use std::path::{Component, Path, PathBuf};
 
-/// Root entries of `~/.oopbot` owned by the machine, files and folders
-/// alike; anything under a listed folder is machine-owned too.
+/// Legacy root entries of `~/.oopbot` owned by the machine, files and
+/// folders alike; anything under a listed folder is machine-owned
+/// too. These names are the transition list: new machine entries are
+/// born in `system/` and need no entry here. The list retires with
+/// the root read fallback, one release after the migration.
 pub(crate) const MACHINE_ENTRIES: &[&str] = &[
     "auth.json",
     "settings.json",
@@ -29,10 +42,13 @@ pub(crate) const MACHINE_ENTRIES: &[&str] = &[
     "tmp",
 ];
 
-/// Whether a single root entry name is machine-owned. The transient ACP
-/// schedule sockets (`acp-schedules-<pid>-<seq>.sock`) count too.
+/// Whether a single root entry name is machine-owned: the `system/`
+/// folder itself, a legacy transition name, or a transient ACP
+/// schedule socket (`acp-schedules-<pid>-<seq>.sock`, root-born only
+/// from an old-version process; new sockets live in `system/`).
 pub(crate) fn is_machine_entry_name(name: &str) -> bool {
-    MACHINE_ENTRIES.contains(&name)
+    name == crate::common::system_dir::SYSTEM_DIR_NAME
+        || MACHINE_ENTRIES.contains(&name)
         || (name.starts_with("acp-schedules-") && name.ends_with(".sock"))
 }
 
@@ -96,6 +112,11 @@ fn machine_entry_under(path: &Path, root: &Path) -> Option<&'static str> {
             };
             if let Some(Component::Normal(name)) = rel.components().next() {
                 let name = name.to_string_lossy();
+                // The folder boundary: anything under system/ is
+                // machine-owned, listed or not.
+                if name == crate::common::system_dir::SYSTEM_DIR_NAME {
+                    return Some("system");
+                }
                 if let Some(entry) = MACHINE_ENTRIES.iter().find(|e| **e == name) {
                     return Some(entry);
                 }
@@ -127,6 +148,66 @@ pub(crate) fn machine_entry_for_roots(
 ) -> Option<&'static str> {
     machine_entry_for(path, home)
         .or_else(|| config_dir.and_then(|dir| machine_entry_under(path, dir)))
+}
+
+/// The agent-closed `data/` folder `path` belongs to under one root:
+/// `data/results/` or `data/log/`. These stay visible to the owner in
+/// the Explorer (they are the owner's record), so this is judged only
+/// for the agent's own tools, never for Explorer operations: a direct
+/// agent read of `data/results/` would bypass `recall_get`'s per-chat
+/// scope and expose another chat's receipts (raw tool output, possibly
+/// secrets). Judged lexically and effectively (symlink landing),
+/// exactly like the machine entries.
+fn data_closed_under(path: &Path, root: &Path) -> Option<&'static str> {
+    if root.as_os_str().is_empty() {
+        return None;
+    }
+    let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| lexical_absolute(root));
+    for candidate in [lexical_absolute(path), effective_absolute(path)] {
+        for base in [lexical_absolute(root), root_canon.clone()] {
+            let Ok(rel) = candidate.strip_prefix(&base) else {
+                continue;
+            };
+            let mut components = rel.components();
+            let (Some(Component::Normal(data)), Some(Component::Normal(name))) =
+                (components.next(), components.next())
+            else {
+                continue;
+            };
+            if data == "data" && name == "results" {
+                return Some("data/results");
+            }
+            if data == "data" && name == "log" {
+                return Some("data/log");
+            }
+        }
+    }
+    None
+}
+
+/// The entry an agent file tool must refuse `path` for: a machine
+/// entry (`system/…` or a legacy root name) or an agent-closed
+/// `data/results/` / `data/log/` path, judging the home and the
+/// effective config dir alike.
+pub(crate) fn agent_closed_entry_for_roots(
+    path: &Path,
+    home: &Path,
+    config_dir: Option<&Path>,
+) -> Option<&'static str> {
+    machine_entry_for_roots(path, home, config_dir).or_else(|| {
+        let home_root = home.join(".oopbot");
+        data_closed_under(path, &home_root)
+            .or_else(|| config_dir.and_then(|dir| data_closed_under(path, dir)))
+    })
+}
+
+/// Whether `path` is the `data/` folder of a machine root itself, so
+/// an agent listing of it hides `results/` and `log/` instead of
+/// naming what it may not open.
+pub(crate) fn is_agent_data_dir_roots(path: &Path, home: &Path, config_dir: Option<&Path>) -> bool {
+    let home_data = home.join(".oopbot").join("data");
+    is_machine_root(path, &home_data)
+        || config_dir.is_some_and(|dir| is_machine_root(path, &dir.join("data")))
 }
 
 /// The effective config dir from the environment, mirroring the RPC/host
@@ -164,6 +245,13 @@ pub(crate) fn is_machine_home_roots(path: &Path, home: &Path, config_dir: Option
 /// the entry and the sanctioned route (the app's own settings/session
 /// surfaces), never the file's contents.
 pub(crate) fn machine_refusal(entry: &str) -> String {
+    if entry == "data/results" || entry == "data/log" {
+        return format!(
+            "The {entry} folder in OOPBoT's home is closed to direct agent access: \
+             receipts are read through recall_get, scoped to this chat. The owner \
+             can still inspect them in the Explorer."
+        );
+    }
     format!(
         "The {entry} entry in OOPBoT's home/config dir is a machine file: agents \
          cannot read or edit it. Use the app's settings/session surfaces instead; \
@@ -230,11 +318,15 @@ fn shell_scan_variants(command: &str) -> [String; 2] {
 }
 
 fn shell_scan_normalized(normalized: &str, quote_expansion: bool) -> bool {
-    // Parent-relative entry, e.g. cwd ~/.oopbot/workspace + ../auth.json.
+    // Parent-relative entry, e.g. cwd ~/.oopbot/workspace + ../auth.json,
+    // ../system/…, or ../data/results/….
     if MACHINE_ENTRIES
         .iter()
         .any(|entry| normalized.contains(&format!("../{entry}")))
         || normalized.contains("../acp-schedules-")
+        || normalized.contains("../system")
+        || normalized.contains("../data/results")
+        || normalized.contains("../data/log")
     {
         return true;
     }
@@ -303,8 +395,9 @@ fn has_disqualifying_expansion(normalized: &str) -> bool {
 
 /// Whether every `.oopbot` / `OOPBOT_CONFIG_DIR` mention is spelled as
 /// an exact user-owned path. A bare root (`ls ~/.oopbot`), a sibling
-/// lookalike (`~/.oopbot/workspace2`), `data/` outside `data/results/`,
-/// and a bare `OOPBOT_CONFIG_DIR` word all fail.
+/// lookalike (`~/.oopbot/workspace2`), `data/` (receipts are
+/// `recall_get`-only for the agent), and a bare `OOPBOT_CONFIG_DIR`
+/// word all fail.
 fn root_mentions_are_safe_paths(normalized: &str) -> bool {
     for (idx, _) in normalized.match_indices(".oopbot") {
         let before_ok = normalized[..idx].chars().next_back().is_none_or(|c| {
@@ -329,17 +422,17 @@ fn root_mentions_are_safe_paths(normalized: &str) -> bool {
 }
 
 /// Whether the path token starting at `rest` (the spelling right after
-/// a root mention) is exactly a user-owned home path: `/workspace`,
-/// `/memori`, or `/data/results`, each optionally followed by plain
-/// subpath segments, or one root `/<name>.md` file. `..`/`.` segments
-/// and lookalike prefixes (`/workspace2`, `/data/results2`,
-/// `/MEMORY.md5`) fail.
+/// a root mention) is exactly a user-owned home path: `/workspace` or
+/// `/memori`, each optionally followed by plain subpath segments, or
+/// one root `/<name>.md` file. `..`/`.` segments and lookalike
+/// prefixes (`/workspace2`, `/MEMORY.md5`) fail, and so does every
+/// `data/…` spelling: `data/results/` is closed to the agent.
 fn safe_root_suffix(rest: &str) -> bool {
     let token_end = rest
         .find(|c| matches!(c, ' ' | '\t' | '\n' | ';' | '|' | '&' | '<' | '>' | '(' | ')'))
         .unwrap_or(rest.len());
     let token = &rest[..token_end];
-    for prefix in ["/workspace", "/memori", "/data/results"] {
+    for prefix in ["/workspace", "/memori"] {
         if token == prefix {
             return true;
         }
@@ -452,6 +545,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// Falsifier 6 + 11 + 12 (guard half): anything under `system/` —
+    /// including a brand-new entry no list names, and `extensions/` /
+    /// `bin/` in full — is machine-owned; `data/results/` is closed to
+    /// the agent but is not a machine entry, so the Explorer (which
+    /// judges only machine entries) still shows it to the owner.
+    #[test]
+    fn system_folder_boundary_and_data_results_agent_closure() {
+        let home = home_with_machine("system-boundary");
+        let root = home.join(".oopbot");
+        std::fs::create_dir_all(root.join("system/extensions/ext")).unwrap();
+        std::fs::create_dir_all(root.join("system/bin")).unwrap();
+        std::fs::create_dir_all(root.join("data/results/scope")).unwrap();
+        std::fs::write(root.join("system/auth.json"), "{}").unwrap();
+        std::fs::write(root.join("system/brand-new-entry.json"), "{}").unwrap();
+        std::fs::write(root.join("data/results/scope/r.json"), "{}").unwrap();
+
+        assert_eq!(
+            machine_entry_for(&root.join("system/auth.json"), &home),
+            Some("system")
+        );
+        assert_eq!(
+            machine_entry_for(&root.join("system/brand-new-entry.json"), &home),
+            Some("system"),
+            "new machine entry closed by the folder boundary, no list entry"
+        );
+        assert_eq!(
+            machine_entry_for(&root.join("system/extensions/ext/index.js"), &home),
+            Some("system")
+        );
+        assert_eq!(
+            machine_entry_for(&root.join("system/bin/helper"), &home),
+            Some("system")
+        );
+        assert!(is_machine_entry_name("system"));
+        // Legacy root names stay guarded during the transition.
+        assert_eq!(
+            machine_entry_for(&root.join("auth.json"), &home),
+            Some("auth.json")
+        );
+        // data/results: not machine (Explorer shows it), agent-closed.
+        assert_eq!(
+            machine_entry_for(&root.join("data/results/scope/r.json"), &home),
+            None
+        );
+        assert_eq!(
+            agent_closed_entry_for_roots(&root.join("data/results/scope/r.json"), &home, None),
+            Some("data/results")
+        );
+        assert_eq!(
+            agent_closed_entry_for_roots(&root.join("data/log/events.jsonl"), &home, None),
+            Some("data/log")
+        );
+        assert_eq!(
+            agent_closed_entry_for_roots(&root.join("data/README.md"), &home, None),
+            None
+        );
+        assert!(is_agent_data_dir_roots(&root.join("data"), &home, None));
+        #[cfg(unix)]
+        {
+            let link = home.join("innocent-results");
+            std::os::unix::fs::symlink(root.join("data/results"), &link).unwrap();
+            assert_eq!(
+                agent_closed_entry_for_roots(&link.join("scope/r.json"), &home, None),
+                Some("data/results"),
+                "symlink into data/results judged by landing"
+            );
+            let sys_link = home.join("innocent-system.json");
+            std::os::unix::fs::symlink(root.join("system/auth.json"), &sys_link).unwrap();
+            assert_eq!(machine_entry_for(&sys_link, &home), Some("system"));
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn shell_mentions_are_detected() {
         assert!(shell_mentions_machine_path("cat ~/.oopbot/auth.json"));
@@ -522,8 +688,22 @@ mod tests {
         assert!(!shell_mentions_machine_path(
             "ls ~/.oopbot/workspace/project ~/.oopbot/memori/harian"
         ));
-        assert!(!shell_mentions_machine_path(
+        // data/results is recall_get-only for the agent now: naming it
+        // gates, in every spelling.
+        assert!(shell_mentions_machine_path(
             "cat ~/.oopbot/data/results/receipt.json"
+        ));
+        assert!(shell_mentions_machine_path("cat ../data/results/r.json"));
+        assert!(shell_mentions_machine_path("ls ~/.oopbot/data/log"));
+        assert!(shell_mentions_machine_path(
+            "cat ~/.oopbot/system/auth.json"
+        ));
+        assert!(shell_mentions_machine_path(
+            "cat ~/.oopbot/system/extensions/ext/index.js"
+        ));
+        assert!(shell_mentions_machine_path("cat ../system/auth.json"));
+        assert!(shell_mentions_machine_path(
+            "ls $OOPBOT_CONFIG_DIR/system/bin"
         ));
         assert!(!shell_mentions_machine_path(
             "cat ${HOME}/.oopbot/USER.md && ls $OOPBOT_CONFIG_DIR/memori"

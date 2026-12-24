@@ -10,6 +10,7 @@ pub mod ui;
 pub use ui::{CliApprover, CliEventSink};
 
 use crate::agent::{Agent, AgentHarness};
+use crate::common::system_dir::migrate_machine_entries_best_effort;
 use crate::common::BoxError;
 use crate::llm::LlmClient;
 use crate::plugins::PluginRegistry;
@@ -168,8 +169,21 @@ pub fn load_env() {
     }
 }
 
+/// Config dir efektif CLI: `OOPBOT_CONFIG_DIR` atau `~/.oopbot`,
+/// sama dengan resolusi RPC/host.
+fn cli_config_dir() -> PathBuf {
+    env::var("OOPBOT_CONFIG_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env::var("HOME").unwrap_or_else(|_| ".".into())).join(".oopbot")
+        })
+}
+
 /// Mode `--mode scan-models`: scan daftar model live dari provider & cetak JSON ke stdout.
 pub async fn run_scan_models() -> Result<(), BoxError> {
+    migrate_machine_entries_best_effort(&cli_config_dir());
     let (api_key, base_url) = if let Some(k) = env::var("OOPBOT_SCAN_API_KEY")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -216,6 +230,9 @@ fn append_cli_system_instruction(
 
 /// Jalankan mode CLI interaktif (REPL) atau mode satu kali jalan (`-p <PROMPT>`).
 pub async fn run_interactive_or_prompt(cli: CliArgs) -> Result<(), BoxError> {
+    // CLI yang start sendiri menjalankan migrasi yang sama sebelum
+    // kredensial/plugin membaca config; hasil sama siapa pun duluan.
+    migrate_machine_entries_best_effort(&cli_config_dir());
     let creds = match resolve_cli_credentials(cli.model.as_deref()) {
         Some(c) => c,
         None => {

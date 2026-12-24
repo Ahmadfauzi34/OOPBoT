@@ -17,6 +17,9 @@ use super::protocol::{
     AcpSlashCommand, AcpUsageSample, AcpUsageStats, JsonRpcError,
 };
 use super::schedules::{AcpScheduleChannel, ScheduleChannelEvent};
+use crate::common::system_dir::{
+    migrate_machine_entries_best_effort, resolve_session_path, sessions_dir,
+};
 use crate::common::time::{epoch_ms, iso_now};
 use crate::common::BoxError;
 use crate::config::{load_engine_manifest, save_engine_manifest};
@@ -165,14 +168,16 @@ impl AcpSessionMirror {
         let engine_tag = format!("acp:{}", engine_id);
         let seq = ACP_SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
         let default_sid = format!("oopbot-acp-{}-{}", epoch_ms(), seq);
-        let session_file = session_path.unwrap_or_else(|| {
+        let session_file = session_path
+            .map(|path| resolve_session_path(config_dir, &path))
+            .unwrap_or_else(|| {
             let slug = format!(
                 "--{}--",
                 cwd.to_string_lossy()
                     .trim_start_matches('/')
                     .replace(['/', '\\', ':'], "-")
             );
-            let dir = config_dir.join("sessions").join(slug);
+            let dir = sessions_dir(config_dir).join(slug);
             let _ = std::fs::create_dir_all(&dir);
             let ts = iso_now().replace([':', '.'], "-");
             dir.join(format!("{}_{}.jsonl", ts, default_sid))
@@ -420,6 +425,9 @@ impl AcpRpcBridge {
         config: AcpBridgeConfig,
         output: Arc<Mutex<Box<dyn Write + Send + Sync>>>,
     ) -> Result<Self, BoxError> {
+        // Same start migration as host/RPC/CLI, before the session
+        // mirror or the schedule socket touch the config dir.
+        migrate_machine_entries_best_effort(&config.config_dir);
         let mut mirror = AcpSessionMirror::open_or_new(
             &config.config_dir,
             &config.cwd,

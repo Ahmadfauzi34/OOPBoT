@@ -684,9 +684,15 @@ fn test_files_machine_entries_hidden_and_refused() {
     let root = home.join(".oopbot");
     std::fs::create_dir_all(root.join("sessions")).unwrap();
     std::fs::create_dir_all(root.join("workspace")).unwrap();
+    std::fs::create_dir_all(root.join("system/extensions/ext")).unwrap();
+    std::fs::create_dir_all(root.join("system/bin")).unwrap();
+    std::fs::create_dir_all(root.join("data/results/scope")).unwrap();
     std::fs::write(root.join("auth.json"), "{\"secret\":1}").unwrap();
     std::fs::write(root.join("settings.json"), "{}").unwrap();
     std::fs::write(root.join("sessions/chat.jsonl"), "transcript").unwrap();
+    std::fs::write(root.join("system/auth.json"), "{\"secret\":2}").unwrap();
+    std::fs::write(root.join("system/extensions/ext/index.js"), "export {};").unwrap();
+    std::fs::write(root.join("data/results/scope/r.json"), "receipt-blob").unwrap();
     std::fs::write(root.join("MEMORY.md"), "index").unwrap();
     let home_str = home.to_string_lossy();
     let reqs = concat!(
@@ -698,6 +704,11 @@ fn test_files_machine_entries_hidden_and_refused() {
         "{\"type\":\"oopbot_files_create\",\"id\":6,\"rootKind\":\"oopbot\",\"path\":\".\",\"name\":\"models.json\"}\n",
         "{\"type\":\"oopbot_files_search\",\"id\":7,\"rootKind\":\"oopbot\",\"query\":\"secret\",\"mode\":\"content\"}\n",
         "{\"type\":\"oopbot_files_read\",\"id\":8,\"rootKind\":\"oopbot\",\"path\":\"MEMORY.md\"}\n",
+        "{\"type\":\"oopbot_files_read\",\"id\":9,\"rootKind\":\"oopbot\",\"path\":\"system/auth.json\"}\n",
+        "{\"type\":\"oopbot_files_list\",\"id\":10,\"rootKind\":\"oopbot\",\"path\":\"system\"}\n",
+        "{\"type\":\"oopbot_files_create\",\"id\":11,\"rootKind\":\"oopbot\",\"path\":\"system/extensions/ext\",\"name\":\"evil.js\"}\n",
+        "{\"type\":\"oopbot_files_read\",\"id\":12,\"rootKind\":\"oopbot\",\"path\":\"data/results/scope/r.json\"}\n",
+        "{\"type\":\"oopbot_files_list\",\"id\":13,\"rootKind\":\"oopbot\",\"path\":\"data\"}\n",
     );
     let mut out = Vec::new();
     run_files_loop(&home_str, Cursor::new(reqs.as_bytes().to_vec()), &mut out).unwrap();
@@ -714,12 +725,25 @@ fn test_files_machine_entries_hidden_and_refused() {
         .filter_map(|e| e["name"].as_str())
         .collect();
     assert!(names.contains(&"MEMORY.md") && names.contains(&"workspace"));
+    assert!(names.contains(&"data"), "data/ stays visible to the owner");
     assert!(!names.contains(&"auth.json") && !names.contains(&"sessions"));
-    for id in [2, 3, 4, 5, 6] {
+    assert!(!names.contains(&"system"), "system/ never listed");
+    for id in [2, 3, 4, 5, 6, 9, 10, 11] {
         assert_eq!(by_id(id)["errorCode"], "files_machine_protected", "id {id}");
     }
     assert!(by_id(7)["results"].as_array().unwrap().is_empty());
     assert_eq!(by_id(8)["content"], "index");
+    // data/results: the owner reads it in the Explorer (only the
+    // agent's direct access is closed, behind recall_get).
+    assert_eq!(by_id(12)["content"], "receipt-blob");
+    let data_listing = by_id(13);
+    let data_names: Vec<&str> = data_listing["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["name"].as_str())
+        .collect();
+    assert!(data_names.contains(&"results"));
     assert!(root.join("auth.json").exists());
     let _ = std::fs::remove_dir_all(&base);
 }

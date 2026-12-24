@@ -2,8 +2,8 @@
 
 use super::{expand_path, str_arg, truncate, Tool};
 use crate::common::machine_home::{
-    config_dir_from_env, is_machine_entry_name, is_machine_home_roots, machine_entry_for_roots,
-    machine_refusal,
+    agent_closed_entry_for_roots, config_dir_from_env, is_agent_data_dir_roots,
+    is_machine_entry_name, is_machine_home_roots, machine_refusal,
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -22,17 +22,19 @@ const DIFF_LCS_CELL_LIMIT: usize = 25_000;
 
 static EDIT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Machine-owned home/config entries (auth/settings/models JSON,
-/// sessions, engines…) are refused to every agent file tool, read
-/// included: the secret in `auth.json` never enters the context, and no
-/// tool spelling (`~`, `..`, a symlink landing inside) slips past the
-/// one list in `common::machine_home`. The guard judges `~/.oopbot` and
-/// the effective `OOPBOT_CONFIG_DIR` alike, so a custom config dir
-/// elsewhere is not an unguarded copy of the same machine files.
+/// Machine-owned home/config area (everything under `system/`, plus
+/// legacy root entries during the transition) and the agent-closed
+/// `data/results/` / `data/log/` folders are refused to every agent
+/// file tool, read included: the secret in `system/auth.json` never
+/// enters the context, receipts stay behind `recall_get`'s per-chat
+/// scope, and no tool spelling (`~`, `..`, a symlink landing inside)
+/// slips past the one guard in `common::machine_home`. The guard
+/// judges `~/.oopbot` and the effective `OOPBOT_CONFIG_DIR` alike, so
+/// a custom config dir elsewhere is not an unguarded copy.
 fn refuse_machine_path(path: &Path) -> Result<(), String> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let config_dir = config_dir_from_env();
-    match machine_entry_for_roots(path, &home, config_dir.as_deref()) {
+    match agent_closed_entry_for_roots(path, &home, config_dir.as_deref()) {
         Some(entry) => Err(machine_refusal(entry)),
         None => Ok(()),
     }
@@ -1482,6 +1484,7 @@ impl Tool for ListDir {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let config_dir = config_dir_from_env();
         let hide_machine = is_machine_home_roots(&path, &home, config_dir.as_deref());
+        let hide_data_closed = is_agent_data_dir_roots(&path, &home, config_dir.as_deref());
         let mut rd = tokio::fs::read_dir(&path)
             .await
             .map_err(|e| format!("gagal membuka {}: {}", path.display(), e))?;
@@ -1489,8 +1492,14 @@ impl Tool for ListDir {
         let mut entries = Vec::new();
         let mut truncated = false;
         while let Some(entry) = rd.next_entry().await.map_err(|e| e.to_string())? {
-            // Listing the home itself never names its machine entries.
-            if hide_machine && is_machine_entry_name(&entry.file_name().to_string_lossy()) {
+            // Listing the home itself never names its machine entries
+            // (system/ included); listing data/ never names the
+            // agent-closed results/ and log/ folders.
+            let entry_name = entry.file_name().to_string_lossy().into_owned();
+            if hide_machine && is_machine_entry_name(&entry_name) {
+                continue;
+            }
+            if hide_data_closed && (entry_name == "results" || entry_name == "log") {
                 continue;
             }
             if entries.len() >= MAX_DIR_ENTRIES {
