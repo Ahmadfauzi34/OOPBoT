@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.oopbot.R
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.host.FileEntry
 import app.oopbot.host.FilesRootKind
 import app.oopbot.ui.sidebar.FolderNames
@@ -89,3 +90,10 @@ internal fun fullPath(state: FileExplorerState, names: FolderNames, entry: FileE
   FilesRootKind.Shared -> "/sdcard/" + entry.path
   FilesRootKind.Workspace -> names.absolutePath(state.root, entry.path)
 }
+
+/**
+ * The root a workspace's explorer opens on: the pinned OOPBoT workspace opens on its home root, so the
+ * `.md` files and `memori/` beside `workspace/` are visible at once; every other workspace on itself.
+ */
+internal fun defaultRootKind(folder: String?): FilesRootKind =
+  if (folder != null && OopbotHome.isWorkspace(folder)) FilesRootKind.Oopbot else FilesRootKind.Workspace

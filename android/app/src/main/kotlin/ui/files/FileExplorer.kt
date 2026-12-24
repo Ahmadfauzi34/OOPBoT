@@ -51,7 +51,6 @@ import app.oopbot.R
 import app.oopbot.app.appGraph
 import app.oopbot.core.model.ExplorerSort
 import app.oopbot.core.model.ExplorerTab
-import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.SortKey
 import app.oopbot.core.model.folderKey
 import app.oopbot.host.FilesRootKind
@@ -88,13 +87,6 @@ import kotlinx.coroutines.launch
  * workspace is remembered, Changes until one is; while Changes isn't there Files shows without forgetting it. When
  * Changes goes away while the panel is open, [snackbar] says why. Tapping a commit in Changes calls [onOpenCommit].
  */
-/**
- * The root a workspace's explorer opens on: the pinned OOPBoT workspace opens on its home root, so the
- * `.md` files and `memori/` beside `workspace/` are visible at once; every other workspace on itself.
- */
-internal fun defaultRootKind(folder: String?): FilesRootKind =
-  if (folder != null && OopbotHome.isWorkspace(folder)) FilesRootKind.Oopbot else FilesRootKind.Workspace
-
 @Composable
 internal fun ExplorerPanel(
   cwd: String?,
