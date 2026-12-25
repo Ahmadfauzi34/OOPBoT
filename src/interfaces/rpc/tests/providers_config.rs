@@ -114,7 +114,7 @@ fn load_providers_uses_scanned_models_without_mixing_hardcoded_models() {
         .any(|m| m.id == "gemini-3.5-flash-lite"));
 
     // Verifikasi scannedApiKey tersimpan
-    let read_back = read_json_file(&tmp.join("models.json"));
+    let read_back = read_json_file(&tmp.join("system/models.json"));
     assert_eq!(
         read_back["providers"]["google"]["scannedApiKey"].as_str(),
         Some("test-api-key")
@@ -204,9 +204,9 @@ async fn reg_err_transient_llm_error_covers_network_and_529_without_matching_4xx
 #[tokio::test]
 async fn reg_err_rpc_config_write_failure_is_returned_and_reported_by_slash_command() {
     let blocked = TempConfigGuard::new("rpc_write_blocked");
-    std::fs::create_dir_all(blocked.path().join("settings.json")).unwrap();
-    std::fs::create_dir_all(blocked.path().join("models.json")).unwrap();
-    std::fs::create_dir_all(blocked.path().join("auth.json")).unwrap();
+    std::fs::create_dir_all(blocked.path().join("system/settings.json")).unwrap();
+    std::fs::create_dir_all(blocked.path().join("system/models.json")).unwrap();
+    std::fs::create_dir_all(blocked.path().join("system/auth.json")).unwrap();
 
     assert!(save_settings_fields(blocked.path(), Some("google"), Some("gemini-2.5-flash"), None).is_err());
     assert!(save_model_override_to_config(
@@ -227,7 +227,7 @@ async fn reg_err_rpc_config_write_failure_is_returned_and_reported_by_slash_comm
         vec![],
     )
     .unwrap();
-    let models_path = tmp.path().join("models.json");
+    let models_path = tmp.path().join("system/models.json");
     if models_path.exists() {
         let _ = std::fs::remove_file(&models_path);
     }

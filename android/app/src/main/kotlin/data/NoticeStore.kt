@@ -3,6 +3,7 @@ package app.oopbot.data
 import android.util.Log
 import app.oopbot.core.model.AppNotice
 import app.oopbot.core.model.NoticeLevel
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.SavedNotice
 import java.io.File
 import java.io.IOException
@@ -60,14 +61,23 @@ internal class NoticeStore(
     }
   }
 
-  private fun loadFromStorage(sessionPath: String): List<SavedNotice> =
-    if (db != null) loadFromDb(sessionPath) else fileOf(sessionPath)?.let(::readFile).orEmpty()
+  private fun loadFromStorage(sessionPath: String): List<SavedNotice> {
+    if (db != null) return loadFromDb(sessionPath)
+    // Notice files are keyed by a hash of the session path; rows
+    // written under the pre-system/ spelling hash differently.
+    return (fileOf(sessionPath) ?: fileOf(OopbotHome.legacySessionPath(sessionPath)))
+      ?.let(::readFile)
+      .orEmpty()
+  }
 
   private fun loadFromDb(sessionPath: String): List<SavedNotice> {
     val database = db ?: return emptyList()
     val stored = database.notices.load(sessionPath)
+      .ifEmpty { database.notices.load(OopbotHome.legacySessionPath(sessionPath)) }
     if (stored.isNotEmpty()) return stored
-    val legacyFile = fileOf(sessionPath)?.takeIf(File::exists) ?: return emptyList()
+    val legacyFile = listOf(sessionPath, OopbotHome.legacySessionPath(sessionPath))
+      .firstNotNullOfOrNull { fileOf(it)?.takeIf(File::exists) }
+      ?: return emptyList()
     val migrated = readFile(legacyFile)
     if (migrated.isNotEmpty()) database.notices.replace(sessionPath, migrated)
     deleteLegacyFile(legacyFile)

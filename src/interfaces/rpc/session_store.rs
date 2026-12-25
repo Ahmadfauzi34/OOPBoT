@@ -1,4 +1,5 @@
 use super::{reverse_map_tool_name, RpcRuntime, SESSION_UNIQUE_SEQ};
+use crate::common::system_dir::{resolve_session_path, sessions_dir, translate_legacy_machine_path};
 use crate::llm::{user_message_with_images, user_text};
 use crate::common::time::{epoch_ms, iso_now, parse_iso_to_epoch_ms};
 use serde_json::{json, Value};
@@ -225,7 +226,7 @@ pub(super) fn default_sessions_dir(config_dir: &Path, cwd: &Path) -> PathBuf {
             .trim_start_matches('/')
             .replace(['/', '\\', ':'], "-")
     );
-    config_dir.join("sessions").join(slug)
+    sessions_dir(config_dir).join(slug)
 }
 
 pub(super) fn new_unique_session_id() -> String {
@@ -238,9 +239,12 @@ pub(super) fn unique_session_file_path(
     cwd: &Path,
     preferred_dir: Option<&Path>,
 ) -> PathBuf {
+    // A preferred dir spelled at the legacy root (fork/clone/new from
+    // a pre-migration session file) lands in system/sessions instead:
+    // new files are never born back in the root.
     let session_dir = preferred_dir
         .filter(|p| !p.as_os_str().is_empty())
-        .map(Path::to_path_buf)
+        .map(|p| translate_legacy_machine_path(config_dir, p))
         .unwrap_or_else(|| default_sessions_dir(config_dir, cwd));
     let _ = std::fs::create_dir_all(&session_dir);
     let sid = new_unique_session_id();
@@ -362,9 +366,18 @@ pub(super) fn init_or_load_session(
     session_path: Option<&str>,
 ) -> LoadedSession {
     if let Some(path_str) = session_path.filter(|s| !s.trim().is_empty()) {
-        let path = expand_home_or_resolve(path_str, cwd);
+        // Stored path may predate the migration: translate the
+        // <config>/sessions/ prefix, with root fallback while the
+        // file still lives there.
+        let path = resolve_session_path(config_dir, &expand_home_or_resolve(path_str, cwd));
         if path.exists() {
-            return load_session_from_path(&path);
+            let mut loaded = load_session_from_path(&path);
+            loaded.parent_session = loaded.parent_session.map(|ps| {
+                translate_legacy_machine_path(config_dir, Path::new(&ps))
+                    .to_string_lossy()
+                    .into_owned()
+            });
+            return loaded;
         }
         return LoadedSession {
             session_file: path,

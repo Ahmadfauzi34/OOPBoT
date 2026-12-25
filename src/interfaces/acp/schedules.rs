@@ -72,7 +72,7 @@ fn random_token() -> String {
 }
 
 impl AcpScheduleChannel {
-    /// Buka socket di `config_dir` dan mulai menerima koneksi server MCP.
+    /// Buka socket di `<config_dir>/system/` dan mulai menerima koneksi server MCP.
     /// Gagal membuka socket bukan gagal sesi: kembalikan `None`, bridge
     /// berjalan tanpa tool jadwal (agen tetap bisa dibangunkan jadwal).
     pub fn start(
@@ -80,9 +80,15 @@ impl AcpScheduleChannel {
         cwd: PathBuf,
     ) -> Option<(Self, mpsc::UnboundedReceiver<ScheduleChannelEvent>)> {
         let seq = SCHEDULE_CHANNEL_SEQ.fetch_add(1, Ordering::Relaxed);
+        // Born inside system/: the folder boundary guards it, no
+        // name-list entry needed. The comment on the token fallback
+        // below still holds — socket 0600 inside the machine folder.
+        // Effective dir, not raw system/: a `system` symlink/file
+        // falls back to the root so the socket never binds outside.
+        let socket_dir = crate::common::system_dir::effective_machine_dir(config_dir);
         let socket_path =
-            config_dir.join(format!("acp-schedules-{}-{}.sock", std::process::id(), seq));
-        let _ = std::fs::create_dir_all(config_dir);
+            socket_dir.join(format!("acp-schedules-{}-{}.sock", std::process::id(), seq));
+        let _ = std::fs::create_dir_all(&socket_dir);
         let _ = std::fs::remove_file(&socket_path);
         let listener = match UnixListener::bind(&socket_path) {
             Ok(l) => l,

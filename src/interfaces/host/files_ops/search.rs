@@ -90,8 +90,10 @@ pub(in super::super) fn search_with_limits(
             if rel_dir == "." && name == ".oopbot-trash" {
                 continue;
             }
-            // Machine-owned ~/.oopbot entries are invisible to search too:
-            // neither named nor content-read, whichever root reached them.
+            // The machine-owned ~/.oopbot/system/ folder (and legacy root
+            // entries) are invisible to search too: neither named nor
+            // content-read, whichever root reached them. data/results
+            // stays searchable for the owner.
             if dir.file_name().is_some_and(|n| n == ".oopbot") && is_machine_entry_name(&name) {
                 continue;
             }

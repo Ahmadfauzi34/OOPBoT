@@ -1365,7 +1365,7 @@ fn reg008_local_models_sync_uses_oopbot_local_only_compaction_and_changed_flag()
     assert_eq!(first["ok"], true);
     assert_eq!(first["data"]["changed"], true);
 
-    let models_doc = read_json_file(&temp_dir.join("models.json"));
+    let models_doc = read_json_file(&temp_dir.join("system/models.json"));
     assert!(models_doc["providers"].get("oopbot-local").is_some());
     assert_eq!(
         models_doc["providers"]["oopbot-local"]["compat"]["sendSessionAffinityHeaders"],
@@ -1376,7 +1376,7 @@ fn reg008_local_models_sync_uses_oopbot_local_only_compaction_and_changed_flag()
         0
     );
 
-    let settings_doc = read_json_file(&temp_dir.join("settings.json"));
+    let settings_doc = read_json_file(&temp_dir.join("system/settings.json"));
     let ov = &settings_doc["compaction"]["modelOverrides"]["oopbot-local/qwen2.5-7b"];
     assert_eq!(ov["reserveTokens"], 2048 + 4096);
     assert_eq!(ov["keepRecentTokens"], 16384 / 16);
@@ -1392,9 +1392,9 @@ fn reg008_local_models_sync_uses_oopbot_local_only_compaction_and_changed_flag()
         &json!({ "baseUrl": "http://127.0.0.1:11434/v1", "apiKey": "", "models": [] }),
     );
     assert_eq!(cleared["data"]["changed"], true);
-    let models_after = read_json_file(&temp_dir.join("models.json"));
+    let models_after = read_json_file(&temp_dir.join("system/models.json"));
     assert!(models_after["providers"].get("oopbot-local").is_none());
-    let settings_after = read_json_file(&temp_dir.join("settings.json"));
+    let settings_after = read_json_file(&temp_dir.join("system/settings.json"));
     assert!(settings_after["compaction"].get("modelOverrides").is_none());
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1559,8 +1559,11 @@ fn reg004_backups_create_list_restore_delete_and_fail_closed_on_corrupt_or_bad_n
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["name"], bkp_name);
 
+    // Backup creation migrated the legacy root entries into system/.
+    assert!(config_dir.join("settings.json").symlink_metadata().is_err());
+    assert!(config_dir.join("system/settings.json").is_file());
     // Mutate settings and verify restore restores settings while keeping sessions/logs
-    std::fs::write(config_dir.join("settings.json"), r#"{"defaultProvider":"corrupted"}"#).unwrap();
+    std::fs::write(config_dir.join("system/settings.json"), r#"{"defaultProvider":"corrupted"}"#).unwrap();
     std::fs::write(config_dir.join("extra.txt"), "remove-on-restore").unwrap();
     let restored = handle_backup_restore(
         &config_dir,
@@ -1569,16 +1572,16 @@ fn reg004_backups_create_list_restore_delete_and_fail_closed_on_corrupt_or_bad_n
     );
     assert_eq!(restored["ok"], true);
     assert_eq!(
-        std::fs::read_to_string(config_dir.join("settings.json")).unwrap(),
+        std::fs::read_to_string(config_dir.join("system/settings.json")).unwrap(),
         r#"{"defaultProvider":"google"}"#
     );
     assert!(!config_dir.join("extra.txt").exists());
     assert_eq!(
-        std::fs::read_to_string(config_dir.join("sessions/proj/s1.jsonl")).unwrap(),
+        std::fs::read_to_string(config_dir.join("system/sessions/proj/s1.jsonl")).unwrap(),
         "live-session"
     );
     assert_eq!(
-        std::fs::read_to_string(config_dir.join("oopbot-debug.log")).unwrap(),
+        std::fs::read_to_string(config_dir.join("system/oopbot-debug.log")).unwrap(),
         "keep-me-log"
     );
 
@@ -1823,9 +1826,9 @@ fn reg_err_host_config_write_failures_return_io_error_instead_of_ok_true() {
     std::fs::create_dir_all(&temp_dir).unwrap();
 
     // Place directories at models.json, settings.json, auth.json so rename/write deterministically fails
-    std::fs::create_dir_all(temp_dir.join("models.json")).unwrap();
-    std::fs::create_dir_all(temp_dir.join("settings.json")).unwrap();
-    std::fs::create_dir_all(temp_dir.join("auth.json")).unwrap();
+    std::fs::create_dir_all(temp_dir.join("system/models.json")).unwrap();
+    std::fs::create_dir_all(temp_dir.join("system/settings.json")).unwrap();
+    std::fs::create_dir_all(temp_dir.join("system/auth.json")).unwrap();
 
     let prov = handle_provider_save(
         &temp_dir,
@@ -1843,14 +1846,15 @@ fn reg_err_host_config_write_failures_return_io_error_instead_of_ok_true() {
 
     // Seed valid JSON object check for logout: use read-only directory blocker
     let logout_dir = temp_dir.join("logout_ro");
-    std::fs::create_dir_all(&logout_dir).unwrap();
-    std::fs::write(logout_dir.join("auth.json"), r#"{"google":{"apiKey":"k"}}"#).unwrap();
+    std::fs::create_dir_all(logout_dir.join("system")).unwrap();
+    std::fs::write(logout_dir.join("system/auth.json"), r#"{"google":{"apiKey":"k"}}"#).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&logout_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let system_dir = logout_dir.join("system");
+        std::fs::set_permissions(&system_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
         let out = handle_logout(&logout_dir, &json!({ "providerId": "google" }));
-        std::fs::set_permissions(&logout_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&system_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(out["ok"], false);
         assert_eq!(out["code"], "io_error");
     }

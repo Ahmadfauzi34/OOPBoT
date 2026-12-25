@@ -20,6 +20,7 @@ import app.oopbot.agent.KeepAliveMode
 import app.oopbot.agent.TurnNotifications
 import app.oopbot.core.model.FolderDisplay
 import app.oopbot.core.model.NewScheduledJob
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.SavedLayout
 import app.oopbot.core.model.SavedTab
 import app.oopbot.core.model.ScheduleProposalApprover
@@ -406,13 +407,18 @@ internal class AppGraph(
     }
   }
 
-  private fun isScheduledSessionUsable(path: String, jobUpdatedAt: Long): Boolean = evaluateScheduledSessionUsable(
-    isArchived = sessionArchive.isArchived(path),
-    lastSyncedAt = sessionRepository.lastSyncedAt.value,
-    jobUpdatedAt = jobUpdatedAt,
-    inSessionIndex = sessionRepository.sessions.value.any { it.path == path },
-    inRegistry = registry.hasSession(path),
-  )
+  private fun isScheduledSessionUsable(path: String, jobUpdatedAt: Long): Boolean {
+    // A job bound before the system/ migration names the old spelling;
+    // the index and registry only ever see the current one.
+    val canonical = OopbotHome.canonicalSessionPath(path)
+    return evaluateScheduledSessionUsable(
+      isArchived = sessionArchive.isArchived(canonical),
+      lastSyncedAt = sessionRepository.lastSyncedAt.value,
+      jobUpdatedAt = jobUpdatedAt,
+      inSessionIndex = sessionRepository.sessions.value.any { it.path == canonical },
+      inRegistry = registry.hasSession(canonical),
+    )
+  }
 
   companion object {
     private const val TAG = "OOPBoT"

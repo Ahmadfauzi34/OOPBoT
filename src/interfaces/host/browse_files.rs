@@ -489,8 +489,11 @@ fn files_reply_kind(req: &Value) -> (&'static str, bool) {
 
 /// The machine-entry refusal for a files request, when any path it names
 /// — `path`, each of `paths`, a transfer `dest`, or the `name` a
-/// create/mkdir/rename/upload would land on — resolves into a
-/// machine-owned `~/.oopbot` entry. Search names no path; its walk skips
+/// create/mkdir/rename/upload would land on — resolves into the
+/// machine-owned `~/.oopbot/system/` folder (or a legacy root entry
+/// during the transition). `data/results/` is not refused here: it is
+/// the owner's record, visible in the Explorer; only the agent's own
+/// tools are closed to it. Search names no path; its walk skips
 /// machine entries itself.
 fn machine_files_refusal(req: &Value, root: &str, home: &str) -> Option<FilesErr> {
     let root_path = Path::new(root);
@@ -596,9 +599,9 @@ pub(super) fn run_files_loop<R: BufRead, W: Write>(
                             Ok(dir_entries) => {
                                 let mut entries = Vec::new();
                                 // Listing OOPBoT's own home never names its machine
-                                // entries (auth.json, sessions/, …), whichever root
+                                // area (system/, legacy root entries), whichever root
                                 // spelling reached it; the app's own surfaces are
-                                // how those are managed.
+                                // how those are managed. data/ stays listed.
                                 let hide_machine = is_oopbot_home(&target_dir, Path::new(home));
                                 for entry in dir_entries.flatten() {
                                     if hide_machine

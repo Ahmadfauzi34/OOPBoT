@@ -169,10 +169,10 @@ fn config_store_roundtrips_auth_settings_and_models_with_secure_permissions() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    // 1. save_auth_key dengan base_url menulis auth.json (0o600) + models.json
+    // 1. save_auth_key dengan base_url menulis system/auth.json (0o600) + system/models.json
     store::save_auth_key(&dir, "openrouter", "sk-or-test", Some("https://openrouter.ai/api/v1"))
         .unwrap();
-    let auth = read_json_file(&dir.join("auth.json"));
+    let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
         extract_auth_credentials(&auth, "openrouter"),
         Some(("sk-or-test".to_string(), "api_key"))
@@ -180,14 +180,14 @@ fn config_store_roundtrips_auth_settings_and_models_with_secure_permissions() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(dir.join("auth.json"))
+        let mode = std::fs::metadata(dir.join("system/auth.json"))
             .unwrap()
             .permissions()
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
     }
-    let models = read_json_file(&dir.join("models.json"));
+    let models = read_json_file(&dir.join("system/models.json"));
     assert_eq!(
         models["providers"]["openrouter"]["baseUrl"],
         "https://openrouter.ai/api/v1"
@@ -195,13 +195,13 @@ fn config_store_roundtrips_auth_settings_and_models_with_secure_permissions() {
 
     // 2. remove_auth_key menghapus provider dan menjaga permission 0o600
     store::remove_auth_key(&dir, "openrouter").unwrap();
-    let auth_after = read_json_file(&dir.join("auth.json"));
+    let auth_after = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(extract_auth_credentials(&auth_after, "openrouter"), None);
 
     // 3. save_settings_defaults menyimpan defaultProvider, defaultModel, defaultThinkingLevel
     store::save_settings_defaults(&dir, Some("google"), Some("gemini-2.5-pro"), Some("high"))
         .unwrap();
-    let settings = read_json_file(&dir.join("settings.json"));
+    let settings = read_json_file(&dir.join("system/settings.json"));
     assert_eq!(settings["defaultProvider"], "google");
     assert_eq!(settings["defaultModel"], "gemini-2.5-pro");
     assert_eq!(settings["defaultThinkingLevel"], "high");
@@ -219,7 +219,7 @@ fn config_store_roundtrips_auth_settings_and_models_with_secure_permissions() {
         &json!({ "contextWindow": 512_000 }),
     )
     .unwrap();
-    let models_after = read_json_file(&dir.join("models.json"));
+    let models_after = read_json_file(&dir.join("system/models.json"));
     assert_eq!(
         models_after["providers"]["google"]["models"][0]["id"],
         "gemini-2.5-flash"

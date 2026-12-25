@@ -11,6 +11,20 @@ pub(super) const BACKUP_FORMAT: &str = "oopbot-config-backup";
 pub(super) const BACKUP_VERSION: u64 = 1;
 pub(super) const BACKUP_EXCLUDED: &[&str] = &["sessions", "bin", "tmp", "oopbot-debug.log", "crashes.json"];
 
+/// Inside `system/`, a backup also never carries the conflict
+/// quarantine (old credentials) or the migration lock; the excluded
+/// entries above now live there too, so they are excluded at that
+/// depth as well as at the legacy root.
+pub(super) const BACKUP_SYSTEM_EXCLUDED: &[&str] = &[
+    "sessions",
+    "bin",
+    "tmp",
+    "oopbot-debug.log",
+    "crashes.json",
+    "conflicts",
+    ".migration.lock",
+];
+
 pub(super) fn backups_dir(config_dir: &Path) -> PathBuf {
     config_dir.parent().unwrap_or(config_dir).join("backups")
 }
@@ -66,6 +80,12 @@ pub(super) fn copy_config_tree(
     for entry in items {
         let name = entry.file_name().to_string_lossy().to_string();
         if depth == 0 && BACKUP_EXCLUDED.contains(&name.as_str()) {
+            continue;
+        }
+        if depth == 1
+            && src_dir.file_name().is_some_and(|n| n == "system")
+            && BACKUP_SYSTEM_EXCLUDED.contains(&name.as_str())
+        {
             continue;
         }
         let src_path = entry.path();
@@ -208,6 +228,20 @@ pub(super) fn validate_backup_entries(entries: &[String]) -> Result<(), (&'stati
                     format!("The backup holds {}, which a restore never replaces", first),
                 ));
             }
+            if *first == "system" {
+                if let Some(second) = segs.get(1) {
+                    if BACKUP_SYSTEM_EXCLUDED.contains(second) {
+                        return Err((
+                            "bad_backup",
+                            "backup_holds_excluded",
+                            format!(
+                                "The backup holds system/{}, which a restore never replaces",
+                                second
+                            ),
+                        ));
+                    }
+                }
+            }
         }
         if !seen_paths.insert(rel.to_string()) {
             return Err((
@@ -293,6 +327,9 @@ pub(super) fn handle_backup_create(
     config_dir: &Path,
     progress_cb: &mut dyn FnMut(&str, &str, usize),
 ) -> Value {
+    // Normalize legacy root entries into system/ first, so the backup
+    // holds one authoritative copy of each machine entry.
+    crate::common::system_dir::migrate_machine_entries_best_effort(config_dir);
     let dir = backups_dir(config_dir);
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return json!({
@@ -544,6 +581,23 @@ pub(super) fn handle_backup_restore(
 
     let _ = std::fs::create_dir_all(config_dir);
     let _ = std::fs::create_dir_all(&old_dir);
+    // system/ mixes backed-up entries (auth/settings/models/engines/
+    // extensions) with never-replaced ones (sessions/bin/tmp/logs,
+    // the conflict quarantine, the migration lock). Stash the latter
+    // aside so replacing system/ wholesale cannot delete live
+    // sessions or quarantined credentials; they go back afterwards.
+    let preserve_dir = old_dir.join(".system-preserve");
+    // Effective dir, not raw system/: preserve never renames
+    // through a `system` symlink/file; live entries are then the
+    // legacy root ones.
+    let system_dir = crate::common::system_dir::effective_machine_dir(config_dir);
+    for name in BACKUP_SYSTEM_EXCLUDED {
+        let current = system_dir.join(name);
+        if current.symlink_metadata().is_ok() {
+            let _ = std::fs::create_dir_all(&preserve_dir);
+            let _ = std::fs::rename(&current, preserve_dir.join(name));
+        }
+    }
     if let Ok(cur_entries) = std::fs::read_dir(config_dir) {
         for entry in cur_entries.flatten() {
             let ename = entry.file_name().to_string_lossy().to_string();
@@ -561,15 +615,20 @@ pub(super) fn handle_backup_restore(
                 continue;
             }
             if let Err(e) = std::fs::rename(entry.path(), config_dir.join(&ename)) {
-                // Rollback non-excluded entries if rename fails
+                // Rollback non-excluded entries if rename fails, then
+                // put the preserved system/ entries back where they were.
                 if let Ok(old_entries) = std::fs::read_dir(&old_dir) {
                     for old_entry in old_entries.flatten() {
+                        if old_entry.file_name() == ".system-preserve" {
+                            continue;
+                        }
                         let _ = std::fs::rename(
                             old_entry.path(),
                             config_dir.join(old_entry.file_name()),
                         );
                     }
                 }
+                restore_preserved_system(config_dir, &preserve_dir);
                 let _ = std::fs::remove_dir_all(&old_dir);
                 let _ = std::fs::remove_dir_all(&staging);
                 return json!({
@@ -583,13 +642,41 @@ pub(super) fn handle_backup_restore(
         }
     }
 
+    restore_preserved_system(config_dir, &preserve_dir);
     let _ = std::fs::remove_dir_all(&old_dir);
     let _ = std::fs::remove_dir_all(&staging);
+    // A legacy backup lands its machine entries at the root; migrate
+    // them into system/ now (the next start would do the same). If a
+    // backup somehow holds both copies, system/ stays authoritative
+    // and the root copy is quarantined, never silently preferred.
+    crate::common::system_dir::migrate_machine_entries_best_effort(config_dir);
 
     json!({
         "type": "oopbot_result",
         "ok": true,
         "data": {}
     })
+}
+
+/// Put stashed never-replaced `system/` entries back after a restore
+/// (or its rollback). The preserved copy wins over anything the
+/// backup staged under the same name.
+fn restore_preserved_system(config_dir: &Path, preserve_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(preserve_dir) else {
+        return;
+    };
+    // Re-assessed after the restore landed: if the backup brought
+    // a `system` symlink/file, preserved entries go back to the
+    // root, never through it.
+    let system_dir = crate::common::system_dir::effective_machine_dir(config_dir);
+    let _ = std::fs::create_dir_all(&system_dir);
+    for entry in entries.flatten() {
+        let target = system_dir.join(entry.file_name());
+        if target.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_dir_all(&target);
+            let _ = std::fs::remove_file(&target);
+        }
+        let _ = std::fs::rename(entry.path(), &target);
+    }
 }
 

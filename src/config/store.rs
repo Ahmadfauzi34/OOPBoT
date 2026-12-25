@@ -1,11 +1,15 @@
 //! Single source of truth untuk baca/tulis berkas konfigurasi & kredensial:
-//! - `auth.json` (selalu ditulis secara atomik dengan permission Unix `0o600`)
-//! - `models.json` (daftar model hasil scan, `baseUrl`, dan `modelOverrides`)
-//! - `settings.json` (`defaultProvider`, `defaultModel`, `defaultThinkingLevel`)
+//! - `system/auth.json` (selalu ditulis secara atomik dengan permission Unix `0o600`)
+//! - `system/models.json` (daftar model hasil scan, `baseUrl`, dan `modelOverrides`)
+//! - `system/settings.json` (`defaultProvider`, `defaultModel`, `defaultThinkingLevel`)
 //! - `~/.config/oopbot/.env` (token pengguna untuk CLI/REPL)
+//!
+//! Baca memakai fallback root lama selama masa transisi migrasi
+//! `system/` (lihat `common::system_dir`); tulis selalu ke `system/`.
 
 use super::catalog::ModelInfo;
 use crate::common::fs::{read_json_file, write_json_atomic, write_text_atomic};
+use crate::common::system_dir::{machine_read_path, machine_write_path};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -110,8 +114,8 @@ pub(crate) fn save_auth_key(
     api_key: &str,
     base_url: Option<&str>,
 ) -> std::io::Result<()> {
-    let auth_path = config_dir.join("auth.json");
-    let mut auth_json = read_json_file(&auth_path);
+    let auth_path = machine_write_path(config_dir, "auth.json");
+    let mut auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
     if !auth_json.is_object() {
         auth_json = json!({});
     }
@@ -122,8 +126,8 @@ pub(crate) fn save_auth_key(
     write_json_atomic(&auth_path, &auth_json, Some(0o600))?;
 
     if let Some(url) = base_url.filter(|u| !u.is_empty()) {
-        let models_path = config_dir.join("models.json");
-        let mut models_json = read_json_file(&models_path);
+        let models_path = machine_write_path(config_dir, "models.json");
+        let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
         if !models_json.is_object() {
             models_json = json!({ "providers": {} });
         }
@@ -142,8 +146,8 @@ pub(crate) fn save_auth_key(
 
 /// Hapus kredensial `provider_id` dari `auth.json` dan tulis ulang secara atomik dengan mode `0o600`.
 pub(crate) fn remove_auth_key(config_dir: &Path, provider_id: &str) -> std::io::Result<()> {
-    let auth_path = config_dir.join("auth.json");
-    let mut auth_json = read_json_file(&auth_path);
+    let auth_path = machine_write_path(config_dir, "auth.json");
+    let mut auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
     if let Some(obj) = auth_json.as_object_mut() {
         obj.remove(provider_id);
         write_json_atomic(&auth_path, &auth_json, Some(0o600))?;
@@ -158,8 +162,8 @@ pub(crate) fn save_settings_defaults(
     default_model: Option<&str>,
     default_thinking_level: Option<&str>,
 ) -> std::io::Result<()> {
-    let settings_path = config_dir.join("settings.json");
-    let mut settings = read_json_file(&settings_path);
+    let settings_path = machine_write_path(config_dir, "settings.json");
+    let mut settings = read_json_file(&machine_read_path(config_dir, "settings.json"));
     if !settings.is_object() {
         settings = json!({});
     }
@@ -185,8 +189,8 @@ pub(crate) fn save_scanned_models(
     if scanned.is_empty() {
         return Ok(());
     }
-    let models_path = config_dir.join("models.json");
-    let mut models_json = read_json_file(&models_path);
+    let models_path = machine_write_path(config_dir, "models.json");
+    let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
     if !models_json.is_object() {
         models_json = json!({ "providers": {} });
     }
@@ -217,8 +221,8 @@ pub(crate) fn save_model_override(
     let Some(patch_obj) = override_patch.as_object() else {
         return Ok(());
     };
-    let models_path = config_dir.join("models.json");
-    let mut models_json = read_json_file(&models_path);
+    let models_path = machine_write_path(config_dir, "models.json");
+    let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
     if !models_json.is_object() {
         models_json = json!({ "providers": {} });
     }

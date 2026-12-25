@@ -3,6 +3,7 @@ package app.oopbot.data
 import android.util.Log
 import app.oopbot.core.model.ExtensionWidget
 import app.oopbot.core.model.KeptBySession
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.host.HostRejected
 import app.oopbot.host.SessionHost
 import app.oopbot.host.SessionInfo
@@ -101,9 +102,13 @@ internal class SessionRepository(
     val target = paths.distinct()
     val targetSet = target.toSet()
     hostClient.deleteSessions(target)
-    notices.delete(target)
-    db?.sessions?.purge(target)
-    onSessionsDeleted(target)
+    // Rows keyed by the pre-system/ spelling purge with the current one.
+    val expanded = target.flatMap {
+      listOf(OopbotHome.canonicalSessionPath(it), OopbotHome.legacySessionPath(it))
+    }.distinct()
+    notices.delete(expanded)
+    db?.sessions?.purge(expanded)
+    onSessionsDeleted(expanded)
     sessionsState.value = sessionsState.value.filterNot { it.path in targetSet }
     refresh()
   }
@@ -116,7 +121,14 @@ internal class SessionRepository(
   suspend fun messages(path: String, preferCache: Boolean = true): JSONArray {
     val store = db?.sessions
     val knownModified = knownModified(path)
-    val cached = if (preferCache && store != null) withContext(Dispatchers.IO) { store.cachedMessages(path) } else null
+    val cached = if (preferCache && store != null) {
+      withContext(Dispatchers.IO) {
+        // Cache rows keyed by the pre-system/ spelling still serve.
+        store.cachedMessages(path) ?: store.cachedMessages(OopbotHome.legacySessionPath(path))
+      }
+    } else {
+      null
+    }
     if (cached != null && knownModified != null && cached.syncedModified == knownModified) {
       parseCachedArray(cached.messagesJson)?.let { return it }
     }

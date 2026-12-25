@@ -2,7 +2,7 @@
 //! - `engine_list`: daftar engine bawaan + status instalasi, `glibc`, dan autentikasi.
 //! - `engine_install`: unduh & pasang rilis Termux (auto-install `glibc-repo`/`glibc`, staging + atomic swap + rollback).
 //! - `engine_login`: alur login interaktif (`agy acp --login`) dengan penerusan URL OAuth & input kode dari Android.
-//! - `engine_uninstall`: penghapusan bersih `~/.oopbot/engines/<id>/`.
+//! - `engine_uninstall`: penghapusan bersih `~/.oopbot/system/engines/<id>/`.
 //! - `detect_session_engine`: deteksi tag `"engine": "acp:<id>"` dari header file sesi JSONL.
 
 use super::{sha256_hex, TMP_SEQ};
@@ -152,7 +152,8 @@ pub(super) fn check_engine_authenticated(engine_id: &str, home: &str) -> bool {
 
 /// Deteksi engine dari header baris pertama file sesi JSONL (jika sesi sebelumnya dibuat oleh ACP engine).
 pub(super) fn detect_session_engine(session_path: &Path) -> Option<String> {
-    let file = std::fs::File::open(session_path).ok()?;
+    let resolved = crate::common::system_dir::resolve_oopbot_session_path(session_path);
+    let file = std::fs::File::open(&resolved).ok()?;
     let mut reader = BufReader::new(file);
     let mut first_line = String::new();
     let n = reader.read_line(&mut first_line).ok()?;
@@ -211,7 +212,7 @@ pub(super) fn handle_engine_list(config_dir: &Path, prefix: &Path, home: &str) -
     })
 }
 
-/// Utility op `engine_uninstall`: hapus folder `~/.oopbot/engines/<id>/`.
+/// Utility op `engine_uninstall`: hapus folder `~/.oopbot/system/engines/<id>/`.
 pub(super) fn handle_engine_uninstall(config_dir: &Path, params: &Value) -> Value {
     let raw_id = params["engineId"]
         .as_str()
@@ -414,7 +415,7 @@ where
     F: FnMut(&str, &str),
 {
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let engines_root = config_dir.join("engines");
+    let engines_root = crate::common::system_dir::machine_write_path(config_dir, "engines");
     std::fs::create_dir_all(&engines_root)
         .map_err(|e| format!("Gagal membuat direktori engines: {}", e))?;
 

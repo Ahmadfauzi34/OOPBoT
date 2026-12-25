@@ -6,6 +6,8 @@
 3. **External ACP Engine Bridge (`src/interfaces/acp/`)** untuk menjalankan agen CLI eksternal berbasis **Agent Client Protocol (ACP JSON-RPC 2.0 stdio)** seperti **Antigravity CLI (`agy acp`)** di dalam UI OOPBoT yang sama.
 4. **Shared Library C-ABI & JNI (`liboopbot.so`)** yang dibundel di dalam APK (`jniLibs/arm64-v8a/liboopbot.so`).
 
+> **Status: eksperimental.** Ini proyek yang sangat kecil — desain sistem yang sedang dieksperimenkan menuju goal agen persisten, bukan produk yang stabil. Perubahan mendadak dan breaking bisa terjadi kapan saja, dan format/layout (termasuk isi `~/.oopbot/`) belum stabil; jangan anggap kompatibilitas antarversi terjamin.
+
 Setiap rilis di GitHub Actions (`.github/workflows/build-termux.yml`) otomatis mempublikasikan:
 1. **`oopbot-aarch64-linux-android`** — Binary tunggal CLI, JSONL RPC, ACP bridge, dan Termux TCP host (`+.sha256`).
 2. **`liboopbot-aarch64-linux-android.so`** — Shared library (`cdylib`) C-ABI / JNI (`+.sha256`).

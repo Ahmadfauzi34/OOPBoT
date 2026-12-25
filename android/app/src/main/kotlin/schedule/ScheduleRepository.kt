@@ -1,6 +1,7 @@
 package app.oopbot.schedule
 
 import app.oopbot.core.model.NewScheduledJob
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.ScheduleRun
 import app.oopbot.core.model.ScheduleRunStatus
 import app.oopbot.core.model.ScheduleSpec
@@ -212,7 +213,11 @@ internal class ScheduleRepository(
     ensureInitializedLocked()
     val now = clock.nowMillis()
     withContext(ioDispatcher) {
-      val cleared = store.clearSessionPaths(sessionPaths, now)
+      // Jobs recorded against the pre-system/ spelling unbind too.
+      val expanded = sessionPaths.flatMap {
+        listOf(OopbotHome.canonicalSessionPath(it), OopbotHome.legacySessionPath(it))
+      }.distinct()
+      val cleared = store.clearSessionPaths(expanded, now)
       if (cleared > 0) refreshSnapshotLocked()
       cleared
     }

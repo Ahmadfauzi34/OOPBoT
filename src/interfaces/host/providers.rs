@@ -1,6 +1,7 @@
 use super::{save_auth_key, write_json_file};
 use crate::common::error::{extract_error_from_value, is_html_error_body};
 use crate::common::fs::read_json_file;
+use crate::common::system_dir::{machine_read_path, machine_write_path};
 use crate::config::store as config_store;
 use crate::config::{
     builtin_providers, extract_auth_credentials, parse_models_response, resolve_model_scope,
@@ -33,14 +34,13 @@ pub(super) fn read_json_object_with_error(path: &Path) -> (Value, Option<String>
 
 /// Menghasilkan skema `AuthStatus` lengkap sesuai kebutuhan UI Android (`HostModels.kt:140-182`)
 pub(super) fn handle_auth_status(config_dir: &Path) -> Value {
-    let auth_path = config_dir.join("auth.json");
-    let auth_json = read_json_file(&auth_path);
+    let auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
 
-    let models_path = config_dir.join("models.json");
-    let (models_json, models_error) = read_json_object_with_error(&models_path);
+    let (models_json, models_error) =
+        read_json_object_with_error(&machine_read_path(config_dir, "models.json"));
 
-    let settings_path = config_dir.join("settings.json");
-    let (settings_json, settings_error) = read_json_object_with_error(&settings_path);
+    let (settings_json, settings_error) =
+        read_json_object_with_error(&machine_read_path(config_dir, "settings.json"));
 
     let catalog = ModelCatalog::builtin();
     let ref_providers = builtin_providers();
@@ -281,8 +281,8 @@ pub(super) fn handle_logout(config_dir: &Path, params: &Value) -> Value {
 pub(super) fn handle_provider_save(config_dir: &Path, params: &Value) -> Value {
     let id = params["id"].as_str().unwrap_or_default();
     if !id.is_empty() {
-        let models_path = config_dir.join("models.json");
-        let mut models_json = read_json_file(&models_path);
+        let models_path = machine_write_path(config_dir, "models.json");
+        let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
         if !models_json.is_object() {
             models_json = json!({ "providers": {} });
         }
@@ -321,8 +321,8 @@ pub(super) fn handle_provider_save(config_dir: &Path, params: &Value) -> Value {
 pub(super) fn handle_provider_remove(config_dir: &Path, params: &Value) -> Value {
     let id = params["id"].as_str().unwrap_or_default();
     if !id.is_empty() {
-        let models_path = config_dir.join("models.json");
-        let mut models_json = read_json_file(&models_path);
+        let models_path = machine_write_path(config_dir, "models.json");
+        let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
         if let Some(providers) = models_json.get_mut("providers").and_then(|p| p.as_object_mut()) {
             providers.remove(id);
             if let Err(e) = write_json_file(&models_path, &models_json) {
@@ -365,8 +365,8 @@ pub(super) fn handle_subscription_models(params: &Value) -> Value {
 pub(super) fn handle_subscription_save(config_dir: &Path, params: &Value) -> Value {
     let provider_id = params["providerId"].as_str().unwrap_or_default();
     if !provider_id.is_empty() {
-        let models_path = config_dir.join("models.json");
-        let mut models_json = read_json_file(&models_path);
+        let models_path = machine_write_path(config_dir, "models.json");
+        let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
         if !models_json.is_object() {
             models_json = json!({ "providers": {} });
         }
@@ -384,8 +384,8 @@ pub(super) fn handle_subscription_save(config_dir: &Path, params: &Value) -> Val
         }
 
         if let Some(enabled) = params.get("enabled").and_then(|e| e.as_array()) {
-            let settings_path = config_dir.join("settings.json");
-            let mut settings = read_json_file(&settings_path);
+            let settings_path = machine_write_path(config_dir, "settings.json");
+            let mut settings = read_json_file(&machine_read_path(config_dir, "settings.json"));
             if !settings.is_object() {
                 settings = json!({});
             }
@@ -436,8 +436,8 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
         .cloned()
         .unwrap_or_default();
 
-    let models_path = config_dir.join("models.json");
-    let mut models_json = read_json_file(&models_path);
+    let models_path = machine_write_path(config_dir, "models.json");
+    let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
     if !models_json.is_object() {
         models_json = json!({ "providers": {} });
     }
@@ -446,8 +446,9 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
     }
     let before_models = models_json.clone();
 
-    let settings_path = config_dir.join("settings.json");
-    let (mut settings_json, settings_err) = read_json_object_with_error(&settings_path);
+    let settings_path = machine_write_path(config_dir, "settings.json");
+    let (mut settings_json, settings_err) =
+        read_json_object_with_error(&machine_read_path(config_dir, "settings.json"));
     let before_settings = settings_json.clone();
 
     let mut model_ids: Vec<String> = Vec::new();

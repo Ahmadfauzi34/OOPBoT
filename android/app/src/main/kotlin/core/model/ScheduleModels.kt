@@ -174,6 +174,11 @@ internal data class NewScheduledJob(
 /**
  * True when this job belongs to the chat owning [activeSessionPath]: created from that chat, or bound to run in it.
  * This is the authority `list_schedules`/`cancel_schedule` check app-side; the agent never supplies a session id.
+ * Both sides are canonicalized first, so a job recorded against the pre-`system/` session spelling still
+ * belongs to the same chat after the migration — ownership never orphans on a folder move.
  */
-internal fun ScheduledJob.belongsToSession(activeSessionPath: String): Boolean =
-  creatorSessionPath == activeSessionPath || sessionPath == activeSessionPath
+internal fun ScheduledJob.belongsToSession(activeSessionPath: String): Boolean {
+  val active = OopbotHome.canonicalSessionPath(activeSessionPath)
+  return creatorSessionPath?.let(OopbotHome::canonicalSessionPath) == active ||
+    sessionPath?.let(OopbotHome::canonicalSessionPath) == active
+}

@@ -1,5 +1,5 @@
 //! Katalog & manifest penyimpanan untuk External CLI Agent Engines berbasis ACP
-//! (mis. Antigravity CLI Termux) yang diunduh opsional ke `~/.oopbot/engines/<id>/`.
+//! (mis. Antigravity CLI Termux) yang diunduh opsional ke `~/.oopbot/system/engines/<id>/`.
 
 use crate::common::fs::{read_json_file, write_json_atomic};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ pub struct ExternalEngineSpec {
     pub requires_arm_lse_or_qemu: bool,
 }
 
-/// Manifest terpasang yang disimpan di `~/.oopbot/engines/<id>/manifest.json`.
+/// Manifest terpasang yang disimpan di `~/.oopbot/system/engines/<id>/manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalEngineManifest {
@@ -96,12 +96,12 @@ pub fn is_safe_engine_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Direktori instalasi engine: `<config_dir>/engines/<id>`.
+/// Direktori instalasi engine: `<config_dir>/system/engines/<id>`.
 pub fn engine_dir(config_dir: &Path, engine_id: &str) -> PathBuf {
-    config_dir.join("engines").join(engine_id)
+    crate::common::system_dir::machine_write_path(config_dir, "engines").join(engine_id)
 }
 
-/// Path file manifest engine: `<config_dir>/engines/<id>/manifest.json`.
+/// Path file manifest engine: `<config_dir>/system/engines/<id>/manifest.json`.
 pub fn engine_manifest_path(config_dir: &Path, engine_id: &str) -> PathBuf {
     engine_dir(config_dir, engine_id).join("manifest.json")
 }
@@ -111,15 +111,38 @@ pub fn load_engine_manifest(config_dir: &Path, engine_id: &str) -> Option<Extern
     if !is_safe_engine_id(engine_id) {
         return None;
     }
-    let path = engine_manifest_path(config_dir, engine_id);
+    // Transition fallback: a manifest still at the legacy root is
+    // read there; its stored `command` then still points at the root
+    // binary, so it is translated only when the system/ copy was read.
+    let system_path = engine_manifest_path(config_dir, engine_id);
+    let (path, from_system) = if system_path.is_file() {
+        (system_path, true)
+    } else {
+        (
+            config_dir
+                .join("engines")
+                .join(engine_id)
+                .join("manifest.json"),
+            false,
+        )
+    };
     if !path.is_file() {
         return None;
     }
     let val = read_json_file(&path);
-    serde_json::from_value(val).ok()
+    let mut manifest: ExternalEngineManifest = serde_json::from_value(val).ok()?;
+    if from_system {
+        manifest.command = crate::common::system_dir::translate_legacy_machine_path(
+            config_dir,
+            Path::new(&manifest.command),
+        )
+        .to_string_lossy()
+        .into_owned();
+    }
+    Some(manifest)
 }
 
-/// Simpan `manifest.json` secara atomik ke `<config_dir>/engines/<id>/manifest.json`.
+/// Simpan `manifest.json` secara atomik ke `<config_dir>/system/engines/<id>/manifest.json`.
 pub fn save_engine_manifest(
     config_dir: &Path,
     manifest: &ExternalEngineManifest,

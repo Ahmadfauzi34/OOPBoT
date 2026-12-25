@@ -6,6 +6,7 @@ use super::{
     load_session_from_path, new_unique_session_id, render_session_html, unique_session_file_path,
     write_branched_session_file, ActiveOp, LoadedSession, RpcRuntime, RpcUiState,
 };
+use crate::common::system_dir::{resolve_session_path, translate_legacy_machine_path};
 use crate::plugins::BackgroundPlugin;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -269,12 +270,12 @@ impl RpcRuntime {
         let new_session_id = new_unique_session_id();
         let parent_path = parent_session
             .filter(|s| !s.trim().is_empty())
-            .map(Path::new);
+            .map(|s| translate_legacy_machine_path(&self.config_dir, Path::new(s)));
         if let Err(e) = write_branched_session_file(
             &new_file,
             &new_session_id,
             &self.cwd,
-            parent_path,
+            parent_path.as_deref(),
             &[],
         ) {
             Self::send_error(id, "new_session", &format!("Gagal membuat sesi baru: {}", e));
@@ -303,7 +304,7 @@ impl RpcRuntime {
             Self::send_error(id, "switch_session", "sessionPath wajib diisi");
             return;
         }
-        let path = expand_home_or_resolve(trimmed, &self.cwd);
+        let path = resolve_session_path(&self.config_dir, &expand_home_or_resolve(trimmed, &self.cwd));
         if !path.exists() {
             Self::send_error(
                 id,
@@ -312,7 +313,12 @@ impl RpcRuntime {
             );
             return;
         }
-        let loaded = load_session_from_path(&path);
+        let mut loaded = load_session_from_path(&path);
+        loaded.parent_session = loaded.parent_session.map(|ps| {
+            translate_legacy_machine_path(&self.config_dir, Path::new(&ps))
+                .to_string_lossy()
+                .into_owned()
+        });
         self.apply_loaded_session(loaded);
         Self::send_response(id, "switch_session", json!({ "cancelled": false }));
     }

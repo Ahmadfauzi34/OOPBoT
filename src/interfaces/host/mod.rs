@@ -49,6 +49,7 @@ use sessions::*;
 use terminal::*;
 
 use crate::common::fs::write_json_atomic;
+use crate::common::system_dir::migrate_machine_entries_best_effort;
 use crate::common::BoxError;
 use crate::config::{find_builtin_external_engine, load_engine_manifest, parse_acp_engine_selector};
 use crate::interfaces::acp::{AcpBridgeConfig, AcpLaunchConfig, AcpRpcBridge};
@@ -91,6 +92,9 @@ pub async fn run_host_mode(mode: &str, port: u16) -> Result<(), BoxError> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(&home).join(".oopbot"));
     let _ = std::fs::create_dir_all(&config_dir);
+    // Migrasi entri mesin root -> system/ sebelum mode apa pun membaca
+    // auth/settings/sesi; kegagalan tidak mengunci app (fallback root).
+    migrate_machine_entries_best_effort(&config_dir);
     // Rumah .oopbot: seed workspace/memori/.md create-if-absent (no-op bila sudah ada).
     home_seed::seed_oopbot_home(&config_dir);
 

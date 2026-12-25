@@ -1,4 +1,7 @@
 use super::{decode_base64, read_remote_stand_in, TMP_SEQ};
+use crate::common::system_dir::{
+    resolve_oopbot_session_path, resolve_session_path, sessions_dir,
+};
 use crate::common::time::{epoch_ms, parse_iso_to_epoch_ms_opt as parse_iso_to_epoch_ms};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -19,13 +22,16 @@ pub(super) fn subagent_transcript_files(config_dir: &Path, session_path: &Path, 
         return Vec::new();
     };
     let folder = parent.join("subagents").join(session_id);
-    let Ok(canon_sessions) = std::fs::canonicalize(config_dir.join("sessions")) else {
-        return Vec::new();
-    };
     let Ok(canon_folder) = std::fs::canonicalize(&folder) else {
         return Vec::new();
     };
-    if !canon_folder.starts_with(&canon_sessions) {
+    // Transcripts live under system/sessions; a not-yet-migrated root
+    // sessions/ folder is the transition fallback, judged the same.
+    let under_sessions = [sessions_dir(config_dir), config_dir.join("sessions")]
+        .iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .any(|canon_sessions| canon_folder.starts_with(&canon_sessions));
+    if !under_sessions {
         return Vec::new();
     }
     let mut files = Vec::new();
@@ -41,13 +47,16 @@ pub(super) fn subagent_transcript_files(config_dir: &Path, session_path: &Path, 
     files
 }
 
-/// Pindai sesi percakapan secara rekursif di `sessions/**/*.jsonl`
+/// Pindai sesi percakapan secara rekursif di `system/sessions/**/*.jsonl`,
+/// plus folder root lama `sessions/` selama masa transisi (sesi yang
+/// belum termigrasi tidak boleh yatim; duplikat id dimenangkan salinan
+/// `system/` karena dipindai duluan).
 pub(super) fn handle_list_sessions(config_dir: &Path, home: &str) -> Value {
     let mut sessions = Vec::new();
-    let sessions_dir = config_dir.join("sessions");
 
     let mut session_files = Vec::new();
-    collect_session_files(&sessions_dir, &mut session_files);
+    collect_session_files(&sessions_dir(config_dir), &mut session_files);
+    collect_session_files(&config_dir.join("sessions"), &mut session_files);
 
     let mut seen_ids = std::collections::HashSet::new();
 
@@ -172,9 +181,10 @@ pub(super) fn collect_session_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 pub(super) fn handle_session_messages(params: &Value) -> Value {
-    let path = params["path"].as_str().unwrap_or_default();
+    // Stored path may predate the migration to system/sessions.
+    let path = resolve_oopbot_session_path(Path::new(params["path"].as_str().unwrap_or_default()));
     let mut messages = Vec::new();
-    if let Ok(content) = std::fs::read_to_string(path) {
+    if let Ok(content) = std::fs::read_to_string(&path) {
         for line in content.lines() {
             if let Ok(val) = serde_json::from_str::<Value>(line) {
                 if val["type"].as_str() == Some("message") {
@@ -354,19 +364,12 @@ pub(super) fn handle_subagent_sessions(config_dir: &Path, params: &Value) -> Val
         });
     };
 
-    let sessions_root = config_dir.join("sessions");
+    let sessions_root = sessions_dir(config_dir);
     let candidate = PathBuf::from(raw_path);
     let target = if candidate.is_absolute() {
-        candidate
+        resolve_session_path(config_dir, &candidate)
     } else {
         sessions_root.join(candidate)
-    };
-    let Ok(canon_root) = std::fs::canonicalize(&sessions_root) else {
-        return json!({
-            "type": "oopbot_result",
-            "ok": true,
-            "data": { "sessions": [] }
-        });
     };
     let Ok(canon_parent) = std::fs::canonicalize(&target) else {
         return json!({
@@ -375,7 +378,11 @@ pub(super) fn handle_subagent_sessions(config_dir: &Path, params: &Value) -> Val
             "data": { "sessions": [] }
         });
     };
-    if !canon_parent.starts_with(&canon_root) || !canon_parent.is_file() {
+    let under_sessions = [sessions_root, config_dir.join("sessions")]
+        .iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .any(|canon_root| canon_parent.starts_with(&canon_root));
+    if !under_sessions || !canon_parent.is_file() {
         return json!({
             "type": "oopbot_result",
             "ok": false,
@@ -488,7 +495,9 @@ pub(super) fn handle_delete_sessions(params: &Value) -> Value {
     if let Some(paths) = params["paths"].as_array() {
         for p in paths {
             if let Some(path_str) = p.as_str() {
-                let _ = std::fs::remove_file(path_str);
+                // A stored pre-migration path deletes the file where
+                // it lives now (system/sessions), not a root ghost.
+                let _ = std::fs::remove_file(resolve_oopbot_session_path(Path::new(path_str)));
             }
         }
     }

@@ -1,6 +1,7 @@
 use super::html::{is_ddg_challenge, parse_ddg_results, strip_html_tags, urlencoding};
 use crate::config::extract_auth_credentials;
 use crate::common::fs::read_json_file;
+use crate::common::system_dir::machine_read_path;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -80,7 +81,7 @@ impl WebSearchConfig {
     }
 
     pub fn load_from_dir(config_dir: &Path) -> Self {
-        let settings = read_json_file(&config_dir.join("settings.json"));
+        let settings = read_json_file(&machine_read_path(config_dir, "settings.json"));
         let ws = settings.get("webSearch").unwrap_or(&Value::Null);
 
         let env_or_setting = |env_names: &[&str], json_key: &str| -> Option<String> {
@@ -111,8 +112,8 @@ impl WebSearchConfig {
                     .unwrap_or(true)
             });
 
-        let auth_json = read_json_file(&config_dir.join("auth.json"));
-        let models_json = read_json_file(&config_dir.join("models.json"));
+        let auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
+        let models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
 
         let (gemini_api_key, gemini_base_url, gemini_model) = if gemini_grounding_enabled {
             resolve_gemini_grounding_config(&auth_json, &models_json, &settings, ws)

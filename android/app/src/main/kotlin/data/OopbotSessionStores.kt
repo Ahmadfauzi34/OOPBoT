@@ -4,6 +4,7 @@ import android.util.Log
 import app.oopbot.core.model.ChatLocation
 import app.oopbot.core.model.InboxEntry
 import app.oopbot.core.model.InboxReason
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.host.RemotePath
 import app.oopbot.host.SessionInfo
 import org.json.JSONArray
@@ -58,7 +59,9 @@ internal class SessionsDbStore(
   ) { row ->
     val remoteHostId = row.stringOrNull(10)
     SessionInfo(
-      path = row.string(0),
+      // Index rows written before the system/ migration name the old
+      // spelling; the sidebar meets the host listing on the new one.
+      path = OopbotHome.canonicalSessionPath(row.string(0)),
       id = row.string(1),
       cwd = row.string(2),
       cwdExists = row.int(3) != 0,
@@ -160,7 +163,9 @@ internal class SessionsDbStore(
       db.query(
         "SELECT session_path FROM message_fts WHERE message_fts MATCH ?",
         arrayOf(ftsQuery),
-      ) { it.string(0) }.filterTo(HashSet()) { it in allowedPaths }
+      ) { it.string(0) }
+        .mapTo(HashSet()) { OopbotHome.canonicalSessionPath(it) }
+        .filterTo(HashSet()) { it in allowedPaths }
     } catch (error: OopbotSqlException) {
       Log.w(TAG, "FTS search failed for query", error)
       emptySet()
@@ -203,7 +208,7 @@ internal class DraftsDbStore(
       """.trimIndent(),
     ) { row ->
       ChatDraftSnapshot(
-        sessionPath = row.string(0),
+        sessionPath = OopbotHome.canonicalSessionPath(row.string(0)),
         draftText = row.string(1),
         steerDrafts = parseStringMap(row.string(2)),
         scrollFollow = row.int(3) != 0,
@@ -272,7 +277,10 @@ internal class InboxDbStore(private val db: SqlDb, private val enqueueWrite: (Sq
     ) { row ->
       val reason = InboxReason.entries.firstOrNull { it.name == row.string(2) } ?: return@query null
       InboxEntry(
-        location = ChatLocation(cwd = row.string(1), sessionPath = row.string(0)),
+        location = ChatLocation(
+          cwd = row.string(1),
+          sessionPath = OopbotHome.canonicalSessionPath(row.string(0)),
+        ),
         reason = reason,
         title = row.stringOrNull(3),
         detail = row.stringOrNull(4),
