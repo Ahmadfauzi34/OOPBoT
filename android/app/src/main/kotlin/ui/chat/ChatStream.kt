@@ -434,7 +434,7 @@ private fun EmptyState(noModel: Boolean, onOpenProviders: () -> Unit, modifier: 
       )
     }
     Text(
-      text = stringResource(if (noModel) R.string.chat_no_model else R.string.chat_empty),
+      text = stringResource(if (noModel) R.string.chat_no_model_connect else R.string.chat_empty),
       color = oopbotColors.foreground,
       fontSize = OopbotTokens.FontSize.title,
       fontWeight = FontWeight.ExtraBold,

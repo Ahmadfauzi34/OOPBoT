@@ -146,7 +146,7 @@ private fun ConnectionFailurePanel(failure: ConnectionCheck.Failed, modifier: Mo
 
 private class FailureExplanation(@StringRes val title: Int, @StringRes val hint: Int?, val showDetail: Boolean = true)
 
-/** Unknown codes and failures that never reached the host show the message as it came. */
+/** Unknown codes and failures that never reached the host get the broad possible causes, with the message as detail. */
 private fun failureExplanation(code: String?, keyless: Boolean): FailureExplanation = when (code) {
   "unauthorized" if keyless -> FailureExplanation(R.string.provider_error_no_key, R.string.provider_error_no_key_hint)
   "unauthorized" -> FailureExplanation(R.string.provider_error_unauthorized, R.string.provider_error_unauthorized_hint)
@@ -158,7 +158,7 @@ private fun failureExplanation(code: String?, keyless: Boolean): FailureExplanat
   "timeout" -> FailureExplanation(R.string.provider_error_timeout, R.string.provider_error_timeout_hint, false)
   "bad_url" -> FailureExplanation(R.string.provider_error_bad_url, R.string.provider_error_bad_url_hint, false)
   "bad_response" -> FailureExplanation(R.string.provider_error_bad_response, R.string.provider_error_bad_response_hint)
-  else -> FailureExplanation(R.string.provider_error_unknown, null)
+  else -> FailureExplanation(R.string.provider_error_unknown, R.string.provider_error_unknown_hint)
 }
 
 /** The URL's host for status lines, or the URL itself when it has none. */

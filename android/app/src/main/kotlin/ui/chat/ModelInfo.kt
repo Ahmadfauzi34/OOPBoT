@@ -15,6 +15,15 @@ internal fun acceptsImages(model: JSONObject?): Boolean {
   return (0 until input.length()).any { input.optString(it) == "image" }
 }
 
+/** Why images can or cannot attach: no model connected yet is not a text-only model. */
+internal enum class ImageAttachState { NoModel, TextOnly, Accepts }
+
+internal fun imageAttachState(model: JSONObject?): ImageAttachState = when {
+  model == null -> ImageAttachState.NoModel
+  acceptsImages(model) -> ImageAttachState.Accepts
+  else -> ImageAttachState.TextOnly
+}
+
 /** The engine marks models that can think with `reasoning: true`; the others only offer "off". */
 internal fun supportsThinking(model: JSONObject?): Boolean = model?.optBoolean("reasoning") == true
 

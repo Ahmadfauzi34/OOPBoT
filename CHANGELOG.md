@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **The remaining no-model surfaces are neutral too:** the model sheet no longer lists the catalog's Google models before any provider is connected — the engine offers only models of providers carrying credentials, and an empty sheet says to connect a provider in Settings. Attaching photos without a model reads **No model connected** instead of claiming a text-only model (pasting an image says the same), and a provider failure that comes back without a reason now says so and names the broad possible causes — helper not running or connection dropped, credentials empty or rejected, network unreachable — instead of a bare "The Termux helper failed."
+
 
 ## [0.5.41] - 2026-12-26
 ### Fixed

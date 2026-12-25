@@ -181,6 +181,10 @@ fn no_credentials_state_claims_no_model_connected_provider_unchanged() {
     .unwrap();
     assert!(server.state_json()["model"].is_null());
     assert!(server.current_model_json().is_null());
+    assert!(
+        server.available_models_json().is_empty(),
+        "without credentials the picker must offer no catalog models"
+    );
 
     // A connected (keyless local) provider keeps reporting its model.
     let connected = TempConfigGuard::new("neutral_label_connected");
@@ -208,6 +212,9 @@ fn no_credentials_state_claims_no_model_connected_provider_unchanged() {
     .unwrap();
     assert_eq!(server.state_json()["model"]["id"], "llama3.2");
     assert_eq!(server.current_model_json()["id"], "llama3.2");
+    let offered = server.available_models_json();
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0]["provider"], "oopbot-local");
 }
 
 #[tokio::test]
@@ -421,6 +428,11 @@ async fn slash_surfaces_claim_no_model_without_credentials() {
     assert!(
         !reply.contains("(aktif)"),
         "no active mark without credentials, got: {}",
+        reply
+    );
+    assert!(
+        reply.contains("Belum ada model terhubung") && !reply.contains("google/"),
+        "empty /models must say connect, not list the catalog, got: {}",
         reply
     );
     let reply = server

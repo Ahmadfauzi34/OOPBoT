@@ -192,11 +192,18 @@ impl RpcRuntime {
                         )
                     })
                     .collect();
-                Some(format!(
-                    "**Daftar Model Tersedia ({}):**\n{}",
-                    avail.len(),
-                    lines.join("\n")
-                ))
+                if avail.is_empty() {
+                    Some(
+                        "Belum ada model terhubung. Hubungkan provider di Settings untuk memilih model."
+                            .to_string(),
+                    )
+                } else {
+                    Some(format!(
+                        "**Daftar Model Tersedia ({}):**\n{}",
+                        avail.len(),
+                        lines.join("\n")
+                    ))
+                }
             }
             "/model" => {
                 if parts.len() < 2 {
