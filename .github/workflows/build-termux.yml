@@ -98,6 +98,7 @@ jobs:
       - name: Publikasikan Binary & .so kedua arsitektur ke GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           ls -lh dist
           TAG="${GITHUB_REF_NAME}"
@@ -109,8 +110,11 @@ jobs:
 
   build-apk:
     name: Build Android APK (OOPBoT UI + liboopbot.so)
-    needs: build-android
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [build-android, publish-engines]
+    if: >-
+      always() && needs.build-android.result == 'success' &&
+      (needs.publish-engines.result == 'success' || needs.publish-engines.result == 'skipped') &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
