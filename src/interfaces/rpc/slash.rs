@@ -153,9 +153,13 @@ impl RpcRuntime {
             }
             "/models" => {
                 self.refresh_credentials();
-                let (active_provider, active_model) = {
+                let (active_provider, active_model, connected) = {
                     let m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
-                    (m.active_provider.clone(), m.active_model.clone())
+                    (
+                        m.active_provider.clone(),
+                        m.active_model.clone(),
+                        Self::active_provider_has_auth(&m),
+                    )
                 };
                 let avail = self.available_models_json();
                 let lines: Vec<String> = avail
@@ -171,7 +175,7 @@ impl RpcRuntime {
                         } else {
                             ""
                         };
-                        let mark = if pid == active_provider && mid == active_model {
+                        let mark = if connected && pid == active_provider && mid == active_model {
                             " **(aktif)**"
                         } else {
                             ""
@@ -196,15 +200,22 @@ impl RpcRuntime {
             }
             "/model" => {
                 if parts.len() < 2 {
-                    let (active_provider, active_model, thinking_level, info) = {
+                    let (active_provider, active_model, thinking_level, info, connected) = {
                         let m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
                         (
                             m.active_provider.clone(),
                             m.active_model.clone(),
                             m.thinking_level.clone(),
                             Self::model_info_from_state(&m),
+                            Self::active_provider_has_auth(&m),
                         )
                     };
+                    if !connected {
+                        return Some(
+                            "Belum ada model terhubung. Buka **Settings › Providers & models** untuk menempelkan API key, atau ketik `/token <API_KEY>`. Daftar pilihan model ada di `/models`."
+                                .to_string(),
+                        );
+                    }
                     return Some(format!(
                         "Model aktif saat ini: `{}/{}` (**{}**)\n- API: `{}`\n- Context window: `{}` token\n- Max output: `{}` token\n- Thinking: `{}` (level aktif: `{}`)\n\nGunakan `/model <ID>` atau `/model <provider>/<ID>` untuk mengganti.",
                         active_provider,
@@ -253,13 +264,19 @@ impl RpcRuntime {
                 self.sync_agent_active_model();
                 self.refresh_credentials();
                 self.sync_thinking_level_for_active_model();
-                let (active_provider, active_model, thinking_level) = {
+                let (active_provider, active_model, thinking_level, connected) = {
                     let m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
                     (
                         m.active_provider.clone(),
                         m.active_model.clone(),
                         m.thinking_level.clone(),
+                        Self::active_provider_has_auth(&m),
                     )
+                };
+                let key_note = if connected {
+                    ""
+                } else {
+                    " Provider ini belum ada key, jadi modelnya belum terhubung."
                 };
                 if let Err(e) = save_settings_fields(
                     &self.config_dir,
@@ -268,13 +285,13 @@ impl RpcRuntime {
                     Some(&thinking_level),
                 ) {
                     Some(format!(
-                        "Model aktif diganti ke `{}/{}` (thinking: `{}`), namun gagal menyimpan ke `settings.json` ({}).",
-                        active_provider, active_model, thinking_level, e
+                        "Model aktif diganti ke `{}/{}` (thinking: `{}`), namun gagal menyimpan ke `settings.json` ({}).{}",
+                        active_provider, active_model, thinking_level, e, key_note
                     ))
                 } else {
                     Some(format!(
-                        "Model aktif diganti ke `{}/{}` (thinking: `{}`).",
-                        active_provider, active_model, thinking_level
+                        "Model aktif diganti ke `{}/{}` (thinking: `{}`).{}",
+                        active_provider, active_model, thinking_level, key_note
                     ))
                 }
             }
@@ -330,7 +347,7 @@ impl RpcRuntime {
                     };
                     let mut lines = Vec::new();
                     for (pid, ep) in &providers {
-                        let mark = if *pid == active_provider {
+                        let mark = if *pid == active_provider && ep.has_auth {
                             " **(aktif)**"
                         } else {
                             ""
@@ -374,13 +391,19 @@ impl RpcRuntime {
                     self.refresh_credentials();
                     self.sync_agent_active_model();
                     self.sync_thinking_level_for_active_model();
-                    let (active_provider, active_model, thinking_level) = {
+                    let (active_provider, active_model, thinking_level, connected) = {
                         let m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
                         (
                             m.active_provider.clone(),
                             m.active_model.clone(),
                             m.thinking_level.clone(),
+                            Self::active_provider_has_auth(&m),
                         )
+                    };
+                    let key_note = if connected {
+                        ""
+                    } else {
+                        " Provider ini belum ada key, jadi modelnya belum terhubung."
                     };
                     if let Err(e) = save_settings_fields(
                         &self.config_dir,
@@ -389,13 +412,13 @@ impl RpcRuntime {
                         Some(&thinking_level),
                     ) {
                         Some(format!(
-                            "Provider aktif diganti ke `{}` dengan model `{}`, namun gagal menyimpan ke `settings.json` ({}).",
-                            active_provider, active_model, e
+                            "Provider aktif diganti ke `{}` dengan model `{}`, namun gagal menyimpan ke `settings.json` ({}).{}",
+                            active_provider, active_model, e, key_note
                         ))
                     } else {
                         Some(format!(
-                            "Provider aktif diganti ke `{}` dengan model `{}`.",
-                            active_provider, active_model
+                            "Provider aktif diganti ke `{}` dengan model `{}`.{}",
+                            active_provider, active_model, key_note
                         ))
                     }
                 } else {

@@ -293,3 +293,144 @@ async fn reg_err_rpc_config_write_failure_is_returned_and_reported_by_slash_comm
     );
 }
 
+#[tokio::test]
+async fn whitespace_model_key_and_unconnected_active_provider_claim_no_model() {
+    // M1a: a whitespace-only apiKey in models.json is not a credential.
+    let ws = TempConfigGuard::new("neutral_label_whitespace_key");
+    std::fs::write(
+        ws.path().join("models.json"),
+        json!({
+            "providers": {
+                "custom-ws": {
+                    "baseUrl": "https://example.invalid/v1",
+                    "api": "openai-completions",
+                    "apiKey": "   ",
+                    "models": [{ "id": "m1", "name": "M One" }]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path().join("settings.json"),
+        json!({ "defaultProvider": "custom-ws", "defaultModel": "m1" }).to_string(),
+    )
+    .unwrap();
+    let cat = ModelCatalog::builtin();
+    let providers = load_providers(ws.path(), &cat);
+    let custom = providers.get("custom-ws").unwrap();
+    assert!(!custom.has_auth, "whitespace apiKey must not count as auth");
+    assert!(custom.api_key.is_empty());
+    let server = RpcServer::new_in_dir_with_cwd(
+        ws.path().to_path_buf(),
+        ws.path().to_path_buf(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+    assert!(server.state_json()["model"].is_null());
+    assert!(server.current_model_json().is_null());
+
+    // M1b: provider A connected, active switched to provider B without a
+    // key — the chip and slash surfaces must go neutral again.
+    let ab = TempConfigGuard::new("neutral_label_active_unconnected");
+    std::fs::write(
+        ab.path().join("models.json"),
+        json!({
+            "providers": {
+                "oopbot-local": {
+                    "baseUrl": "http://127.0.0.1:11434/v1",
+                    "api": "openai-completions",
+                    "models": [{ "id": "llama3.2", "name": "Llama 3.2" }]
+                },
+                "custom-b": {
+                    "baseUrl": "https://example.invalid/v1",
+                    "api": "openai-completions",
+                    "models": [{ "id": "m-b", "name": "M B" }]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let server = RpcServer::new_in_dir_with_cwd(
+        ab.path().to_path_buf(),
+        ab.path().to_path_buf(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(server.state_json()["model"]["id"], "llama3.2");
+    let reply = server
+        .runtime
+        .handle_slash_command("/model custom-b/m-b")
+        .await
+        .unwrap();
+    assert!(
+        reply.contains("belum ada key"),
+        "switching to a keyless provider must say so, got: {}",
+        reply
+    );
+    assert!(server.state_json()["model"].is_null());
+    assert!(server.current_model_json().is_null());
+    let reply = server.runtime.handle_slash_command("/model").await.unwrap();
+    assert!(
+        reply.contains("Belum ada model terhubung"),
+        "expected neutral /model, got: {}",
+        reply
+    );
+    let reply = server
+        .runtime
+        .handle_slash_command("/models")
+        .await
+        .unwrap();
+    assert!(
+        !reply.contains("(aktif)"),
+        "no model may be marked active without credentials, got: {}",
+        reply
+    );
+}
+
+#[tokio::test]
+async fn slash_surfaces_claim_no_model_without_credentials() {
+    // M2: empty config — /model, /models, /provider stay neutral.
+    let bare = TempConfigGuard::new("neutral_label_slash_bare");
+    let server = RpcServer::new_in_dir_with_cwd(
+        bare.path().to_path_buf(),
+        bare.path().to_path_buf(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+    let reply = server.runtime.handle_slash_command("/model").await.unwrap();
+    assert!(
+        reply.contains("Belum ada model terhubung"),
+        "expected neutral /model, got: {}",
+        reply
+    );
+    assert!(!reply.contains("Model aktif saat ini"));
+    let reply = server
+        .runtime
+        .handle_slash_command("/models")
+        .await
+        .unwrap();
+    assert!(
+        !reply.contains("(aktif)"),
+        "no active mark without credentials, got: {}",
+        reply
+    );
+    let reply = server
+        .runtime
+        .handle_slash_command("/provider")
+        .await
+        .unwrap();
+    assert!(
+        !reply.contains("(aktif)"),
+        "no active provider mark without credentials, got: {}",
+        reply
+    );
+}

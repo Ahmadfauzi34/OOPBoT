@@ -1118,7 +1118,7 @@ impl RpcRuntime {
                 m.auto_compaction_enabled,
                 m.auto_retry_enabled,
                 m.steering_queue.len() + m.follow_up_queue.len(),
-                if Self::has_connected_provider(&m) {
+                if Self::active_provider_has_auth(&m) {
                     model_info.to_oopbot_json(Some(&m.active_provider))
                 } else {
                     Value::Null

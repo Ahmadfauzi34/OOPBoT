@@ -261,7 +261,12 @@ pub(crate) fn read_user_env_map() -> HashMap<String, String> {
         }
         if let Some((k, v)) = trimmed.split_once('=') {
             let key = k.trim().to_string();
-            let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
+            let val = v
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .trim()
+                .to_string();
             if !val.is_empty() {
                 map.insert(key, val);
             }
