@@ -69,15 +69,20 @@ jobs:
       - name: Build release (binary + cdylib .so)
         run: cargo build --release --locked --target "$TARGET"
 
-      - name: Kemas binary & shared library (.so)
+      # The APK is arm64-only, so only the aarch64 .so is packaged; x86_64
+      # ships the engine binary alone (emulator/Instabox debug runs the
+      # arm64 APK by translation against the native x86_64 Termux engine).
+      - name: Kemas binary (& shared library .so untuk aarch64)
         run: |
           mkdir -p dist
           cp "target/$TARGET/release/$BIN_NAME" "dist/$BIN_NAME-$TARGET"
-          cp "target/$TARGET/release/$SO_NAME" "dist/lib$BIN_NAME-$TARGET.so"
           cd dist
           sha256sum "$BIN_NAME-$TARGET" > "$BIN_NAME-$TARGET.sha256"
-          sha256sum "lib$BIN_NAME-$TARGET.so" > "lib$BIN_NAME-$TARGET.so.sha256"
-          file "$BIN_NAME-$TARGET" "lib$BIN_NAME-$TARGET.so" || true
+          if [ "$TARGET" = "aarch64-linux-android" ]; then
+            cp "../target/$TARGET/release/$SO_NAME" "lib$BIN_NAME-$TARGET.so"
+            sha256sum "lib$BIN_NAME-$TARGET.so" > "lib$BIN_NAME-$TARGET.so.sha256"
+          fi
+          file "$BIN_NAME-$TARGET" lib$BIN_NAME-$TARGET.so 2>/dev/null || file "$BIN_NAME-$TARGET" || true
           ls -lh
 
       - uses: actions/upload-artifact@v4
@@ -95,7 +100,7 @@ jobs:
           pattern: oopbot-*-linux-android
           path: dist
           merge-multiple: true
-      - name: Publikasikan Binary & .so kedua arsitektur ke GitHub Release
+      - name: Publikasikan binary kedua arsitektur & .so aarch64 ke GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -120,18 +125,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download compiled Rust liboopbot.so (both architectures)
+      - name: Download compiled Rust liboopbot.so (aarch64)
         uses: actions/download-artifact@v4
         with:
-          pattern: oopbot-*-linux-android
+          name: oopbot-aarch64-linux-android
           path: rust-dist
-          merge-multiple: true
 
-      - name: Bundle liboopbot.so into Android jniLibs (universal APK)
+      - name: Bundle liboopbot.so into Android jniLibs (arm64-v8a only)
         run: |
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/x86_64
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
           cp "rust-dist/lib$BIN_NAME-aarch64-linux-android.so" android/app/src/main/jniLibs/arm64-v8a/liboopbot.so
-          cp "rust-dist/lib$BIN_NAME-x86_64-linux-android.so" android/app/src/main/jniLibs/x86_64/liboopbot.so
           ls -lh android/app/src/main/jniLibs/*/liboopbot.so
 
       - uses: pnpm/action-setup@v6
@@ -181,7 +184,7 @@ jobs:
           gradle :app:assembleRelease -Poopbot.versionName="$VER" -Poopbot.versionCode="$VER_CODE" --no-daemon --stacktrace
           mkdir -p ../apk-dist
           # A dispatch on a branch names the APK after the branch; slashes would invent directories.
-          APK_NAME="oopbot-${GITHUB_REF_NAME//\//-}"
+          APK_NAME="oopbot-${GITHUB_REF_NAME//\//-}-arm64"
           UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*-unsigned.apk" -o -name "*.apk" | head -n 1)
           echo "Found unsigned release APK: $UNSIGNED_APK"
           test -n "$UNSIGNED_APK"
@@ -190,7 +193,9 @@ jobs:
             cp app/build/outputs/mapping/release/mapping.txt "../apk-dist/$APK_NAME-mapping.txt"
           fi
           unzip -l "../apk-dist/$APK_NAME.apk" | grep -q "lib/arm64-v8a/liboopbot.so"
-          unzip -l "../apk-dist/$APK_NAME.apk" | grep -q "lib/x86_64/liboopbot.so"
+          if unzip -l "../apk-dist/$APK_NAME.apk" | grep -q "lib/x86_64/"; then
+            echo "APK must be arm64-only but carries lib/x86_64"; exit 1
+          fi
           cd ../apk-dist
           sha256sum "$APK_NAME.apk" > "$APK_NAME.apk.sha256"
           ls -lh

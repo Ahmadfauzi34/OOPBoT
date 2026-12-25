@@ -1,6 +1,8 @@
 //! Satu tabel arsitektur: "mesin ini arsitekturnya apa, asetnya yang mana"
 //! dijawab di sini, bukan asumsi tersebar. Baris Linux adalah data pondasi
 //! host server kelak (belum dibangun); menambahnya tidak mengubah bentuk.
+//! APK hanya membawa arm64-v8a; baris x86_64 untuk binary engine Termux
+//! yang dijalankan native oleh emulator.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Arch {
