@@ -76,7 +76,7 @@ class HostFailureTest {
       val prefixBin = Files.createDirectories(prefix.resolve("bin"))
       val secondaryBinDir = Files.createDirectories(home.resolve(".local/share/${TermuxBuild.NAME}/bin"))
       val sysBin = Files.createDirectories(root.resolve("sysbin"))
-      for (tool in listOf("bash", "mkdir", "chmod", "mv", "cp", "rm")) {
+      for (tool in listOf("bash", "mkdir", "chmod", "mv", "cp", "rm", "uname", "od", "tr")) {
         symlinkTool(tool, sysBin)
       }
 
