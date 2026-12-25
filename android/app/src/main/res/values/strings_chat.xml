@@ -29,7 +29,7 @@
     <string name="chat_hide_details">Hide details</string>
     <string name="chat_restart">Restart</string>
     <string name="chat_empty">Message OOPBoT to start</string>
-    <string name="chat_no_model">No model available</string>
+    <string name="chat_no_model_connect">No model connected. Connect a provider in Settings to choose a model.</string>
     <string name="chat_sign_in">Sign in</string>
     <string name="chat_scroll_to_bottom">Scroll to bottom</string>
     <string name="chat_image">Attached image</string>
@@ -101,7 +101,8 @@
     <string name="chat_attach_photos">Photos</string>
     <string name="chat_attach_files">Files</string>
     <string name="chat_images_text_only">Text-only model</string>
-    <string name="chat_paste_images_text_only">This model reads only text, so the image wasn\'t attached</string>
+    <string name="chat_paste_images_text_only">This model reads only text, so the image was not attached</string>
+    <string name="chat_paste_images_no_model">No model is connected yet, so the image was not attached</string>
     <string name="chat_remove_attachment">Remove attachment</string>
     <string name="chat_image_failed">Couldn\'t read that image</string>
     <string name="chat_file_failed">Couldn\'t read that file</string>

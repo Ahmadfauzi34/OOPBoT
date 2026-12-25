@@ -201,7 +201,7 @@ private fun UpdateExtensionsRow(update: EngineExtensionUpdate, snackbar: Snackba
   val outcome by update.outcome.collectAsStateWithLifecycle()
   var confirming by rememberSaveable { mutableStateOf(false) }
   val updated = stringResource(R.string.settings_update_extensions_done)
-  val failed = stringResource(R.string.provider_failed)
+  val failed = stringResource(R.string.settings_update_extensions_failed)
   LaunchedEffect(outcome) {
     val ended = outcome ?: return@LaunchedEffect
     val message = when (ended) {

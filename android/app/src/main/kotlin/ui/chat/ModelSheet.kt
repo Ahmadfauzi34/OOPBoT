@@ -85,7 +85,8 @@ internal fun ModelSheet(
   val refreshError by accounts.refreshError.collectAsStateWithLifecycle()
   LaunchedEffect(controller) { models = controller.query { availableModels() }.orEmpty() }
   LaunchedEffect(accounts) { accounts.refresh() }
-  // The engine's RPC lists every model with credentials; settings.json `enabledModels` picks the ones shown.
+  // The engine's RPC lists only models of providers with credentials (empty until one connects); settings.json
+  // `enabledModels` picks the ones shown.
   // External ACP engines manage their own catalog and don't wait on the engine account scope.
   val scoped = remember(models, status, refreshError) {
     filterScopedModels(models, status?.scope, status != null || refreshError != null)
@@ -221,6 +222,13 @@ internal fun buildModelGroups(models: List<JSONObject>, query: String): List<Mod
     }
 }
 
+/**
+ * The empty sheet's words: no offered models at all means none is connected yet, so it says to connect one in
+ * Settings instead of naming a catalog provider; models offered but none matching is a search/scope miss.
+ */
+internal fun modelSheetEmptyTextRes(modelsEmpty: Boolean): Int =
+  if (modelsEmpty) R.string.chat_no_model_connect else R.string.chat_model_search_empty
+
 /** Models matching [query], grouped by provider under a muted label; the current model is checked. */
 @Composable
 private fun ModelList(
@@ -236,7 +244,7 @@ private fun ModelList(
   }
   val groups = remember(models, query) { buildModelGroups(models, query) }
   if (groups.isEmpty()) {
-    val empty = if (models.isEmpty()) R.string.chat_no_model else R.string.chat_model_search_empty
+    val empty = modelSheetEmptyTextRes(models.isEmpty())
     SheetRow(label = stringResource(empty), labelColor = oopbotColors.foregroundMuted)
     return
   }

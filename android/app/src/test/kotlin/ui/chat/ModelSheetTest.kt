@@ -90,6 +90,25 @@ class ModelSheetTest {
   }
 
   @Test
+  fun `no model connected is not a text-only model`() {
+    assertEquals(ImageAttachState.NoModel, imageAttachState(null))
+    assertEquals(
+      ImageAttachState.TextOnly,
+      imageAttachState(model("google", "text").put("input", org.json.JSONArray().put("text"))),
+    )
+    assertEquals(
+      ImageAttachState.Accepts,
+      imageAttachState(model("google", "vision").put("input", org.json.JSONArray().put("text").put("image"))),
+    )
+  }
+
+  @Test
+  fun `empty sheet says connect a provider only when no models are offered`() {
+    assertEquals(app.oopbot.R.string.chat_no_model_connect, modelSheetEmptyTextRes(modelsEmpty = true))
+    assertEquals(app.oopbot.R.string.chat_model_search_empty, modelSheetEmptyTextRes(modelsEmpty = false))
+  }
+
+  @Test
   fun `acp models bypass engine enabledModels scope even before account status loads`() {
     val acpModels = listOf(
       model("acp:antigravity", "gemini-4-neon-high", "Gemini 4 Neon (High)").put("api", "acp"),

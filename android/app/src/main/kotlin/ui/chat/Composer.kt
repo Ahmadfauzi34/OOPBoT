@@ -163,7 +163,7 @@ internal fun Composer(
           AttachmentTray(controller.attachments, onRemove = { controller.attachments.remove(it) })
         }
         // Weighted, so the tray and toolbar are measured first and long drafts scroll instead of pushing them off.
-        ComposerField(controller, acceptsImages(model), onRan = hideKeyboard, Modifier.weight(1f, fill = false))
+        ComposerField(controller, imageAttachState(model), onRan = hideKeyboard, Modifier.weight(1f, fill = false))
         Spacer(modifier = Modifier.height(OopbotTokens.Spacing.s8))
         ComposerToolbar(
           controller = controller,
@@ -335,7 +335,12 @@ private fun BoxScope.RemoveBadge(onRemove: () -> Unit) {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ComposerField(controller: ChatController, acceptsImages: Boolean, onRan: () -> Unit, modifier: Modifier) {
+private fun ComposerField(
+  controller: ChatController,
+  imageState: ImageAttachState,
+  onRan: () -> Unit,
+  modifier: Modifier,
+) {
   val colors = oopbotColors
   val style = LocalTextStyle.current.merge(
     TextStyle(color = colors.foreground, fontSize = OopbotTokens.FontSize.content),
@@ -351,7 +356,7 @@ private fun ComposerField(controller: ChatController, acceptsImages: Boolean, on
       .heightIn(min = 30.dp)
       .onFocusChanged { controller.composerFocused = it.isFocused }
       .onPreviewKeyEvent { controller.slash.onKey(it, onRan) }
-      .contentReceiver { content -> receiveImages(controller, content, acceptsImages) },
+      .contentReceiver { content -> receiveImages(controller, content, imageState) },
     inputTransformation = enterPicks,
     textStyle = style,
     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -368,14 +373,14 @@ private fun ComposerField(controller: ChatController, acceptsImages: Boolean, on
 }
 
 /**
- * Takes the images in [content] into the attachments and leaves the rest, such as text, to the field. A model that
- * reads only text gets no images, which a snackbar explains.
+ * Takes the images in [content] into the attachments and leaves the rest, such as text, to the field. Without a
+ * connected model, or with one that reads only text, no images attach, which a snackbar explains as it is.
  */
 @OptIn(ExperimentalFoundationApi::class)
 private fun receiveImages(
   controller: ChatController,
   content: TransferableContent,
-  acceptsImages: Boolean,
+  imageState: ImageAttachState,
 ): TransferableContent? {
   if (!content.hasMediaType(MediaType.Image)) return content
   val uris = ArrayList<Uri>()
@@ -386,7 +391,8 @@ private fun receiveImages(
   }
   when {
     uris.isEmpty() -> Unit
-    acceptsImages -> controller.addImages(uris, grant = content)
+    imageState == ImageAttachState.Accepts -> controller.addImages(uris, grant = content)
+    imageState == ImageAttachState.NoModel -> controller.show(R.string.chat_paste_images_no_model)
     else -> controller.show(R.string.chat_paste_images_text_only)
   }
   return rest
@@ -413,13 +419,17 @@ private fun AttachButton(controller: ChatController, model: JSONObject?) {
     modifier = Modifier.size(TOOL_SIZE),
   )
   if (!sheetOpen) return
-  val acceptsImages = acceptsImages(model)
+  val imageState = imageAttachState(model)
   OopbotSheet(onDismissRequest = { sheetOpen = false }) { dismiss ->
     SheetRow(
       label = stringResource(R.string.chat_attach_photos),
       icon = R.drawable.ic_lucide_image,
-      value = if (acceptsImages) null else stringResource(R.string.chat_images_text_only),
-      enabled = acceptsImages,
+      value = when (imageState) {
+        ImageAttachState.Accepts -> null
+        ImageAttachState.NoModel -> stringResource(R.string.chat_no_model_chip)
+        ImageAttachState.TextOnly -> stringResource(R.string.chat_images_text_only)
+      },
+      enabled = imageState == ImageAttachState.Accepts,
       onClick = {
         dismiss { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
       },

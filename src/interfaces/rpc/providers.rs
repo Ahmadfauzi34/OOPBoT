@@ -117,17 +117,16 @@ impl RpcRuntime {
         Self::model_info_from_state(&m).to_oopbot_json(Some(&m.active_provider))
     }
 
+    /// Models the picker may offer: only providers carrying credentials
+    /// (or a keyless local endpoint). Without any, the list is empty and
+    /// the sheet says to connect one — the catalog is a reference for
+    /// settings, never a claim that its models are usable.
     pub(super) fn available_models_json(&self) -> Vec<Value> {
-        let (providers, active_provider, catalog_list) = {
+        let providers = {
             let m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
-            (
-                m.providers.clone(),
-                m.active_provider.clone(),
-                m.catalog.list().to_vec(),
-            )
+            m.providers.clone()
         };
         let mut all_models: Vec<ModelInfo> = Vec::new();
-        let any_authenticated = providers.values().any(|ep| ep.has_auth);
 
         let mut provider_ids: Vec<String> = providers.keys().cloned().collect();
         provider_ids.sort_by(|a, b| {
@@ -140,23 +139,12 @@ impl RpcRuntime {
             let Some(ep) = providers.get(&pid) else {
                 continue;
             };
-            if any_authenticated && !ep.has_auth && pid != active_provider {
-                continue;
-            }
-            if !any_authenticated && pid != "google" && pid != active_provider {
+            if !ep.has_auth {
                 continue;
             }
             for model in &ep.models {
                 let mut item = model.clone();
                 item.provider = pid.clone();
-                all_models.push(item);
-            }
-        }
-
-        if all_models.is_empty() {
-            for model in catalog_list {
-                let mut item = model;
-                item.provider = "google".to_string();
                 all_models.push(item);
             }
         }

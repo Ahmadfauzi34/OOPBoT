@@ -78,6 +78,7 @@
     <string name="settings_update_extensions_text">Updates every package installed in its settings to the latest version, except packages pinned to a version. Chats can\'t start until the update finishes. Afterwards, idle chats reload with the new versions, and working chats pick them up when they next start.</string>
     <string name="settings_update_extensions_confirm">Update</string>
     <string name="settings_update_extensions_done">Extensions updated</string>
+    <string name="settings_update_extensions_failed">The extension update did not finish, and no reason came back. The Termux helper may not be running or the connection to it may have dropped, or a package download may have failed. Open Termux, check the connection, then try again.</string>
     <string name="settings_config_folder">Config folder</string>
     <string name="settings_config_folder_unknown">Known once Termux connects</string>
 
@@ -250,7 +251,8 @@
     <string name="provider_error_bad_url_hint">Enter the full base URL, starting with https://, such as https://api.example.com/v1.</string>
     <string name="provider_error_bad_response">Not an OpenAI-compatible API</string>
     <string name="provider_error_bad_response_hint">The server answered, but not with a list of models. Check that the base URL points at the API rather than a website.</string>
-    <string name="provider_error_unknown">OOPBoT couldn\'t run the check</string>
+    <string name="provider_error_unknown">OOPBoT could not run the check</string>
+    <string name="provider_error_unknown_hint">No specific reason came back. The Termux helper may not be running or the connection to it may have dropped, the credentials may be empty or rejected, or the network may be unreachable. Open Termux, check the key and connection, then try again.</string>
     <string name="provider_check_needed">Check the connection to add models.</string>
     <string name="provider_models">Models</string>
     <string name="provider_add_models">Add models</string>
@@ -327,5 +329,5 @@
     <string name="provider_remove_title">Remove %1$s?</string>
     <string name="provider_remove_text">OOPBoT forgets this provider, its models and its API key.</string>
     <string name="provider_cancel">Cancel</string>
-    <string name="provider_failed">The Termux helper failed.</string>
+    <string name="provider_failed">This did not go through, and no reason came back. The Termux helper may not be running or the connection to it may have dropped; for a provider check the credentials may be empty or rejected, or the network may be unreachable. Open Termux, check the key and connection, then try again.</string>
 </resources>
