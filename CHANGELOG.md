@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.39] - 2026-12-25
+
 ### Added
 - **x86_64 Android support:** the engine now also builds for `x86_64-linux-android` (emulators and x86_64 devices, where the arm64 engine was refused by the Termux linker), and the APK is universal (`arm64-v8a` + `x86_64`, renamed from `oopbot-<tag>-arm64.apk` to `oopbot-<tag>.apk`). Architecture is one table (`common::arch` in the engine, mirrored in the app) instead of scattered assumptions — the same table a future Linux host server row joins. Setup picks the engine asset from Termux's own `uname -m` (never the app's ABI, which translation can make differ), an unknown architecture refuses honestly before any download, and a downloaded engine whose ELF machine bytes do not match the device is refused before it runs. The aarch64 asset name and the arm64 setup path are unchanged.
 
