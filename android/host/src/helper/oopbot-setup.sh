@@ -75,6 +75,29 @@ fi
 command -v curl >/dev/null 2>&1 || fail "curl is missing after installation."
 command -v node >/dev/null 2>&1 || fail "Node.js is missing after installation."
 
+# Library dependencies are declared by name, never by a global upgrade: a tool can be present yet fail to link
+# after a partial Termux upgrade (aria2c against a missing libssl, node against stale libc++ symbols, as the
+# x86_64 emulator proved). Presence is not proof, so each tool is run; only a broken link installs the named
+# library packages (openssl, libc++) plus that tool's own package, then the link is verified again.
+library_pkgs=(openssl libc++)
+tool_links() { # $1 = probe command; succeeds only if the binary actually loads and runs
+  "$@" >/dev/null 2>&1
+}
+broken_pkgs=()
+tool_links curl --version || broken_pkgs+=(curl)
+tool_links node --version || broken_pkgs+=(nodejs)
+if [ "${#broken_pkgs[@]}" -gt 0 ]; then
+  say "Repairing broken tool libraries (${library_pkgs[*]} ${broken_pkgs[*]})..."
+  if [ "$updated" != true ]; then
+    pkg update || fail "Couldn't refresh Termux packages to repair tool libraries. Paste the command again."
+    updated=true
+  fi
+  pkg install -y "${library_pkgs[@]}" "${broken_pkgs[@]}" ||
+    fail "Couldn't install library dependencies (${library_pkgs[*]}). Paste the command again."
+  tool_links curl --version || fail "curl still cannot run after installing ${library_pkgs[*]}."
+  tool_links node --version || fail "Node.js still cannot run after installing ${library_pkgs[*]}."
+fi
+
 extra_net_pkgs=()
 for spec in aria2:aria2c wget:wget jq:jq dnsutils:dig netcat-openbsd:nc openssh:ssh git:git ripgrep:rg; do
   pkg_name=${spec%:*}
@@ -85,12 +108,26 @@ if [ "${#extra_net_pkgs[@]}" -gt 0 ]; then
   say "Installing CLI tools (${extra_net_pkgs[*]})..."
   if [ "$updated" != true ]; then
     pkg update >/dev/null 2>&1 || true
+    updated=true
   fi
   if ! pkg install -y "${extra_net_pkgs[@]}"; then
     for pkg_name in "${extra_net_pkgs[@]}"; do
       pkg install -y "$pkg_name" || say "Optional package $pkg_name skipped."
     done
   fi
+fi
+
+# The optional tools get the same link proof: aria2c is the downloader, so a present-but-unlinkable aria2c must
+# trigger the named library repair instead of silently degrading every download to curl.
+if command -v aria2c >/dev/null 2>&1 && ! tool_links aria2c --version; then
+  say "Repairing aria2 libraries (${library_pkgs[*]} aria2)..."
+  if [ "$updated" != true ]; then
+    pkg update >/dev/null 2>&1 || true
+    updated=true
+  fi
+  pkg install -y "${library_pkgs[@]}" aria2 ||
+    say "Optional package aria2 skipped (libraries ${library_pkgs[*]} could not install)."
+  tool_links aria2c --version || say "aria2c still cannot run; downloads will use curl."
 fi
 
 # The engine asset follows Termux's own architecture (uname -m), never the app's ABI: under translation they differ.

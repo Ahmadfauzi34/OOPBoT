@@ -27,6 +27,10 @@ internal object TermuxSetup {
     "git",
     "ripgrep",
   )
+
+  // Library dependencies declared by name, never a global upgrade: a present tool can still fail to link after a
+  // partial Termux upgrade (aria2c vs missing libssl, node vs stale libc++ symbols on the x86_64 emulator).
+  internal val LIBRARY_PACKAGES = listOf("openssl", "libc++")
   private val INTERNET_TOOL_SPECS = listOf(
     "aria2:aria2c",
     "wget:wget",
@@ -72,6 +76,11 @@ internal object TermuxSetup {
         "{ { [ \"${'$'}u\" = 1 ] || { dpkg --configure -a || true; pkg update || true; }; } && " +
         "{ pkg install -y ${'$'}m || for p in ${'$'}m; do " +
         "pkg install -y \"${'$'}p\" || true; done; }; }; } && " +
+        "{ { curl --version >/dev/null 2>&1 && { ! command -v aria2c >/dev/null 2>&1 || " +
+        "aria2c --version >/dev/null 2>&1; }; } || " +
+        "{ { [ \"${'$'}u\" = 1 ] || pkg update || true; } && " +
+        "pkg install -y ${LIBRARY_PACKAGES.joinToString(" ")} curl aria2; }; } && " +
+        "curl --version >/dev/null 2>&1 && " +
         "{ { command -v oopbot >/dev/null 2>&1 && case \"${'$'}(oopbot --version 2>/dev/null)\" in " +
         "\"oopbot $version\"|\"oopbot $version \"*) true;; *) false;; esac; } || " +
         "{ mkdir -p \"${'$'}PREFIX/bin\" && t=\"${'$'}PREFIX/bin/oopbot.tmp\" && t_name=\"${'$'}{t##*/}\" && " +
