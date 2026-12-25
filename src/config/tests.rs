@@ -13,6 +13,14 @@ fn lookup_by_index_and_id() {
 }
 
 #[test]
+fn builtin_catalog_plants_no_default_provider_or_model() {
+    let catalog = builtin_catalog_json();
+    assert!(catalog["defaultProvider"].is_null());
+    assert!(catalog["defaultModel"].is_null());
+    assert!(!catalog["providers"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn builtin_providers_cover_all_six_reference_providers() {
     let providers = builtin_providers();
     let ids: Vec<&str> = providers.iter().map(|p| p.id.as_str()).collect();

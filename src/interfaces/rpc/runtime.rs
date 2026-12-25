@@ -1118,7 +1118,11 @@ impl RpcRuntime {
                 m.auto_compaction_enabled,
                 m.auto_retry_enabled,
                 m.steering_queue.len() + m.follow_up_queue.len(),
-                model_info.to_oopbot_json(Some(&m.active_provider)),
+                if Self::has_connected_provider(&m) {
+                    model_info.to_oopbot_json(Some(&m.active_provider))
+                } else {
+                    Value::Null
+                },
             )
         };
         let message_count = self

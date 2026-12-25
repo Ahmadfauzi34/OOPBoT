@@ -167,6 +167,49 @@ fn reg005_available_models_empty_scope_and_no_local_duplicate() {
 }
 
 
+#[test]
+fn no_credentials_state_claims_no_model_connected_provider_unchanged() {
+    // No credentials anywhere: state must not claim the catalog default.
+    let bare = TempConfigGuard::new("neutral_label_bare");
+    let server = RpcServer::new_in_dir_with_cwd(
+        bare.path().to_path_buf(),
+        bare.path().to_path_buf(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+    assert!(server.state_json()["model"].is_null());
+    assert!(server.current_model_json().is_null());
+
+    // A connected (keyless local) provider keeps reporting its model.
+    let connected = TempConfigGuard::new("neutral_label_connected");
+    std::fs::write(
+        connected.path().join("models.json"),
+        json!({
+            "providers": {
+                "oopbot-local": {
+                    "baseUrl": "http://127.0.0.1:11434/v1",
+                    "api": "openai-completions",
+                    "models": [{ "id": "llama3.2", "name": "Llama 3.2" }]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let server = RpcServer::new_in_dir_with_cwd(
+        connected.path().to_path_buf(),
+        connected.path().to_path_buf(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(server.state_json()["model"]["id"], "llama3.2");
+    assert_eq!(server.current_model_json()["id"], "llama3.2");
+}
+
 #[tokio::test]
 async fn reg_err_transient_llm_error_covers_network_and_529_without_matching_4xx() {
     for transient in [

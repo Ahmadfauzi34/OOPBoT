@@ -98,8 +98,18 @@ impl RpcRuntime {
     }
 
 
+    /// True once any provider carries credentials (or is a keyless local
+    /// endpoint). Before that no model is connected, whatever the catalog
+    /// default says, and surfaces must not claim one.
+    pub(super) fn has_connected_provider(m: &RpcMutableState) -> bool {
+        m.providers.values().any(|ep| ep.has_auth)
+    }
+
     pub(super) fn current_model_json(&self) -> Value {
         let m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
+        if !Self::has_connected_provider(&m) {
+            return Value::Null;
+        }
         Self::model_info_from_state(&m).to_oopbot_json(Some(&m.active_provider))
     }
 

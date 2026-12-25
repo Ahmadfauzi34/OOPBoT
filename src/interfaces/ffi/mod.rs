@@ -70,14 +70,11 @@ pub(super) fn create_handle(
     default_model: String,
     auto_approve: bool,
 ) -> *mut OopbotHandle {
-    if api_key.trim().is_empty() {
+    // No planted default model: the caller names the model its key is for.
+    if api_key.trim().is_empty() || default_model.trim().is_empty() {
         return std::ptr::null_mut();
     }
-    let model = if default_model.trim().is_empty() {
-        "gemini-3.5-flash-lite".to_string()
-    } else {
-        default_model
-    };
+    let model = default_model;
 
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

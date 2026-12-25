@@ -21,7 +21,7 @@ internal object OopbotBridge {
 
   /**
    * Returns the authoritative built-in provider & model reference catalog from Rust (`src/models.rs`)
-   * as a JSON string (`{ version, defaultProvider, defaultModel, providers: [...] }`).
+   * as a JSON string (`{ version, defaultProvider, defaultModel, providers: [...] }`, defaults null until a provider is connected).
    */
   @JvmStatic
   external fun referenceCatalog(): String

@@ -56,6 +56,10 @@ fn ffi_models_thinking_and_tabs_roundtrip() {
 fn reg_err_ffi_null_and_invalid_inputs_return_safe_errors() {
     unsafe {
         assert!(oopbot_engine_new(std::ptr::null(), std::ptr::null(), false).is_null());
+        // A key without a named model plants no Gemini default.
+        let key = CString::new("test-key").unwrap();
+        let empty = CString::new("").unwrap();
+        assert!(oopbot_engine_new(key.as_ptr(), empty.as_ptr(), false).is_null());
         oopbot_engine_free(std::ptr::null_mut());
         oopbot_string_free(std::ptr::null_mut());
 
