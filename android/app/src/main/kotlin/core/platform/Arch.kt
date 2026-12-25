@@ -3,7 +3,8 @@ package app.oopbot.core.platform
 /**
  * One architecture table, mirrored from the engine's `common::arch`: which machine this is and which release asset
  * belongs to it is answered here, not by assumptions scattered through setup. The Linux rows are foundation data for a
- * future remote host server; they are not built yet, and adding them later must not change this shape.
+ * future remote host server; they are not built yet, and adding them later must not change this shape. The APK
+ * itself ships arm64-v8a only; the x86_64 row exists for the Termux engine binary an emulator runs natively.
  */
 internal enum class Arch(
   val unameNames: List<String>,

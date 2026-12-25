@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **APK back to arm64-only:** the universal APK of 0.5.39 carried a second `liboopbot.so` (x86_64) with no real need, so `abiFilters` and `jniLibs` are `arm64-v8a` only again, the APK name returns to `oopbot-<tag>-arm64.apk`, and releases no longer publish `liboopbot-x86_64-linux-android.so`. What x86_64 actually needs stays: the `oopbot-x86_64-linux-android` engine binary, setup's `uname -m` asset selection, and the one architecture table — an x86_64 emulator (Instabox debug) runs the arm64 APK by translation against the native x86_64 Termux engine, which is where the cross-architecture work matters.
+
 ## [0.5.39] - 2026-12-25
 
 ### Added
