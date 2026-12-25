@@ -69,9 +69,14 @@ internal enum class Arch(
         "(supported: aarch64, x86_64)\"; false;; esac"
     }
 
-    /** Shell fragment refusing a downloaded file whose ELF machine bytes are not the selected row's, before any exec. */
+    /**
+     * Shell fragment refusing a downloaded ELF whose machine bytes are not the selected row's, before any exec. A
+     * non-ELF file is left to the version check that follows.
+     */
     fun shellCheckElf(fileVar: String): String =
-      "e=\"\$(od -An -tu1 -j 18 -N 2 \"\$$fileVar\" 2>/dev/null | tr -d \" \")\" && { [ \"\$e\" = \"\$elf\" ] || " +
+      "m=\"\$(od -An -tu1 -N 4 \"\$$fileVar\" 2>/dev/null | tr -d \" \")\" && " +
+        "e=\"\$(od -An -tu1 -j 18 -N 2 \"\$$fileVar\" 2>/dev/null | tr -d \" \")\" && " +
+        "{ [ \"\$m\" != 127697670 ] || [ \"\$e\" = \"\$elf\" ] || " +
         "{ echo \"Downloaded OOPBoT engine is for the wrong architecture (ELF \$e, need \$elf for \$a)\"; false; }; }"
   }
 }

@@ -145,8 +145,9 @@ if [ "$need_oopbot" = true ]; then
   fi
   [ "$downloaded" = true ] || fail "Couldn't download OOPBoT engine. Check your internet connection, then paste the command again."
   chmod 755 "$tmp_bin" || { rm -f "$tmp_bin"; fail "Couldn't mark oopbot executable."; }
+  elf_magic=$(od -An -tu1 -N 4 "$tmp_bin" 2>/dev/null | tr -d ' ')
   elf_found=$(od -An -tu1 -j 18 -N 2 "$tmp_bin" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//')
-  if [ "$elf_found" != "$elf" ]; then
+  if [ "$elf_magic" = "127697670" ] && [ "$elf_found" != "$elf" ]; then
     rm -f "$tmp_bin"
     fail "Downloaded OOPBoT engine is for the wrong architecture (ELF $elf_found, need $elf for $(uname -m))."
   fi

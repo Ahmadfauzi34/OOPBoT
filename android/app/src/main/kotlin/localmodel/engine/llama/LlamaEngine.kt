@@ -93,8 +93,8 @@ internal class LlamaEngine : InferenceEngine {
    * say the same, but a release build's process isn't dumpable, so the kernel makes that file root's.
    */
   private fun cpuSupported(): Boolean {
-    val arch = Arch.currentProcess() ?: return false
-    if (!arch.llamaAvailable) return false
+    val arch = Arch.currentProcess()
+    if (arch == null || !arch.llamaAvailable) return false
     if (arch != Arch.Aarch64Android) return true
     val cores = try {
       File("/proc/cpuinfo").readLines().filter { it.startsWith("Features") }
