@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import app.oopbot.core.platform.AppEntry
+import app.oopbot.core.platform.Arch
 import app.oopbot.core.platform.TermuxBuild
 
 /**
@@ -16,7 +17,6 @@ import app.oopbot.core.platform.TermuxBuild
 internal object TermuxSetup {
   const val DEFAULT_OOPBOT_VERSION = "0.5.38"
   private const val RELEASE_BASE = "https://github.com/Ahmadfauzi34/OOPBoT/releases"
-  private const val RELEASE_ASSET = "oopbot-aarch64-linux-android"
   internal val INTERNET_PACKAGES = listOf(
     "aria2",
     "wget",
@@ -50,8 +50,10 @@ internal object TermuxSetup {
    */
   fun fdroidCommand(packageName: String, expectedVersion: String = DEFAULT_OOPBOT_VERSION): String {
     val version = sanitizeVersion(expectedVersion)
-    val tagUrl = "$RELEASE_BASE/download/v$version/$RELEASE_ASSET"
-    val latestUrl = "$RELEASE_BASE/latest/download/$RELEASE_ASSET"
+    // The asset is chosen inside Termux from its own uname -m (Arch table): the app's ABI can differ under
+    // translation, as the x86_64 emulator with the arm64 APK proved.
+    val tagUrl = "$RELEASE_BASE/download/v$version/\$asset"
+    val latestUrl = "$RELEASE_BASE/latest/download/\$asset"
     val rootBin = "${'$'}HOME/.local/share/${TermuxBuild.NAME}/bin/oopbot"
     val netSpecs = INTERNET_TOOL_SPECS.joinToString(" ")
     val ariaArgs = "-x 8 -s 8 -k 1M --connect-timeout=15 --timeout=60 --max-tries=2 " +
@@ -63,7 +65,7 @@ internal object TermuxSetup {
     val curlTag = "rm -f \"${'$'}t\" \"${'$'}t.aria2\" && curl -fsSL -m 120 \"$tagUrl\" -o \"${'$'}t\""
     val curlLatest = "rm -f \"${'$'}t\" \"${'$'}t.aria2\" && curl -fsSL -m 120 \"$latestUrl\" -o \"${'$'}t\""
     return inBash(
-      "u=0 && { command -v curl >/dev/null 2>&1 || " +
+      Arch.shellSelectAsset() + " && u=0 && { command -v curl >/dev/null 2>&1 || " +
         "{ dpkg --configure -a; pkg update && u=1 && pkg install -y curl; }; } && " +
         "m=\"\" && for p in $netSpecs; do command -v \"${'$'}{p#*:}\" >/dev/null 2>&1 || " +
         "m=\"${'$'}m ${'$'}{p%:*}\"; done && { [ -z \"${'$'}m\" ] || " +
@@ -76,7 +78,7 @@ internal object TermuxSetup {
         "rm -f \"${'$'}t\" \"${'$'}t.aria2\" && " +
         "{ { $ariaTag; } || { $curlTag; } || " +
         "{ rm -f \"${'$'}t\" \"${'$'}t.aria2\" && $ariaLatest; } || { $curlLatest; }; } && " +
-        "chmod 755 \"${'$'}t\" && " +
+        "chmod 755 \"${'$'}t\" && " + Arch.shellCheckElf("t") + " && " +
         "case \"${'$'}(\"${'$'}t\" --version 2>/dev/null)\" in " +
         "\"oopbot $version\"|\"oopbot $version \"*) true;; *) false;; esac && " +
         "mv -f \"${'$'}t\" \"${'$'}PREFIX/bin/oopbot\" || " +

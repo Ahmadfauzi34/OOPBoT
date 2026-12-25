@@ -14,7 +14,9 @@ class TermuxSetupTest {
   fun fdroidCommandChecksExactExpectedVersionAndRunsInAnyShell() {
     val cmd = TermuxSetup.fdroidCommand("app.oopbot.debug", "0.5.9")
     assertTrue(cmd.contains("\"oopbot 0.5.9\""))
-    assertTrue(cmd.contains("/releases/download/v0.5.9/oopbot-aarch64-linux-android"))
+    assertTrue(cmd.contains("/releases/download/v0.5.9/\$asset"))
+    assertTrue(cmd.contains("uname -m"))
+    assertTrue(cmd.contains("oopbot-x86_64-linux-android"))
     assertRunsInAnyShell(cmd)
   }
 

@@ -93,6 +93,13 @@ if [ "${#extra_net_pkgs[@]}" -gt 0 ]; then
   fi
 fi
 
+# The engine asset follows Termux's own architecture (uname -m), never the app's ABI: under translation they differ.
+case "$(uname -m)" in
+  aarch64|arm64) asset="oopbot-aarch64-linux-android"; elf="183 0" ;;
+  x86_64|amd64) asset="oopbot-x86_64-linux-android"; elf="62 0" ;;
+  *) fail "OOPBoT does not support architecture $(uname -m) (supported: aarch64, x86_64)." ;;
+esac
+
 download_release_binary() {
   local url=$1 dest=$2
   rm -f "$dest" "${dest}.aria2"
@@ -128,16 +135,21 @@ if [ "$need_oopbot" = true ]; then
   downloaded=false
   if [ -n "$expected_ver" ]; then
     download_release_binary \
-      "https://github.com/Ahmadfauzi34/OOPBoT/releases/download/v${expected_ver}/oopbot-aarch64-linux-android" \
+      "https://github.com/Ahmadfauzi34/OOPBoT/releases/download/v${expected_ver}/$asset" \
       "$tmp_bin" && downloaded=true || rm -f "$tmp_bin" "${tmp_bin}.aria2"
   fi
   if [ "$downloaded" != true ]; then
     download_release_binary \
-      "https://github.com/Ahmadfauzi34/OOPBoT/releases/latest/download/oopbot-aarch64-linux-android" \
+      "https://github.com/Ahmadfauzi34/OOPBoT/releases/latest/download/$asset" \
       "$tmp_bin" && downloaded=true || rm -f "$tmp_bin" "${tmp_bin}.aria2"
   fi
   [ "$downloaded" = true ] || fail "Couldn't download OOPBoT engine. Check your internet connection, then paste the command again."
   chmod 755 "$tmp_bin" || { rm -f "$tmp_bin"; fail "Couldn't mark oopbot executable."; }
+  elf_found=$(od -An -tu1 -j 18 -N 2 "$tmp_bin" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//')
+  if [ "$elf_found" != "$elf" ]; then
+    rm -f "$tmp_bin"
+    fail "Downloaded OOPBoT engine is for the wrong architecture (ELF $elf_found, need $elf for $(uname -m))."
+  fi
   bin_ver=$("$tmp_bin" --version 2>/dev/null | awk 'NR==1 && $1=="oopbot" {print $2}')
   [ -n "$bin_ver" ] || { rm -f "$tmp_bin"; fail "Downloaded OOPBoT binary couldn't run."; }
   if [ -n "$expected_ver" ] && [ "$bin_ver" != "$expected_ver" ]; then

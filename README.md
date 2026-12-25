@@ -1,17 +1,17 @@
 # OOPBoT — Hybrid Rust Agent Harness + Android App (Termux Rust Host & ACP Bridge)
 
 **OOPBoT** adalah *agent harness* hybrid berbasis Rust yang menggabungkan:
-1. **Binary CLI, RPC & Termux Host Native (`oopbot`)** untuk Termux (`aarch64-linux-android`) tanpa runtime Node.js.
+1. **Binary CLI, RPC & Termux Host Native (`oopbot`)** untuk Termux (`aarch64-linux-android` + `x86_64-linux-android`) tanpa runtime Node.js.
 2. **Aplikasi Android Kotlin/Jetpack Compose (`android/`)** yang terhubung langsung ke host Rust di Termux melalui `oopbot host` + protokol JSONL `--mode rpc`.
 3. **External ACP Engine Bridge (`src/interfaces/acp/`)** untuk menjalankan agen CLI eksternal berbasis **Agent Client Protocol (ACP JSON-RPC 2.0 stdio)** seperti **Antigravity CLI (`agy acp`)** di dalam UI OOPBoT yang sama.
-4. **Shared Library C-ABI & JNI (`liboopbot.so`)** yang dibundel di dalam APK (`jniLibs/arm64-v8a/liboopbot.so`).
+4. **Shared Library C-ABI & JNI (`liboopbot.so`)** yang dibundel di dalam APK universal (`jniLibs/arm64-v8a/` + `jniLibs/x86_64/`).
 
 > **Status: eksperimental.** Ini proyek yang sangat kecil — desain sistem yang sedang dieksperimenkan menuju goal agen persisten, bukan produk yang stabil. Perubahan mendadak dan breaking bisa terjadi kapan saja, dan format/layout (termasuk isi `~/.oopbot/`) belum stabil; jangan anggap kompatibilitas antarversi terjamin.
 
 Setiap rilis di GitHub Actions (`.github/workflows/build-termux.yml`) otomatis mempublikasikan:
-1. **`oopbot-aarch64-linux-android`** — Binary tunggal CLI, JSONL RPC, ACP bridge, dan Termux TCP host (`+.sha256`).
-2. **`liboopbot-aarch64-linux-android.so`** — Shared library (`cdylib`) C-ABI / JNI (`+.sha256`).
-3. **`oopbot-<tag>-arm64.apk`** — APK Android signed R8 release (`+.sha256` + `mapping.txt`).
+1. **`oopbot-aarch64-linux-android`** + **`oopbot-x86_64-linux-android`** — Binary tunggal CLI, JSONL RPC, ACP bridge, dan Termux TCP host per arsitektur (`+.sha256` masing-masing).
+2. **`liboopbot-<target>.so`** — Shared library (`cdylib`) C-ABI / JNI per arsitektur (`+.sha256`).
+3. **`oopbot-<tag>.apk`** — APK Android universal (arm64-v8a + x86_64) signed R8 release (`+.sha256` + `mapping.txt`).
 
 ---
 

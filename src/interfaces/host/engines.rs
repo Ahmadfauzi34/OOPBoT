@@ -23,9 +23,18 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const ANTIGRAVITY_STANDALONE_ASSET: &str = "antigravity-termux-standalone.tar.gz";
 
-/// Cek apakah Termux glibc dynamic loader tersedia di `$PREFIX/glibc/lib/ld-linux-aarch64.so.1`.
+/// Cek apakah Termux glibc dynamic loader arsitektur ini tersedia di
+/// `$PREFIX/glibc/lib/<loader dari tabel arch>`.
 pub(super) fn is_termux_glibc_ready(prefix: &Path) -> bool {
-    prefix.join("glibc/lib/ld-linux-aarch64.so.1").is_file()
+    // Di Android loader harus milik arsitektur sendiri; di luar Android
+    // (tes/host dev) loader Android mana pun membuktikan glibc terpasang.
+    let current = crate::common::arch::Arch::current();
+    crate::common::arch::ARCH_TABLE
+        .iter()
+        .filter(|r| r.jni_abi.is_some())
+        .filter(|r| current.map(|a| a.row().jni_abi.is_none() || r.arch == a).unwrap_or(true))
+        .filter_map(|r| r.glibc_loader)
+        .any(|loader| prefix.join("glibc/lib").join(loader).is_file())
 }
 
 /// Pastikan env minimal Termux (`PREFIX`, `TERMUX_VERSION`) tersedia saat menjalankan binary
@@ -88,11 +97,14 @@ pub(super) fn missing_termux_engine_prereqs(
             pkgs.push("ca-certificates");
         }
     }
-    if spec.requires_arm_lse_or_qemu
-        && !prefix.join("bin/qemu-aarch64").is_file()
-        && cpuinfo_lacks_lse_atomics()
-    {
-        pkgs.push("qemu-user-aarch64");
+    if spec.requires_arm_lse_or_qemu && cpuinfo_lacks_lse_atomics() {
+        if let Some(row) = crate::common::arch::Arch::current().map(|a| a.row()) {
+            if let (Some(bin), Some(pkg)) = (row.qemu_bin, row.qemu_package) {
+                if !prefix.join("bin").join(bin).is_file() {
+                    pkgs.push(pkg);
+                }
+            }
+        }
     }
     pkgs
 }
