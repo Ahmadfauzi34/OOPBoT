@@ -98,8 +98,22 @@ impl RpcRuntime {
     }
 
 
+    /// True only when the *active* provider carries credentials (or is a
+    /// keyless local endpoint). Another provider being connected does not
+    /// make the active model usable, and before that surfaces must not
+    /// claim a model, whatever the catalog default says.
+    pub(super) fn active_provider_has_auth(m: &RpcMutableState) -> bool {
+        m.providers
+            .get(&m.active_provider)
+            .map(|ep| ep.has_auth)
+            .unwrap_or(false)
+    }
+
     pub(super) fn current_model_json(&self) -> Value {
         let m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
+        if !Self::active_provider_has_auth(&m) {
+            return Value::Null;
+        }
         Self::model_info_from_state(&m).to_oopbot_json(Some(&m.active_provider))
     }
 
@@ -336,7 +350,7 @@ pub(super) fn load_providers(config_dir: &Path, catalog: &ModelCatalog) -> HashM
                 .or_else(|| existing.as_ref().map(|p| p.name.clone()))
                 .unwrap_or_else(|| id.clone());
 
-            let raw_model_key = pval["apiKey"].as_str().unwrap_or("");
+            let raw_model_key = pval["apiKey"].as_str().unwrap_or("").trim();
             let is_keyless_local = raw_model_key == "no-api-key"
                 || id == "oopbot-local"
                 || base_url.contains("127.0.0.1")
@@ -401,8 +415,14 @@ pub(super) fn load_providers(config_dir: &Path, catalog: &ModelCatalog) -> HashM
     let get_env_or_file = |key: &str| -> Option<String> {
         std::env::var(key)
             .ok()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| env_map.get(key).cloned())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                env_map
+                    .get(key)
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+            })
     };
 
     if let Some(key) = get_env_or_file("OPENROUTER_API_KEY") {

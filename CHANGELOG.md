@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **No model is claimed before one is connected:** a fresh install showed "Gemini 3.5 Flash Lite" in the model chip before any API key was entered, because the catalog default leaked onto the surface. Until a provider carries credentials the engine now reports no model and the chip reads **No model connected**; the reference catalog plants no default provider/model, and the FFI engine constructor requires the caller to name its model instead of silently defaulting to Gemini. Once a provider is connected, the chosen/default model shows exactly as before.
+
 ## [0.5.40] - 2026-12-26
 
 ### Changed

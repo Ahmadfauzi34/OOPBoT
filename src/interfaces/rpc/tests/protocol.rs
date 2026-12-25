@@ -477,7 +477,9 @@ fn reg_err_poisoned_mutex_recovers_instead_of_panicking() {
     assert!(server.runtime.ui_state.is_poisoned());
 
     let state = server.runtime.state_json();
-    assert!(state["model"].is_object());
+    assert!(state["sessionId"].is_string());
+    // No credentials in this fixture: no model is claimed.
+    assert!(state["model"].is_null());
 }
 
 

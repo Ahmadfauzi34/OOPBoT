@@ -9,7 +9,8 @@ fn ffi_models_thinking_and_tabs_roundtrip() {
         let cat_str = CStr::from_ptr(cat_ptr).to_str().unwrap().to_owned();
         oopbot_string_free(cat_ptr);
         let cat_v: Value = serde_json::from_str(&cat_str).unwrap();
-        assert_eq!(cat_v["defaultProvider"], "google");
+        assert!(cat_v["defaultProvider"].is_null());
+        assert!(cat_v["defaultModel"].is_null());
         assert!(cat_v["providers"].as_array().unwrap().len() >= 6);
 
         let key = CString::new("dummy_key").unwrap();
@@ -56,6 +57,10 @@ fn ffi_models_thinking_and_tabs_roundtrip() {
 fn reg_err_ffi_null_and_invalid_inputs_return_safe_errors() {
     unsafe {
         assert!(oopbot_engine_new(std::ptr::null(), std::ptr::null(), false).is_null());
+        // A key without a named model plants no Gemini default.
+        let key = CString::new("test-key").unwrap();
+        let empty = CString::new("").unwrap();
+        assert!(oopbot_engine_new(key.as_ptr(), empty.as_ptr(), false).is_null());
         oopbot_engine_free(std::ptr::null_mut());
         oopbot_string_free(std::ptr::null_mut());
 

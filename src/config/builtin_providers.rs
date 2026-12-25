@@ -366,8 +366,10 @@ pub fn builtin_catalog_json() -> Value {
         .collect();
     json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "defaultProvider": "google",
-        "defaultModel": "gemini-3.5-flash-lite",
+        // No planted default: until the user connects a provider and picks
+        // a model, the reference catalog claims neither.
+        "defaultProvider": null,
+        "defaultModel": null,
         "providers": providers,
     })
 }
