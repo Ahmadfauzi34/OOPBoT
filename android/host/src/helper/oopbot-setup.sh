@@ -75,6 +75,33 @@ fi
 command -v curl >/dev/null 2>&1 || fail "curl is missing after installation."
 command -v node >/dev/null 2>&1 || fail "Node.js is missing after installation."
 
+# Library dependencies are declared by name, never by a global upgrade: a tool can be present yet fail to link
+# after a partial Termux upgrade (aria2c against a missing libssl, node against stale libc++ symbols, as the
+# x86_64 emulator proved). Presence is not proof, so each tool is run; only a broken link installs the named
+# library packages (openssl, libc++) plus that tool's own package, then the link is verified again.
+library_pkgs=(openssl libc++)
+tool_links() { # $1 = probe command; succeeds only if the binary actually loads and runs
+  "$@" >/dev/null 2>&1
+}
+broken_pkgs=()
+tool_links curl --version || broken_pkgs+=(curl)
+tool_links node --version || broken_pkgs+=(nodejs)
+if [ "${#broken_pkgs[@]}" -gt 0 ]; then
+  say "Repairing broken tool libraries (${library_pkgs[*]} ${broken_pkgs[*]})..."
+  if [ "$updated" != true ]; then
+    pkg update || fail "Couldn't refresh Termux packages to repair tool libraries. Paste the command again."
+    updated=true
+  fi
+  # Ahmad's decision: setup never runs a global pkg upgrade. If the named libraries are not enough, warn clearly
+  # in English with the cause and the manual choice, then continue as far as the broken tools allow.
+  pkg install -y "${library_pkgs[@]}" "${broken_pkgs[@]}" ||
+    say "WARNING: could not install library dependencies (${library_pkgs[*]})."
+  tool_links curl --version ||
+    say "WARNING: curl still cannot run. Cause: its libraries (openssl/libc++) do not match this Termux after a partial upgrade. OOPBoT will not run a global pkg upgrade for you. Manual choice: run pkg upgrade yourself in Termux, then paste this setup command again."
+  tool_links node --version ||
+    say "WARNING: Node.js still cannot run. Cause: its libraries (openssl/libc++) do not match this Termux after a partial upgrade. OOPBoT will not run a global pkg upgrade for you. Manual choice: run pkg upgrade yourself in Termux, then paste this setup command again."
+fi
+
 extra_net_pkgs=()
 for spec in aria2:aria2c wget:wget jq:jq dnsutils:dig netcat-openbsd:nc openssh:ssh git:git ripgrep:rg; do
   pkg_name=${spec%:*}
@@ -85,6 +112,7 @@ if [ "${#extra_net_pkgs[@]}" -gt 0 ]; then
   say "Installing CLI tools (${extra_net_pkgs[*]})..."
   if [ "$updated" != true ]; then
     pkg update >/dev/null 2>&1 || true
+    updated=true
   fi
   if ! pkg install -y "${extra_net_pkgs[@]}"; then
     for pkg_name in "${extra_net_pkgs[@]}"; do
@@ -92,6 +120,27 @@ if [ "${#extra_net_pkgs[@]}" -gt 0 ]; then
     done
   fi
 fi
+
+# The optional tools get the same link proof: aria2c is the downloader, so a present-but-unlinkable aria2c must
+# trigger the named library repair instead of silently degrading every download to curl.
+if command -v aria2c >/dev/null 2>&1 && ! tool_links aria2c --version; then
+  say "Repairing aria2 libraries (${library_pkgs[*]} aria2)..."
+  if [ "$updated" != true ]; then
+    pkg update >/dev/null 2>&1 || true
+    updated=true
+  fi
+  pkg install -y "${library_pkgs[@]}" aria2 ||
+    say "Optional package aria2 skipped (libraries ${library_pkgs[*]} could not install)."
+  tool_links aria2c --version ||
+    say "WARNING: aria2c still cannot run, so downloads will use curl. Cause: its libraries (openssl/libc++) do not match this Termux after a partial upgrade. OOPBoT will not run a global pkg upgrade for you. Manual choice: run pkg upgrade yourself in Termux, then paste this setup command again."
+fi
+
+# The engine asset follows Termux's own architecture (uname -m), never the app's ABI: under translation they differ.
+case "$(uname -m)" in
+  aarch64|arm64) asset="oopbot-aarch64-linux-android"; elf="183 0" ;;
+  x86_64|amd64) asset="oopbot-x86_64-linux-android"; elf="62 0" ;;
+  *) fail "OOPBoT does not support architecture $(uname -m) (supported: aarch64, x86_64)." ;;
+esac
 
 download_release_binary() {
   local url=$1 dest=$2
@@ -128,16 +177,22 @@ if [ "$need_oopbot" = true ]; then
   downloaded=false
   if [ -n "$expected_ver" ]; then
     download_release_binary \
-      "https://github.com/Ahmadfauzi34/OOPBoT/releases/download/v${expected_ver}/oopbot-aarch64-linux-android" \
+      "https://github.com/Ahmadfauzi34/OOPBoT/releases/download/v${expected_ver}/$asset" \
       "$tmp_bin" && downloaded=true || rm -f "$tmp_bin" "${tmp_bin}.aria2"
   fi
   if [ "$downloaded" != true ]; then
     download_release_binary \
-      "https://github.com/Ahmadfauzi34/OOPBoT/releases/latest/download/oopbot-aarch64-linux-android" \
+      "https://github.com/Ahmadfauzi34/OOPBoT/releases/latest/download/$asset" \
       "$tmp_bin" && downloaded=true || rm -f "$tmp_bin" "${tmp_bin}.aria2"
   fi
   [ "$downloaded" = true ] || fail "Couldn't download OOPBoT engine. Check your internet connection, then paste the command again."
   chmod 755 "$tmp_bin" || { rm -f "$tmp_bin"; fail "Couldn't mark oopbot executable."; }
+  elf_magic=$(od -An -tu1 -N 4 "$tmp_bin" 2>/dev/null | tr -d ' ')
+  elf_found=$(od -An -tu1 -j 18 -N 2 "$tmp_bin" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//')
+  if [ "$elf_magic" = "127697670" ] && [ "$elf_found" != "$elf" ]; then
+    rm -f "$tmp_bin"
+    fail "Downloaded OOPBoT engine is for the wrong architecture (ELF $elf_found, need $elf for $(uname -m))."
+  fi
   bin_ver=$("$tmp_bin" --version 2>/dev/null | awk 'NR==1 && $1=="oopbot" {print $2}')
   [ -n "$bin_ver" ] || { rm -f "$tmp_bin"; fail "Downloaded OOPBoT binary couldn't run."; }
   if [ -n "$expected_ver" ] && [ "$bin_ver" != "$expected_ver" ]; then

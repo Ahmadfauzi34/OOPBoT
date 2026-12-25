@@ -1,6 +1,7 @@
 package app.oopbot.localmodel.engine.llama
 
 import android.system.Os
+import app.oopbot.core.platform.Arch
 import app.oopbot.localmodel.engine.Backend
 import app.oopbot.localmodel.engine.EngineConfig
 import app.oopbot.localmodel.engine.EngineException
@@ -92,7 +93,9 @@ internal class LlamaEngine : InferenceEngine {
    * say the same, but a release build's process isn't dumpable, so the kernel makes that file root's.
    */
   private fun cpuSupported(): Boolean {
-    if (System.getProperty("os.arch") != "aarch64") return true
+    val arch = Arch.currentProcess()
+    if (arch == null || !arch.llamaAvailable) return false
+    if (arch != Arch.Aarch64Android) return true
     val cores = try {
       File("/proc/cpuinfo").readLines().filter { it.startsWith("Features") }
     } catch (_: IOException) {

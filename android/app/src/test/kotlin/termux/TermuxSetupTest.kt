@@ -14,7 +14,9 @@ class TermuxSetupTest {
   fun fdroidCommandChecksExactExpectedVersionAndRunsInAnyShell() {
     val cmd = TermuxSetup.fdroidCommand("app.oopbot.debug", "0.5.9")
     assertTrue(cmd.contains("\"oopbot 0.5.9\""))
-    assertTrue(cmd.contains("/releases/download/v0.5.9/oopbot-aarch64-linux-android"))
+    assertTrue(cmd.contains("/releases/download/v0.5.9/\$asset"))
+    assertTrue(cmd.contains("uname -m"))
+    assertTrue(cmd.contains("oopbot-x86_64-linux-android"))
     assertRunsInAnyShell(cmd)
   }
 
@@ -26,9 +28,16 @@ class TermuxSetupTest {
     }
     assertTrue(TermuxSetup.INTERNET_PACKAGES.contains("ripgrep"))
     assertTrue(cmd.contains("ripgrep:rg"))
-    assertFalse("Termux setup must never force global pkg upgrade", cmd.contains("pkg upgrade"))
+    assertFalse("setup must never run pkg upgrade", cmd.contains("pkg upgrade &&"))
+    assertFalse(cmd.contains("pkg upgrade;"))
+    assertTrue(cmd.contains("WARNING: curl still cannot run"))
+    assertTrue(cmd.contains("Manual choice: run pkg upgrade yourself"))
     assertTrue(cmd.contains("pkg update"))
     assertTrue(cmd.contains("pkg install -y \$m"))
+    assertTrue(TermuxSetup.LIBRARY_PACKAGES.containsAll(listOf("openssl", "libc++")))
+    assertTrue(cmd.contains("pkg install -y openssl libc++ curl aria2"))
+    assertTrue(cmd.contains("curl --version"))
+    assertTrue(cmd.contains("aria2c --version"))
     assertTrue(cmd.contains("aria2c -x 8 -s 8 -k 1M"))
     assertTrue(cmd.contains("curl -fsSL -m 120"))
     assertRunsInAnyShell(cmd)

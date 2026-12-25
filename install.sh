@@ -18,7 +18,8 @@ PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 
 case "$(uname -m)" in
   aarch64|arm64) TARGET="aarch64-linux-android" ;;
-  *) echo "❌ Arsitektur $(uname -m) belum didukung (hanya aarch64)." >&2; exit 1 ;;
+  x86_64|amd64) TARGET="x86_64-linux-android" ;;
+  *) echo "❌ Arsitektur $(uname -m) belum didukung (didukung: aarch64, x86_64)." >&2; exit 1 ;;
 esac
 
 ASSET="$BIN_NAME-$TARGET"

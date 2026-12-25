@@ -3,6 +3,7 @@ package app.oopbot.host
 import androidx.annotation.StringRes
 import app.oopbot.R
 import app.oopbot.core.platform.AppStrings
+import app.oopbot.core.platform.Arch
 import app.oopbot.core.platform.TermuxBuild
 import app.oopbot.termux.TermuxSetup
 import java.io.IOException
@@ -112,19 +113,18 @@ internal sealed class HostFailure(
 
   internal companion object {
     private const val RELEASES_BASE = "https://github.com/Ahmadfauzi34/OOPBoT/releases"
-    private const val RELEASE_ASSET = "oopbot-aarch64-linux-android"
 
     internal fun upgradeCommand(expectedVersion: String = TermuxSetup.DEFAULT_OOPBOT_VERSION): String {
       val version = TermuxSetup.sanitizeVersion(expectedVersion)
-      val tagUrl = "$RELEASES_BASE/download/v$version/$RELEASE_ASSET"
-      val latestUrl = "$RELEASES_BASE/latest/download/$RELEASE_ASSET"
+      val tagUrl = "$RELEASES_BASE/download/v$version/\$asset"
+      val latestUrl = "$RELEASES_BASE/latest/download/\$asset"
       val rootBin = "\$HOME/.local/share/${TermuxBuild.NAME}/bin/oopbot"
       val rootVer = "\$HOME/.local/share/${TermuxBuild.NAME}/bin/oopbot.version"
       return TermuxSetup.inBash(
-        "{ command -v curl >/dev/null 2>&1 || { dpkg --configure -a; pkg update && " +
+        Arch.shellSelectAsset() + " && { command -v curl >/dev/null 2>&1 || { dpkg --configure -a; pkg update && " +
           "pkg install -y curl; }; } && mkdir -p \"\$PREFIX/bin\" && t=\"\$PREFIX/bin/oopbot.\$\$.tmp\" && " +
           "{ { curl -fsSL -m 120 \"$tagUrl\" -o \"\$t\" || curl -fsSL -m 120 \"$latestUrl\" -o \"\$t\"; } && " +
-          "chmod 755 \"\$t\" && case \"\$(\"\$t\" --version 2>/dev/null)\" in " +
+          "chmod 755 \"\$t\" && " + Arch.shellCheckElf("t") + " && case \"\$(\"\$t\" --version 2>/dev/null)\" in " +
           "\"oopbot $version\"|\"oopbot $version \"*) true;; *) false;; esac && " +
           "mv -f \"\$t\" \"\$PREFIX/bin/oopbot\" || { rm -f \"\$t\"; false; }; } && " +
           "{ [ ! -e \"$rootBin\" ] || { cp -f \"\$PREFIX/bin/oopbot\" \"$rootBin.tmp\" && " +

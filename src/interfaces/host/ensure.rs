@@ -6,7 +6,14 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 
 const OOPBOT_RELEASES_BASE: &str = "https://github.com/Ahmadfauzi34/OOPBoT/releases";
-const OOPBOT_RELEASE_ASSET: &str = "oopbot-aarch64-linux-android";
+/// Aset engine untuk arsitektur biner yang sedang jalan (tabel `common::arch`);
+/// arsitektur tak dikenal jatuh ke aset aarch64 lama hanya sebagai URL —
+/// cek ELF sebelum exec menolaknya jujur, bukan crash linker.
+fn oopbot_release_asset() -> &'static str {
+    crate::common::arch::Arch::current()
+        .map(|a| a.row().engine_asset)
+        .unwrap_or("oopbot-aarch64-linux-android")
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct EnsureError {
@@ -18,11 +25,11 @@ pub(super) struct EnsureError {
 pub(super) fn oopbot_release_urls(expected_version: &str) -> Vec<String> {
     let trimmed = expected_version.trim();
     if trimmed.is_empty() {
-        vec![format!("{}/latest/download/{}", OOPBOT_RELEASES_BASE, OOPBOT_RELEASE_ASSET)]
+        vec![format!("{}/latest/download/{}", OOPBOT_RELEASES_BASE, oopbot_release_asset())]
     } else {
         vec![
-            format!("{}/download/v{}/{}", OOPBOT_RELEASES_BASE, trimmed, OOPBOT_RELEASE_ASSET),
-            format!("{}/latest/download/{}", OOPBOT_RELEASES_BASE, OOPBOT_RELEASE_ASSET),
+            format!("{}/download/v{}/{}", OOPBOT_RELEASES_BASE, trimmed, oopbot_release_asset()),
+            format!("{}/latest/download/{}", OOPBOT_RELEASES_BASE, oopbot_release_asset()),
         ]
     }
 }
@@ -54,6 +61,11 @@ pub(super) fn read_oopbot_binary_version_detail(path: &Path) -> Result<String, S
     let meta = std::fs::metadata(path).map_err(|e| format!("metadata failed: {}", e))?;
     if !meta.is_file() || meta.len() == 0 {
         return Err("binary is missing or empty".to_string());
+    }
+    if let Some(arch) = crate::common::arch::Arch::current() {
+        if let Ok(head) = std::fs::read(path) {
+            crate::common::arch::check_elf_machine(&head, arch)?;
+        }
     }
 
     // Di Linux multi-threaded (termasuk test paralel atau child spawn bersamaan),

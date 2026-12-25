@@ -18,8 +18,10 @@ class HostFailureTest {
     val failure = HostFailure.NodeTooOld("0.5.5")
     val cmd = requireNotNull(failure.command)
     assertRunsInAnyShell(cmd)
-    assertTrue(cmd.contains("/releases/download/v0.5.5/oopbot-aarch64-linux-android"))
-    assertTrue(cmd.contains("/releases/latest/download/oopbot-aarch64-linux-android"))
+    assertTrue(cmd.contains("/releases/download/v0.5.5/\$asset"))
+    assertTrue(cmd.contains("/releases/latest/download/\$asset"))
+    assertTrue(cmd.contains("uname -m"))
+    assertTrue(cmd.contains("oopbot-x86_64-linux-android"))
     assertTrue(cmd.contains("\"oopbot 0.5.5\""))
     assertTrue(cmd.contains("\$PREFIX/bin/oopbot"))
     assertTrue(failure.needsSetup)
@@ -74,7 +76,7 @@ class HostFailureTest {
       val prefixBin = Files.createDirectories(prefix.resolve("bin"))
       val secondaryBinDir = Files.createDirectories(home.resolve(".local/share/${TermuxBuild.NAME}/bin"))
       val sysBin = Files.createDirectories(root.resolve("sysbin"))
-      for (tool in listOf("bash", "mkdir", "chmod", "mv", "cp", "rm")) {
+      for (tool in listOf("bash", "mkdir", "chmod", "mv", "cp", "rm", "uname", "od", "tr")) {
         symlinkTool(tool, sysBin)
       }
 
