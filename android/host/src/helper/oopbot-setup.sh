@@ -92,10 +92,14 @@ if [ "${#broken_pkgs[@]}" -gt 0 ]; then
     pkg update || fail "Couldn't refresh Termux packages to repair tool libraries. Paste the command again."
     updated=true
   fi
+  # Ahmad's decision: setup never runs a global pkg upgrade. If the named libraries are not enough, warn clearly
+  # in English with the cause and the manual choice, then continue as far as the broken tools allow.
   pkg install -y "${library_pkgs[@]}" "${broken_pkgs[@]}" ||
-    fail "Couldn't install library dependencies (${library_pkgs[*]}). Paste the command again."
-  tool_links curl --version || fail "curl still cannot run after installing ${library_pkgs[*]}."
-  tool_links node --version || fail "Node.js still cannot run after installing ${library_pkgs[*]}."
+    say "WARNING: could not install library dependencies (${library_pkgs[*]})."
+  tool_links curl --version ||
+    say "WARNING: curl still cannot run. Cause: its libraries (openssl/libc++) do not match this Termux after a partial upgrade. OOPBoT will not run a global pkg upgrade for you. Manual choice: run pkg upgrade yourself in Termux, then paste this setup command again."
+  tool_links node --version ||
+    say "WARNING: Node.js still cannot run. Cause: its libraries (openssl/libc++) do not match this Termux after a partial upgrade. OOPBoT will not run a global pkg upgrade for you. Manual choice: run pkg upgrade yourself in Termux, then paste this setup command again."
 fi
 
 extra_net_pkgs=()
@@ -127,7 +131,8 @@ if command -v aria2c >/dev/null 2>&1 && ! tool_links aria2c --version; then
   fi
   pkg install -y "${library_pkgs[@]}" aria2 ||
     say "Optional package aria2 skipped (libraries ${library_pkgs[*]} could not install)."
-  tool_links aria2c --version || say "aria2c still cannot run; downloads will use curl."
+  tool_links aria2c --version ||
+    say "WARNING: aria2c still cannot run, so downloads will use curl. Cause: its libraries (openssl/libc++) do not match this Termux after a partial upgrade. OOPBoT will not run a global pkg upgrade for you. Manual choice: run pkg upgrade yourself in Termux, then paste this setup command again."
 fi
 
 # The engine asset follows Termux's own architecture (uname -m), never the app's ABI: under translation they differ.

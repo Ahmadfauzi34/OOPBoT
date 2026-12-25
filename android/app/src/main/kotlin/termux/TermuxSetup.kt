@@ -80,7 +80,10 @@ internal object TermuxSetup {
         "aria2c --version >/dev/null 2>&1; }; } || " +
         "{ { [ \"${'$'}u\" = 1 ] || pkg update || true; } && " +
         "pkg install -y ${LIBRARY_PACKAGES.joinToString(" ")} curl aria2; }; } && " +
-        "curl --version >/dev/null 2>&1 && " +
+        "{ curl --version >/dev/null 2>&1 || echo \"WARNING: curl still cannot run. Cause: its libraries " +
+        "(openssl/libc++) do not match this Termux after a partial upgrade. OOPBoT will not run a global " +
+        "pkg upgrade for you. Manual choice: run pkg upgrade yourself in Termux, then paste this setup " +
+        "command again.\"; } && " +
         "{ { command -v oopbot >/dev/null 2>&1 && case \"${'$'}(oopbot --version 2>/dev/null)\" in " +
         "\"oopbot $version\"|\"oopbot $version \"*) true;; *) false;; esac; } || " +
         "{ mkdir -p \"${'$'}PREFIX/bin\" && t=\"${'$'}PREFIX/bin/oopbot.tmp\" && t_name=\"${'$'}{t##*/}\" && " +

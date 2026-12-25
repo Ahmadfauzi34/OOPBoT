@@ -28,7 +28,10 @@ class TermuxSetupTest {
     }
     assertTrue(TermuxSetup.INTERNET_PACKAGES.contains("ripgrep"))
     assertTrue(cmd.contains("ripgrep:rg"))
-    assertFalse("Termux setup must never force global pkg upgrade", cmd.contains("pkg upgrade"))
+    assertFalse("setup must never run pkg upgrade", cmd.contains("pkg upgrade &&"))
+    assertFalse(cmd.contains("pkg upgrade;"))
+    assertTrue(cmd.contains("WARNING: curl still cannot run"))
+    assertTrue(cmd.contains("Manual choice: run pkg upgrade yourself"))
     assertTrue(cmd.contains("pkg update"))
     assertTrue(cmd.contains("pkg install -y \$m"))
     assertTrue(TermuxSetup.LIBRARY_PACKAGES.containsAll(listOf("openssl", "libc++")))
