@@ -60,6 +60,45 @@ pub(super) fn seed_oopbot_home(config_dir: &Path) {
             let _ = file.write_all(contents.as_bytes());
         }
     }
+    ensure_agents_standard(config_dir);
+}
+
+/// Penanda blok standar perilaku A-D (tahap 2 rumah lama).
+const STANDARD_MARKER: &str = "<!-- oopbot:standar-perilaku v1 -->";
+/// Cap konteks rumah per file; blok yang mendarat di luar cap tidak
+/// pernah terbaca agen, jadi append yang melewatinya tidak dilakukan.
+const AGENTS_CONTEXT_CAP: usize = 4_000;
+
+/// Rumah lama (seed sebelum standar A-D): append blok standar
+/// berpenanda sekali, editan user utuh di atasnya. Idempoten:
+/// penanda atau judul A-D yang sudah ada = tidak disentuh.
+/// AGENTS.md yang sudah besar sehingga bloknya jatuh di luar cap
+/// konteks 4.000 karakter TIDAK di-append — standar yang tak
+/// terbaca lebih buruk daripada dinyatakan belum terpasang;
+/// user bisa memangkas/memindah isi lalu seed berikutnya memasang.
+/// Symlink/bukan file reguler tidak diikuti.
+fn ensure_agents_standard(config_dir: &Path) {
+    let path = config_dir.join("AGENTS.md");
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return;
+    };
+    if !meta.is_file() {
+        return;
+    }
+    let Ok(existing) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    if existing.contains(STANDARD_MARKER) || existing.contains("## A. Memori") {
+        return;
+    }
+    let body = AGENTS.strip_prefix("# AGENTS.md\n").unwrap_or(AGENTS);
+    let block = format!("\n\n{body}"); // body diawali STANDARD_MARKER
+    if existing.chars().count() + block.chars().count() > AGENTS_CONTEXT_CAP {
+        return;
+    }
+    if let Ok(mut file) = OpenOptions::new().append(true).open(&path) {
+        let _ = file.write_all(block.as_bytes());
+    }
 }
 
 const README: &str = "\
@@ -90,6 +129,7 @@ OOPBoT tuntas berarti menghapus folder ini manual.
 
 const AGENTS: &str = "\
 # AGENTS.md
+<!-- oopbot:standar-perilaku v1 -->
 
 Kontrak kerja agen di rumah ini. Bekerja di `workspace/`;
 jangan mengotori home Termux; file user tidak ditimpa tanpa katanya.
@@ -274,13 +314,18 @@ mod tests {
             "{}"
         );
 
-        // Editan user + seed ulang = editan utuh, nol perubahan.
+        // Editan user + seed ulang = editan utuh di atas, blok
+        // standar tahap 2 ter-append sekali di bawahnya.
         std::fs::write(home.join("AGENTS.md"), "aturan saya").unwrap();
         seed_oopbot_home(&home);
-        assert_eq!(
-            std::fs::read_to_string(home.join("AGENTS.md")).unwrap(),
-            "aturan saya"
-        );
+        let agents = std::fs::read_to_string(home.join("AGENTS.md")).unwrap();
+        assert!(agents.starts_with("aturan saya"), "{agents}");
+        assert_eq!(agents.matches(STANDARD_MARKER).count(), 1);
+        assert!(agents.contains("## A. Memori"));
+        assert!(agents.chars().count() <= AGENTS_CONTEXT_CAP);
+        // Seed ketiga: idempoten, nol perubahan.
+        seed_oopbot_home(&home);
+        assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), agents);
         let _ = std::fs::remove_dir_all(home.parent().unwrap());
     }
 
@@ -304,6 +349,38 @@ mod tests {
         ] {
             assert!(AGENTS.contains(marker), "missing {marker}");
         }
+    }
+
+    #[test]
+    fn old_home_agents_gets_standard_appended_once_within_cap() {
+        let home = temp_home("old-agents");
+        // Seed lama pra-standar (tiga baris) + editan user.
+        let old = "# AGENTS.md\n\nBekerja di `workspace/`; aturan saya sendiri.\n";
+        std::fs::write(home.join("AGENTS.md"), old).unwrap();
+        seed_oopbot_home(&home);
+        let agents = std::fs::read_to_string(home.join("AGENTS.md")).unwrap();
+        assert!(agents.starts_with(old), "{agents}");
+        for marker in [STANDARD_MARKER, "## B. Proyek", "## D. Proaktif"] {
+            assert!(agents.contains(marker), "missing {marker}");
+        }
+        assert!(
+            agents.chars().count() <= AGENTS_CONTEXT_CAP,
+            "{}",
+            agents.chars().count()
+        );
+        seed_oopbot_home(&home);
+        assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), agents);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn oversized_agents_is_not_appended_beyond_context_cap() {
+        let home = temp_home("big-agents");
+        let big = "x".repeat(AGENTS_CONTEXT_CAP);
+        std::fs::write(home.join("AGENTS.md"), &big).unwrap();
+        seed_oopbot_home(&home);
+        assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), big);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
     }
 
     #[test]
