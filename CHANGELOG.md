@@ -4,7 +4,7 @@ All notable changes to **OOPBoT** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.43] - 2026-12-27
 
 ### Added
 - **Existing homes receive the behavior standard too:** on host start, an `AGENTS.md` seeded before the A-D standard gets the marked standard block appended once — user edits stay untouched above it, a second start changes nothing, and an `AGENTS.md` already so large that the block would fall outside the 4,000-character home-context cap is left alone rather than carrying a standard the agent never reads (trim it and the next start installs the block). Symlinked or non-regular `AGENTS.md` is not followed.
