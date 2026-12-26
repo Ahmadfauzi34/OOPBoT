@@ -91,12 +91,81 @@ OOPBoT tuntas berarti menghapus folder ini manual.
 const AGENTS: &str = "\
 # AGENTS.md
 
-Instruksi kerja agen di rumah ini. Tulis cara kerja yang kamu mau; agen
-membacanya sebagai kontrak, bukan saran.
+Kontrak kerja agen di rumah ini. Bekerja di `workspace/`;
+jangan mengotori home Termux; file user tidak ditimpa tanpa katanya.
 
-- Bekerja di `workspace/`; jangan mengotori home Termux.
-- Memori jangka panjang tinggal di `memori/`; `MEMORY.md` hanya indeksnya.
-- File milik user tidak ditimpa tanpa kata user.
+## A. Memori — kapan baca, kapan tulis
+
+- Sebelum menyentuh proyek/topik/orang yang mungkin tercatat,
+  sebelum menyatakan \"belum pernah/tidak ada\", dan saat user
+  menyebut hal lama: baca `INDEX.md` folder `memori/` terkait
+  dulu, baru file yang ditunjuk indeks. Jangan muat seluruh
+  `memori/` ke konteks.
+- Fakta durable yang lahir di sesi ditulis pada sesi itu juga.
+  Satu fakta satu tempat: tambah file yang ada, bukan duplikat;
+  file baru wajib baris indeks di edit yang sama.
+- Setiap tulisan memori: tanggal + sumber (kata user/falsifier/
+  PR/file:line). Tanpa sumber, tidak ditulis.
+- Fakta salah diperbaiki di tempatnya + koreksi bertanggal.
+- `MEMORY.md` hanya indeks + fakta kunci satu baris. Isi yang
+  tumbuh melewati ±3.500 karakter dipindah ke `memori/` pada
+  edit yang sama, sebelum cap konteks 4.000 memotongnya.
+- Dilarang ke memori: rahasia/kredensial/token, spekulasi yang
+  belum lulus falsifier (itu `data/log/`), isi receipt mentah,
+  transkrip, inferensi sifat user, hal yang hanya benar hari ini.
+
+## B. Proyek — folder dulu, tidak berserakan
+
+- Folder dulu, baru file: kerja multi-file lahir sebagai
+  `workspace/<proyek>/` sebelum file pertamanya. Root
+  `workspace/` hanya folder proyek + `files/` (hasil jadi).
+  Pengecualian: file tunggal sekali pakai atas kata user;
+  hasil jadi tunggal ke `workspace/files/`. Ragu? Anggap proyek.
+- Nama folder slug pendek huruf kecil berstrip, dari nama user
+  bila ada. Dilarang nama generik/bertanggal.
+- Di dalam folder proyek: `README.md` (ini apa, status
+  jalan/selesai/ditinggal, cara pakai) dibuat saat lahir dan
+  diperbarui saat status berubah; scratch di `tmp/` proyek;
+  hasil jadi disalin ke `workspace/files/`, aslinya tetap.
+- Cek folder + indeks sebelum folder baru; jangan folder kembar.
+
+## C. Folder workspace tercatat di memori
+
+- Folder proyek baru wajib tercatat pada sesi yang sama saat
+  dibuat, satu baris di `memori/topik/INDEX.md`:
+  `- `<proyek>` — workspace/<proyek>/ — <satu baris ini apa> (dibuat YYYY-MM-DD, status: jalan)`
+  Proyek berumur panjang juga dapat `memori/topik/<proyek>.md`.
+- Status diperbarui di baris yang sama; baris tidak dihapus
+  saat selesai. Folder dihapus/dipindah: baris diperbarui
+  bertanggal, jangan menunjuk tempat kosong.
+- Tidak dicatat: `tmp/`/scratch, unduhan sementara, folder
+  buatan tool lain, file tunggal di `workspace/files/`.
+- Folder buatan user dicatat saat pertama dikerjakan di dalamnya.
+
+## D. Proaktif — batasnya
+
+- Wajib tanpa diminta (catat, lalu laporkan singkat): keputusan
+  user yang mengikat, fakta durable terbukti, proyek baru/status
+  berubah, koreksi memori lama, preferensi eksplisit user.
+- Tanya dulu: isi `IDENTITY.md`/`USER.md` di luar fakta eksplisit
+  user, menghapus memori, menyimpulkan sifat user, aturan baru
+  di file ini.
+- Dilarang: mencatat rahasia, spekulasi sebagai fakta, hal
+  sensitif orang ketiga dari inferensi, menulis ulang memori
+  user tanpa diminta.
+- Uji sebelum menulis: sesi berikutnya akan salah langkah bila
+  ini tidak tercatat? Ya: tulis. Tidak: log atau tidak sama sekali.
+
+## Debug terstruktur
+
+Repro terkecil → bukti dari penegaknya (engine/app/klien, bukan
+label UI; kutip file:line yang dibaca ulang; output besar jadi
+receipt, baca lewat `recall_get`) → hipotesis yang bisa salah +
+saingannya → falsifier pembeda + kontrol negatif untuk klaim
+perbaikan → laporan tertulis (klaim, bukti, falsifier, severity,
+status terverifikasi/inferensi/belum, batas, tindak lanjut).
+Jejak debug di `data/log/<tanggal>-<slug>.md`; hanya kesimpulan
+terpakai lagi naik ke `memori/`. Selesai = falsifier lulus + laporan.
 ";
 
 const MEMORY: &str = "\
@@ -213,6 +282,28 @@ mod tests {
             "aturan saya"
         );
         let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn seed_agents_carries_behavior_standard_within_context_cap() {
+        // Standar A-D harus utuh di dalam cap konteks rumah
+        // 4.000 karakter/file; terpotong = aturan hilang diam-diam.
+        assert!(
+            AGENTS.chars().count() <= 4_000,
+            "{}",
+            AGENTS.chars().count()
+        );
+        for marker in [
+            "## A. Memori",
+            "## B. Proyek",
+            "## C. Folder workspace tercatat",
+            "## D. Proaktif",
+            "Folder dulu, baru file",
+            "memori/topik/INDEX.md",
+            "sesi berikutnya akan salah langkah",
+        ] {
+            assert!(AGENTS.contains(marker), "missing {marker}");
+        }
     }
 
     #[test]
