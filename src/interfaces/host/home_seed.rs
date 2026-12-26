@@ -69,7 +69,7 @@ const STANDARD_MARKER: &str = "<!-- oopbot:standar-perilaku v2 -->";
 /// wajib ter-update — cwd agen `~/.oopbot/workspace`, jadi jalur
 /// relatif membuat `ls memori` gagal dan `workspace/workspace/`
 /// bersarang. Blok v1 diganti di tempat, bukan ditumpuk.
-const STANDARD_MARKER_V1: &str = "<!-- oopbot:standar-perilaku v2 -->";
+const STANDARD_MARKER_V1: &str = "<!-- oopbot:standar-perilaku v1 -->";
 /// Baris penutup blok standar v1: batas akhir blok saat diganti,
 /// supaya editan user sesudah blok tetap utuh.
 const STANDARD_V1_TAIL: &str = "lulus + laporan.";
@@ -160,7 +160,7 @@ OOPBoT tuntas berarti menghapus folder ini manual.
 
 const AGENTS: &str = "\
 # AGENTS.md
-<!-- oopbot:standar-perilaku v1 -->
+<!-- oopbot:standar-perilaku v2 -->
 
 Kontrak kerja agen. Cwd-mu `~/.oopbot/workspace/`; jalur di
 bawah eksplisit dari rumah `~/.oopbot/`, bukan relatif cwd
@@ -366,6 +366,8 @@ mod tests {
             "{}",
             AGENTS.chars().count()
         );
+        assert!(AGENTS.contains(STANDARD_MARKER));
+        assert!(!AGENTS.contains(STANDARD_MARKER_V1));
         for marker in [
             "## A. Memori",
             "## B. Proyek",
