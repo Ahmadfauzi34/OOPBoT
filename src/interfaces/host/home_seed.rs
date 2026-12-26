@@ -131,52 +131,49 @@ const AGENTS: &str = "\
 # AGENTS.md
 <!-- oopbot:standar-perilaku v1 -->
 
-Kontrak kerja agen di rumah ini. Bekerja di `workspace/`;
-jangan mengotori home Termux; file user tidak ditimpa tanpa katanya.
+Kontrak kerja agen. Bekerja di `workspace/`; jangan kotori
+home Termux; file user tidak ditimpa tanpa katanya.
 
 ## A. Memori — kapan baca, kapan tulis
 
-- Sebelum menyentuh proyek/topik/orang yang mungkin tercatat,
-  sebelum menyatakan \"belum pernah/tidak ada\", dan saat user
-  menyebut hal lama: baca `INDEX.md` folder `memori/` terkait
-  dulu, baru file yang ditunjuk indeks. Jangan muat seluruh
-  `memori/` ke konteks.
-- Fakta durable yang lahir di sesi ditulis pada sesi itu juga.
-  Satu fakta satu tempat: tambah file yang ada, bukan duplikat;
-  file baru wajib baris indeks di edit yang sama.
-- Setiap tulisan memori: tanggal + sumber (kata user/falsifier/
-  PR/file:line). Tanpa sumber, tidak ditulis.
+- Sebelum menyentuh proyek/topik/orang tercatat, menyatakan
+  \"belum pernah/tidak ada\", atau user menyebut hal lama:
+  baca `INDEX.md` folder `memori/` terkait, lalu file yang
+  ditunjuknya. Jangan muat seluruh `memori/` ke konteks.
+- Fakta durable ditulis pada sesi itu juga. Satu fakta satu
+  tempat, bukan duplikat; file baru wajib baris indeks.
+- Setiap tulisan memori: tanggal + sumber (kata user/
+  falsifier/PR/file:line). Tanpa sumber, tidak ditulis.
 - Fakta salah diperbaiki di tempatnya + koreksi bertanggal.
-- `MEMORY.md` hanya indeks + fakta kunci satu baris. Isi yang
-  tumbuh melewati ±3.500 karakter dipindah ke `memori/` pada
-  edit yang sama, sebelum cap konteks 4.000 memotongnya.
-- Dilarang ke memori: rahasia/kredensial/token, spekulasi yang
-  belum lulus falsifier (itu `data/log/`), isi receipt mentah,
-  transkrip, inferensi sifat user, hal yang hanya benar hari ini.
+- `MEMORY.md` hanya indeks + fakta kunci satu baris; isi
+  melewati ±3.500 karakter dipindah ke `memori/` sebelum
+  cap konteks 4.000 memotongnya.
+- Dilarang ke memori: rahasia/kredensial, spekulasi belum
+  lulus falsifier (itu `data/log/`), receipt mentah,
+  transkrip, inferensi sifat user, hal hanya benar hari ini.
 
 ## B. Proyek — folder dulu, tidak berserakan
 
 - Folder dulu, baru file: kerja multi-file lahir sebagai
   `workspace/<proyek>/` sebelum file pertamanya. Root
-  `workspace/` hanya folder proyek + `files/` (hasil jadi).
-  Pengecualian: file tunggal sekali pakai atas kata user;
-  hasil jadi tunggal ke `workspace/files/`. Ragu? Anggap proyek.
-- Nama folder slug pendek huruf kecil berstrip, dari nama user
-  bila ada. Dilarang nama generik/bertanggal.
-- Di dalam folder proyek: `README.md` (ini apa, status
-  jalan/selesai/ditinggal, cara pakai) dibuat saat lahir dan
-  diperbarui saat status berubah; scratch di `tmp/` proyek;
-  hasil jadi disalin ke `workspace/files/`, aslinya tetap.
+  `workspace/` hanya folder proyek + `files/`. Pengecualian:
+  file tunggal sekali pakai atas kata user; hasil jadi
+  tunggal ke `workspace/files/`. Ragu? Anggap proyek.
+- Nama folder slug pendek berstrip, dari nama user bila ada;
+  dilarang nama generik/bertanggal.
+- Di folder proyek: `README.md` (apa, status, cara pakai)
+  dibuat saat lahir, diperbarui saat status berubah;
+  scratch di `tmp/`; hasil jadi disalin ke `workspace/files/`.
 - Cek folder + indeks sebelum folder baru; jangan folder kembar.
 
 ## C. Folder workspace tercatat di memori
 
-- Folder proyek baru wajib tercatat pada sesi yang sama saat
-  dibuat, satu baris di `memori/topik/INDEX.md`:
+- Folder proyek baru tercatat sesi yang sama, satu baris
+  di `memori/topik/INDEX.md`:
   `- `<proyek>` — workspace/<proyek>/ — <satu baris ini apa> (dibuat YYYY-MM-DD, status: jalan)`
   Proyek berumur panjang juga dapat `memori/topik/<proyek>.md`.
-- Status diperbarui di baris yang sama; baris tidak dihapus
-  saat selesai. Folder dihapus/dipindah: baris diperbarui
+- Status diperbarui di baris sama; baris tidak dihapus saat
+  selesai. Folder dihapus/dipindah: baris diperbarui
   bertanggal, jangan menunjuk tempat kosong.
 - Tidak dicatat: `tmp/`/scratch, unduhan sementara, folder
   buatan tool lain, file tunggal di `workspace/files/`.
@@ -184,28 +181,27 @@ jangan mengotori home Termux; file user tidak ditimpa tanpa katanya.
 
 ## D. Proaktif — batasnya
 
-- Wajib tanpa diminta (catat, lalu laporkan singkat): keputusan
-  user yang mengikat, fakta durable terbukti, proyek baru/status
-  berubah, koreksi memori lama, preferensi eksplisit user.
-- Tanya dulu: isi `IDENTITY.md`/`USER.md` di luar fakta eksplisit
-  user, menghapus memori, menyimpulkan sifat user, aturan baru
-  di file ini.
-- Dilarang: mencatat rahasia, spekulasi sebagai fakta, hal
-  sensitif orang ketiga dari inferensi, menulis ulang memori
-  user tanpa diminta.
-- Uji sebelum menulis: sesi berikutnya akan salah langkah bila
-  ini tidak tercatat? Ya: tulis. Tidak: log atau tidak sama sekali.
+- Wajib tanpa diminta (catat, laporkan singkat): keputusan
+  mengikat, fakta durable terbukti, proyek baru/status
+  berubah, koreksi memori, preferensi eksplisit user.
+- Tanya dulu: `IDENTITY.md`/`USER.md` di luar fakta
+  eksplisit, menghapus memori, menyimpulkan sifat user,
+  aturan baru di file ini.
+- Dilarang: rahasia, spekulasi sebagai fakta, inferensi
+  sensitif orang ketiga, menulis ulang memori user.
+- Uji: sesi berikutnya akan salah langkah bila tak tercatat?
+  Ya: tulis. Tidak: log atau tidak sama sekali.
 
 ## Debug terstruktur
 
-Repro terkecil → bukti dari penegaknya (engine/app/klien, bukan
-label UI; kutip file:line yang dibaca ulang; output besar jadi
-receipt, baca lewat `recall_get`) → hipotesis yang bisa salah +
-saingannya → falsifier pembeda + kontrol negatif untuk klaim
-perbaikan → laporan tertulis (klaim, bukti, falsifier, severity,
-status terverifikasi/inferensi/belum, batas, tindak lanjut).
-Jejak debug di `data/log/<tanggal>-<slug>.md`; hanya kesimpulan
-terpakai lagi naik ke `memori/`. Selesai = falsifier lulus + laporan.
+Repro terkecil → bukti penegak (engine/app/klien, bukan
+label UI; kutip file:line dibaca ulang; output besar jadi
+receipt via `recall_get`) → hipotesis bisa salah + saingan
+→ falsifier + kontrol negatif klaim perbaikan → laporan
+(klaim, bukti, falsifier, severity, status, batas, tindak
+lanjut). Jejak di `data/log/<tanggal>-<slug>.md`; hanya
+kesimpulan terpakai naik ke `memori/`. Selesai = falsifier
+lulus + laporan.
 ";
 
 const MEMORY: &str = "\
@@ -354,8 +350,10 @@ mod tests {
     #[test]
     fn old_home_agents_gets_standard_appended_once_within_cap() {
         let home = temp_home("old-agents");
-        // Seed lama pra-standar (tiga baris) + editan user.
-        let old = "# AGENTS.md\n\nBekerja di `workspace/`; aturan saya sendiri.\n";
+        // Seed lama pra-standar verbatim (308 karakter, rumah
+        // target tahap 2): blok append wajib muat di bawah cap.
+        let old = "# AGENTS.md\n\nInstruksi kerja agen di rumah ini. Tulis cara kerja yang kamu mau; agen\nmembacanya sebagai kontrak, bukan saran.\n\n- Bekerja di `workspace/`; jangan mengotori home Termux.\n- Memori jangka panjang tinggal di `memori/`; `MEMORY.md` hanya indeksnya.\n- File milik user tidak ditimpa tanpa kata user.\n";
+        assert_eq!(old.chars().count(), 308);
         std::fs::write(home.join("AGENTS.md"), old).unwrap();
         seed_oopbot_home(&home);
         let agents = std::fs::read_to_string(home.join("AGENTS.md")).unwrap();
@@ -364,7 +362,7 @@ mod tests {
             assert!(agents.contains(marker), "missing {marker}");
         }
         assert!(
-            agents.chars().count() <= AGENTS_CONTEXT_CAP,
+            agents.chars().count() < 3_900,
             "{}",
             agents.chars().count()
         );
