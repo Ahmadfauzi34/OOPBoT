@@ -4,6 +4,11 @@ All notable changes to **OOPBoT** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Behavior standard paths are explicit (`~/.oopbot/…`), and v1 homes upgrade in place:** the standard spoke in home-relative paths (`memori/topik/INDEX.md`, `workspace/<project>/`) while the agent's cwd is `~/.oopbot/workspace`, so on device `ls memori` failed and projects nested into `workspace/workspace/`. The seeded standard (marker v2) now names every path from the home root and forbids the nesting; a home already carrying the v1 block has that block replaced in place by v2 — user edits outside the block stay verbatim, a second start changes nothing, and a result that would cross the 4,000-character home-context cap is not written.
+
 ## [0.5.43] - 2026-12-27
 
 ### Added
