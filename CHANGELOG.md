@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Behavior standard in the seeded home `AGENTS.md`:** a fresh home now seeds the agent's working standard, not just three lines — when to read/write memory (index first, durable facts written the same session with date + source, secrets and unproven speculation never), projects born as `workspace/<project>/` folders before their first file instead of littering the workspace root, every project folder recorded the same session as one line in `memori/topik/INDEX.md` (scratch and one-off files not recorded), and the bounds of memory proactivity (record binding decisions and proven facts unprompted; identity/profile changes, memory deletion, and inferred traits ask first), plus the structured debug loop (repro, evidence from the enforcer, falsifiable hypothesis, falsifier with negative control, written report). The seed stays within the 4,000-character home-context cap, pinned by a test; existing homes are untouched (create-if-absent as before) — bringing the standard to an already-seeded home is a later stage.
+
 ## [0.5.42] - 2026-12-26
 
 ### Fixed
