@@ -518,13 +518,20 @@ impl RpcRuntime {
                     } else {
                         None
                     };
+                    // Baris guard masuk errorMessage — permukaan yang
+                    // dirender Android (ErrorCause.Request) — bukan hanya
+                    // field `guard` yang tidak dibaca siapa pun.
+                    let error_message = match &guard {
+                        Some(g) => format!("{err_str}\n{g}"),
+                        None => err_str.clone(),
+                    };
                     let mut err_msg = json!({
                         "role": "assistant",
                         "content": [],
                         "stopReason": "error",
                         "errorClass": class.label(),
                         "attempts": attempt,
-                        "errorMessage": err_str,
+                        "errorMessage": error_message,
                         "timestamp": started_ms,
                         "durationMs": epoch_ms().saturating_sub(started_ms),
                     });

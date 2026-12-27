@@ -291,5 +291,6 @@ pub fn parse_openai_responses_turn(res_json: &Value) -> ModelTurn {
         thought_signatures,
         function_calls,
         usage,
+        guard_notice: None,
     }
 }

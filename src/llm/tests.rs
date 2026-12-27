@@ -651,7 +651,9 @@ fn sanitize_pairs_all_invariants_with_honest_marker() {
     ];
     let decls = vec![json!({"name":"read_file"})];
     let before = contents.clone();
-    let out = super::sanitize::sanitize_tool_pairs(&contents, &decls);
+    let (out, guard) = super::sanitize::sanitize_tool_pairs(&contents, &decls);
+    let guard = guard.expect("baris guard untuk timeline");
+    assert!(guard.starts_with("guard: sanitize buang="), "{guard}");
     assert_eq!(contents, before, "riwayat tersimpan tidak disentuh");
     let s = serde_json::to_string(&out).unwrap();
     assert!(s.contains("sanitasi:"), "penanda jujur terlihat: {s}");

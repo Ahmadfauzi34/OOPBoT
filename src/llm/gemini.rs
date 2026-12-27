@@ -324,5 +324,6 @@ pub fn parse_model_turn(res_json: &Value) -> Result<ModelTurn, BoxError> {
         thought_signatures,
         function_calls,
         usage,
+        guard_notice: None,
     })
 }

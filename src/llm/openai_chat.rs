@@ -234,6 +234,7 @@ impl LlmClient {
             thought_signatures,
             function_calls,
             usage,
+            guard_notice: None,
         })
     }
 }

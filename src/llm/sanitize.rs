@@ -39,7 +39,12 @@ fn part_response(part: &Value) -> Option<(Option<String>, String)> {
 
 /// Rapikan pasangan functionCall/functionResponse dalam `contents` (format
 /// internal) terhadap tool yang terdeklarasi saat ini.
-pub(super) fn sanitize_tool_pairs(contents: &[Value], declarations: &[Value]) -> Vec<Value> {
+/// Kembalikan salinan tersanitasi + baris guard bila ada yang dibuang,
+/// supaya pemanggil menampilkannya di timeline (bukan hanya file log).
+pub(super) fn sanitize_tool_pairs(
+    contents: &[Value],
+    declarations: &[Value],
+) -> (Vec<Value>, Option<String>) {
     let declared: HashSet<&str> = declarations
         .iter()
         .filter_map(|d| d.get("name").and_then(Value::as_str))
@@ -108,7 +113,7 @@ pub(super) fn sanitize_tool_pairs(contents: &[Value], declarations: &[Value]) ->
         .collect();
 
     let dropped_total: usize = dropped.values().map(Vec::len).sum();
-    if dropped_total > 0 {
+    let guard = if dropped_total > 0 {
         let mut sebab: Vec<&str> = Vec::new();
         for whys in dropped.values() {
             for w in whys {
@@ -117,11 +122,12 @@ pub(super) fn sanitize_tool_pairs(contents: &[Value], declarations: &[Value]) ->
                 }
             }
         }
-        crate::common::guard_receipt::record(crate::common::guard_receipt::sanitize_line(
-            dropped_total,
-            &sebab.join(","),
-        ));
-    }
+        Some(crate::common::guard_receipt::record(
+            crate::common::guard_receipt::sanitize_line(dropped_total, &sebab.join(",")),
+        ))
+    } else {
+        None
+    };
     let mut out: Vec<Value> = Vec::new();
     for (ci, content) in contents.iter().enumerate() {
         let Some(parts) = content.get("parts").and_then(Value::as_array) else {
@@ -171,5 +177,5 @@ pub(super) fn sanitize_tool_pairs(contents: &[Value], declarations: &[Value]) ->
         c["parts"] = json!(new_parts);
         out.push(c);
     }
-    out
+    (out, guard)
 }

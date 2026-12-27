@@ -62,6 +62,8 @@ pub struct ModelTurn {
     pub thought_signatures: Vec<Option<String>>,
     pub function_calls: Vec<FunctionCall>,
     pub usage: Option<TokenUsage>,
+    /// Baris guard sanitasi request ini, untuk timeline; None bila bersih.
+    pub guard_notice: Option<String>,
 }
 
 /// Bangun konten `user` berisi teks biasa.

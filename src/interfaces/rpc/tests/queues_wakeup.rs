@@ -747,6 +747,13 @@ async fn reg002_follow_up_modes_and_retry_abort_semantics() {
     })
     .await;
     assert_eq!(err_msg_ev["message"]["role"], "assistant");
+    assert!(
+        err_msg_ev["message"]["errorMessage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("guard: retry habis"),
+        "baris guard tampil di errorMessage timeline: {err_msg_ev}"
+    );
     let _ = recv_matching(&mut out_rx, std::time::Duration::from_secs(2), |v| {
         v["type"] == "agent_settled" && v["aborted"] == false
     })

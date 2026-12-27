@@ -24,6 +24,13 @@ pub(super) fn map_tool_for_oopbot_ui(tool_name: &str, args: &Value) -> (String, 
 }
 
 pub(super) fn format_tool_output(tool_name: &str, val: &Value) -> (String, bool) {
+    // Hasil terpotong kehilangan field aslinya (stdout/content/...);
+    // teks wrapper — termasuk baris guard — adalah permukaan timeline-nya.
+    if val["truncated"].as_bool() == Some(true) {
+        if let Some(text) = val["text"].as_str() {
+            return (text.to_string(), false);
+        }
+    }
     match tool_name {
         "run_shell" => {
             let stdout = val["stdout"].as_str().unwrap_or_default();
@@ -531,6 +538,17 @@ impl EventSink for RpcEventSink {
                         }
                     }
                 }
+            }
+            AgentEvent::GuardNotice { text } => {
+                // Notice tersimpan Android (SavedNotice): baris guard
+                // tampil di timeline dan selamat reload, sama seperti log.
+                self.emit(&json!({
+                    "type": "extension_ui_request",
+                    "id": "guard-notice",
+                    "method": "notify",
+                    "notifyType": "warning",
+                    "message": text
+                }));
             }
             AgentEvent::AssistantText { text } => {
                 let mut internal = self.internal.lock().unwrap_or_else(|e| e.into_inner());

@@ -97,6 +97,9 @@ impl EventSink for CliEventSink {
                 }
                 _ => {}
             },
+            AgentEvent::GuardNotice { text } => {
+                println!("├─ 🛡 {}", text);
+            }
             AgentEvent::AssistantText { .. } => {}
             AgentEvent::TurnEnd {
                 steps_count,

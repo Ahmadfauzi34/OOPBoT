@@ -28,6 +28,38 @@ fn maps_tools_for_oopbot_timeline() {
 }
 
 #[test]
+fn truncated_tool_output_shows_guard_line_on_timeline() {
+    let val = json!({
+        "truncated": true,
+        "text": "[hasil tool terpotong]\nisi\nguard: truncate tool=run_shell 100000/200000 byte"
+    });
+    let (text, is_err) = format_tool_output("run_shell", &val);
+    assert!(!is_err);
+    assert!(text.contains("guard: truncate tool=run_shell"), "{text}");
+}
+
+#[test]
+fn guard_notice_reaches_timeline_as_saved_notice() {
+    let ui_state = Arc::new(Mutex::new(RpcUiState::default()));
+    let emitted = Arc::new(Mutex::new(Vec::new()));
+    let emitted_clone = emitted.clone();
+    let sink = RpcEventSink::with_emitter(ui_state, move |val| {
+        emitted_clone.lock().unwrap().push(val.clone());
+    });
+    sink.on_event(&AgentEvent::GuardNotice {
+        text: "guard: sanitize buang=2 sebab=jawaban-yatim".to_string(),
+    });
+    let lines = emitted.lock().unwrap().clone();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["type"], "extension_ui_request");
+    assert_eq!(lines[0]["method"], "notify");
+    assert_eq!(
+        lines[0]["message"],
+        "guard: sanitize buang=2 sebab=jawaban-yatim"
+    );
+}
+
+#[test]
 fn formats_shell_exit_code_for_step_figure() {
     let val = json!({
         "stdout": "hello",

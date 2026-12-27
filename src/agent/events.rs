@@ -67,6 +67,8 @@ pub enum AgentEvent {
         output: Value,
         duration_ms: u64,
     },
+    /// Baris receipt guard (mis. sanitasi membuang) untuk timeline.
+    GuardNotice { text: String },
     /// Jawaban teks akhir dari asisten.
     AssistantText {
         text: String,

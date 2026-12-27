@@ -147,13 +147,25 @@ impl AgentHarness {
         }
         if let Ok(serialized) = serde_json::to_string(&result) {
             if serialized.len() > MAX_TOOL_RESULT_CONTEXT_BYTES {
-                crate::common::guard_receipt::record(
+                // Baris guard yang sama tampil di teks hasil terpotong
+                // (permukaan timeline tool), bukan hanya di file log.
+                let guard = crate::common::guard_receipt::record(
                     crate::common::guard_receipt::truncate_line(
                         tool_name,
                         MAX_TOOL_RESULT_CONTEXT_BYTES,
                         serialized.len(),
                     ),
                 );
+                let budget = MAX_TOOL_RESULT_CONTEXT_BYTES - guard.len() - 1;
+                let mut wrapped = truncate_tool_result_for_context(result, budget);
+                if let Some(text) = wrapped
+                    .get_mut("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                {
+                    wrapped["text"] = json!(format!("{text}\n{guard}"));
+                }
+                return wrapped;
             }
         }
         truncate_tool_result_for_context(result, MAX_TOOL_RESULT_CONTEXT_BYTES)
@@ -646,6 +658,14 @@ impl AgentHarness {
                     return Err(e);
                 }
             };
+            if let Some(guard) = &turn.guard_notice {
+                self.emit(
+                    AgentEvent::GuardNotice {
+                        text: guard.clone(),
+                    },
+                    &collector,
+                );
+            }
             history.push(turn.raw_content.clone());
 
             if let Some(u) = turn.usage {

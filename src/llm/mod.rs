@@ -215,7 +215,8 @@ impl LlmClient {
         };
 
         // Satu sanitasi pasangan tool untuk semua wire; riwayat tersimpan utuh.
-        let sanitized = sanitize::sanitize_tool_pairs(contents, function_declarations);
+        let (sanitized, guard_notice) =
+            sanitize::sanitize_tool_pairs(contents, function_declarations);
         let contents = &sanitized[..];
         let is_native_google = base_url.contains("googleapis.com") && !base_url.contains("/openai");
         let api_kind = options.api.as_deref().unwrap_or_else(|| {
@@ -230,7 +231,7 @@ impl LlmClient {
 
         match api_kind {
             "anthropic-messages" => {
-                return self
+                let mut turn = self
                     .generate_anthropic(
                         &api_key,
                         &base_url,
@@ -240,11 +241,13 @@ impl LlmClient {
                         function_declarations,
                         options,
                     )
-                    .await;
+                    .await?;
+                turn.guard_notice = guard_notice;
+                return Ok(turn);
             }
             "openai-completions" => {
                 if !is_native_google {
-                    return self
+                    let mut turn = self
                         .generate_openai_compatible(
                             &api_key,
                             &base_url,
@@ -254,12 +257,14 @@ impl LlmClient {
                             function_declarations,
                             options,
                         )
-                        .await;
+                        .await?;
+                    turn.guard_notice = guard_notice;
+                    return Ok(turn);
                 }
             }
             "openai-responses" => {
                 if !is_native_google {
-                    return self
+                    let mut turn = self
                         .generate_openai_responses(
                             &api_key,
                             &base_url,
@@ -269,12 +274,14 @@ impl LlmClient {
                             function_declarations,
                             options,
                         )
-                        .await;
+                        .await?;
+                    turn.guard_notice = guard_notice;
+                    return Ok(turn);
                 }
             }
             _ => {
                 if !is_native_google && options.api.is_none() {
-                    return self
+                    let mut turn = self
                         .generate_openai_compatible(
                             &api_key,
                             &base_url,
@@ -284,12 +291,14 @@ impl LlmClient {
                             function_declarations,
                             options,
                         )
-                        .await;
+                        .await?;
+                    turn.guard_notice = guard_notice;
+                    return Ok(turn);
                 }
             }
         }
 
-        self.generate_gemini(
+        let mut turn = self.generate_gemini(
             &api_key,
             &base_url,
             model,
@@ -298,6 +307,8 @@ impl LlmClient {
             function_declarations,
             options,
         )
-        .await
+        .await?;
+        turn.guard_notice = guard_notice;
+        Ok(turn)
     }
 }
