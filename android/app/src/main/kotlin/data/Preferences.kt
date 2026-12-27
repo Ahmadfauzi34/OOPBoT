@@ -10,6 +10,7 @@ import app.oopbot.core.model.ExplorerSort
 import app.oopbot.core.model.ExplorerTab
 import app.oopbot.core.model.IdleStop
 import app.oopbot.core.model.LocalModelSettings
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.SavedLayout
 import app.oopbot.core.model.SortKey
 import app.oopbot.core.model.folderKey
@@ -261,13 +262,21 @@ internal class Preferences internal constructor(
     trustedRepositoriesState.value = trusted
   }
 
-  /** Marks [paths] archived at [at]; a path already archived keeps its time. Their touches go with them. */
+  /**
+   * Marks [paths] archived at [at] under their canonical spelling, the spelling reads canonicalize to: a mark
+   * already held under the pre-`system/` spelling collapses into the canonical key and keeps its earliest time,
+   * never a second key. Their touches go with them, under either spelling.
+   */
   fun archiveSessions(paths: Collection<String>, at: Long) {
-    val pathSet = paths.toSet()
-    val updatedArchived = archivedState.value + paths.filterNot(archivedState.value::containsKey).associateWith { at }
-    val updatedTouched = touchedState.value - pathSet
+    val canonical = paths.map(OopbotHome::canonicalSessionPath).toSet()
+    val spellings = canonical + canonical.map(OopbotHome::legacySessionPath)
+    val kept = archivedState.value.filterKeys { OopbotHome.canonicalSessionPath(it) in canonical }
+    val updatedArchived = (archivedState.value - spellings) + canonical.associateWith { path ->
+      kept.filterKeys { OopbotHome.canonicalSessionPath(it) == path }.values.minOrNull() ?: at
+    }
+    val updatedTouched = touchedState.value - spellings
     if (db != null) {
-      db.prefs.archiveSessions(pathSet, at)
+      db.prefs.archiveSessions(canonical, at)
       archivedState.value = updatedArchived
       touchedState.value = updatedTouched
     } else {
@@ -275,11 +284,13 @@ internal class Preferences internal constructor(
     }
   }
 
+  /** Removes the archive marks of [paths] under either spelling, so a pre-`system/` mark is really gone. */
   fun unarchiveSessions(paths: Collection<String>) {
-    val pathSet = paths.toSet()
-    val updatedArchived = archivedState.value - pathSet
+    val canonical = paths.map(OopbotHome::canonicalSessionPath).toSet()
+    val spellings = canonical + canonical.map(OopbotHome::legacySessionPath)
+    val updatedArchived = archivedState.value - spellings
     if (db != null) {
-      db.prefs.unarchiveSessions(pathSet)
+      db.prefs.unarchiveSessions(canonical)
       archivedState.value = updatedArchived
     } else {
       writeArchived(updatedArchived, touchedState.value)

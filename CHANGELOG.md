@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - **Behavior standard paths are explicit (`~/.oopbot/…`), and v1 homes upgrade in place:** the standard spoke in home-relative paths (`memori/topik/INDEX.md`, `workspace/<project>/`) while the agent's cwd is `~/.oopbot/workspace`, so on device `ls memori` failed and projects nested into `workspace/workspace/`. The seeded standard (marker v2) now names every path from the home root and forbids the nesting; a home already carrying the v1 block has that block replaced in place by v2 — user edits outside the block stay verbatim, a second start changes nothing, and a result that would cross the 4,000-character home-context cap is not written. The append/upgrade write is atomic (temp file + rename in the same folder), so a crash mid-write never truncates user edits outside the block, and every host start that touches the standard leaves one reasoned receipt line (`append v2`, `upgrade v1->v2`, or `refuse <reason>`) in `data/log/agents-standard.log` — a silent refusal is no longer indistinguishable from success.
 
+- **A chat archived before the `system/` move can really be restored or deleted now:** archive marks are written and removed under the canonical `~/.oopbot/system/sessions/…` spelling, the same spelling reads canonicalize to, instead of the exact spelling the caller happened to pass. A mark still keyed by the pre-`system/` spelling no longer survives restore/delete by the current spelling (and a new chat at the same path no longer starts archived), and archiving over such a mark collapses it into the one canonical key keeping its earliest time instead of leaving two keys whose read order decided the archived time.
+
 ## [0.5.43] - 2026-12-27
 
 ### Added

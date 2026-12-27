@@ -4,6 +4,7 @@ import android.util.Log
 import app.oopbot.core.model.AppNotice
 import app.oopbot.core.model.ExplorerTab
 import app.oopbot.core.model.NoticeLevel
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.SavedNotice
 import app.oopbot.core.model.folderKey
 import app.oopbot.host.GitDiffMode
@@ -129,25 +130,36 @@ internal class PrefsDbStore(private val db: SqlDb, private val enqueueWrite: (Sq
     }
   }
 
+  /**
+   * Archives [paths] under their canonical spelling: a row still keyed by the pre-`system/` spelling collapses
+   * into the canonical row, keeping the earliest archived time of the two, and the legacy row is deleted.
+   */
   fun archiveSessions(paths: Collection<String>, at: Long) {
     if (paths.isEmpty()) return
     enqueueWrite {
-      for (path in paths) {
+      for (path in paths.map(OopbotHome::canonicalSessionPath).toSet()) {
+        val legacy = OopbotHome.legacySessionPath(path)
         exec(
           """
           INSERT OR REPLACE INTO session_meta(path, archived_at, touched_at)
-          VALUES (?, COALESCE((SELECT archived_at FROM session_meta WHERE path = ?), ?), NULL)
+          VALUES (?, COALESCE((SELECT MIN(archived_at) FROM session_meta WHERE path IN (?, ?)), ?), NULL)
           """.trimIndent(),
-          arrayOf(path, path, at),
+          arrayOf(path, path, legacy, at),
         )
+        if (legacy != path) exec("DELETE FROM session_meta WHERE path = ?", arrayOf(legacy))
       }
     }
   }
 
+  /** Clears the archive mark of [paths] under either spelling, so a pre-`system/` mark is really gone. */
   fun unarchiveSessions(paths: Collection<String>) {
     if (paths.isEmpty()) return
+    val spellings = paths.flatMap {
+      val canonical = OopbotHome.canonicalSessionPath(it)
+      listOf(canonical, OopbotHome.legacySessionPath(canonical))
+    }.toSet()
     enqueueWrite {
-      forEachSqlChunk(paths) { chunk ->
+      forEachSqlChunk(spellings) { chunk ->
         val marks = sqlPlaceholders(chunk.size)
         val args = chunk.toTypedArray<Any?>()
         exec("UPDATE session_meta SET archived_at = NULL WHERE path IN ($marks)", args)

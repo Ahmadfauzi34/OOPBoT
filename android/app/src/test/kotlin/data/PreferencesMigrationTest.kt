@@ -91,4 +91,56 @@ class PreferencesMigrationTest {
       assertNull(xmlPrefs.getString("workspaces", null))
     }
   }
+
+  @Test
+  fun unarchiveByCurrentSpellingRemovesPreSystemArchiveMark() {
+    val legacy = "/data/data/com.termux/files/home/.oopbot/sessions/a.jsonl"
+    val current = "/data/data/com.termux/files/home/.oopbot/system/sessions/a.jsonl"
+    val xmlPrefs = InMemorySharedPreferences(mapOf("archivedSessions" to """{"$legacy":1000}"""))
+    val dbFile = folder.newFile("prefs-legacy-archive.db")
+    JdbcSqlDb(dbFile).use { sqlDb ->
+      val prefs = Preferences(xmlPrefs, "build-1", OopbotDatabase(sqlDb, syncExecutor))
+      assertEquals(mapOf(legacy to 1000L), prefs.archivedSessions.value)
+      // Restore and delete both reach the mark through unarchiveSessions, by the current spelling.
+      prefs.unarchiveSessions(listOf(current))
+      assertEquals(emptyMap<String, Long>(), prefs.archivedSessions.value)
+    }
+    JdbcSqlDb(dbFile).use { reopenedDb ->
+      val restored = Preferences(xmlPrefs, "build-1", OopbotDatabase(reopenedDb, syncExecutor))
+      assertEquals(emptyMap<String, Long>(), restored.archivedSessions.value)
+    }
+  }
+
+  @Test
+  fun archiveOverPreSystemMarkCollapsesToCanonicalKeyKeepingEarliestTime() {
+    val legacy = "/data/data/com.termux/files/home/.oopbot/sessions/a.jsonl"
+    val current = "/data/data/com.termux/files/home/.oopbot/system/sessions/a.jsonl"
+    val xmlPrefs = InMemorySharedPreferences(
+      mapOf("archivedSessions" to """{"$legacy":1000,"$current":2000}"""),
+    )
+    val dbFile = folder.newFile("prefs-legacy-collapse.db")
+    JdbcSqlDb(dbFile).use { sqlDb ->
+      val prefs = Preferences(xmlPrefs, "build-1", OopbotDatabase(sqlDb, syncExecutor))
+      prefs.archiveSessions(listOf(current), at = 3000L)
+      assertEquals(mapOf(current to 1000L), prefs.archivedSessions.value)
+    }
+    JdbcSqlDb(dbFile).use { reopenedDb ->
+      val restored = Preferences(xmlPrefs, "build-1", OopbotDatabase(reopenedDb, syncExecutor))
+      assertEquals(mapOf(current to 1000L), restored.archivedSessions.value)
+    }
+  }
+
+  @Test
+  fun archiveByLegacySpellingWritesCanonicalKeyWithoutDatabase() {
+    val legacy = "/data/data/com.termux/files/home/.oopbot/sessions/a.jsonl"
+    val current = "/data/data/com.termux/files/home/.oopbot/system/sessions/a.jsonl"
+    val prefs = Preferences(
+      InMemorySharedPreferences(mapOf("archivedSessions" to """{"$legacy":1000}""")),
+      "build-1",
+    )
+    prefs.archiveSessions(listOf(legacy), at = 3000L)
+    assertEquals(mapOf(current to 1000L), prefs.archivedSessions.value)
+    prefs.unarchiveSessions(listOf(current))
+    assertEquals(emptyMap<String, Long>(), prefs.archivedSessions.value)
+  }
 }
