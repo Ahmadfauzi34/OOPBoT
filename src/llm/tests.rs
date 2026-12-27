@@ -665,3 +665,43 @@ fn sanitize_pairs_all_invariants_with_honest_marker() {
     // turn kosong dibuang, panggilan d tanpa jawaban jadi penanda saja
     assert_eq!(out.len(), 4);
 }
+
+#[tokio::test]
+async fn sanitize_notice_survives_failed_request() {
+    // Request gagal sesudah sanitasi membuang pasangan yatim: baris guard
+    // wajib ikut pesan error final, bukan hanya file log.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener); // port tertutup: koneksi ditolak, request gagal nyata
+    let client = LlmClient::new_with_base_url(
+        "test-key".into(),
+        "model-uji".into(),
+        Some(format!("http://{addr}/v1")),
+    )
+    .unwrap();
+    let contents = vec![
+        user_text("lanjut"),
+        json!({"role":"user","parts":[
+            {"functionResponse":{"id":"z","name":"read_file","response":{"ok":9}}}
+        ]}),
+    ];
+    let decls = vec![json!({"name":"read_file"})];
+    let err = client
+        .generate_with_options(
+            "model-uji",
+            "sys",
+            &contents,
+            &decls,
+            &GenerationOptions {
+                api: Some("openai-completions".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("request ke port tertutup wajib gagal");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("guard: sanitize buang="),
+        "notice sanitasi hilang di jalur error: {msg}"
+    );
+}

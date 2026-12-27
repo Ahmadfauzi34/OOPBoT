@@ -39,6 +39,27 @@ fn truncated_tool_output_shows_guard_line_on_timeline() {
 }
 
 #[test]
+fn truncated_error_and_rejected_show_wrapper_not_literal_error() {
+    // Wrapper terpotong kehilangan field `error`; cabang Error/Rejected
+    // wajib menampilkan teks wrapper + baris guard, bukan literal "error".
+    let val = json!({
+        "truncated": true,
+        "text": "[hasil tool terpotong]\nisi\nguard: truncate tool=run_shell 100000/200000 byte"
+    });
+    for status in [ToolStatus::Error, ToolStatus::Rejected] {
+        let (text, is_err) = tool_end_display(&status, "run_shell", &val);
+        assert!(is_err, "{status:?}");
+        assert!(text.contains("guard: truncate tool=run_shell"), "{text}");
+        assert_ne!(text, "error");
+    }
+    // Tanpa wrapper, pesan error asli tetap yang tampil.
+    let plain = json!({ "error": "gagal nyata" });
+    let (text, is_err) = tool_end_display(&ToolStatus::Error, "run_shell", &plain);
+    assert!(is_err);
+    assert_eq!(text, "gagal nyata");
+}
+
+#[test]
 fn guard_notice_reaches_timeline_as_saved_notice() {
     let ui_state = Arc::new(Mutex::new(RpcUiState::default()));
     let emitted = Arc::new(Mutex::new(Vec::new()));

@@ -43,6 +43,24 @@ struct Credentials {
     base_url: String,
 }
 
+/// Baris guard sanitasi wajib keluar di kedua jalur: sukses menempel di
+/// turn (timeline GuardNotice), gagal menempel di pesan error final —
+/// bukan hanya file log. Tanpa ini request yang gagal sesudah sanitasi
+/// membuang notice-nya diam-diam.
+fn attach_guard_notice(
+    result: Result<ModelTurn, BoxError>,
+    guard_notice: Option<String>,
+) -> Result<ModelTurn, BoxError> {
+    match (result, guard_notice) {
+        (Ok(mut turn), guard) => {
+            turn.guard_notice = guard;
+            Ok(turn)
+        }
+        (Err(e), Some(guard)) => Err(format!("{e}\n{guard}").into()),
+        (Err(e), None) => Err(e),
+    }
+}
+
 /// Klien HTTP multi-protokol LLM yang dapat berpindah kredensial, endpoint, dan model secara dinamis.
 pub struct LlmClient {
     creds: RwLock<Credentials>,
@@ -229,86 +247,68 @@ impl LlmClient {
             }
         });
 
-        match api_kind {
+        let result = match api_kind {
             "anthropic-messages" => {
-                let mut turn = self
-                    .generate_anthropic(
-                        &api_key,
-                        &base_url,
-                        model,
-                        system_instruction,
-                        contents,
-                        function_declarations,
-                        options,
-                    )
-                    .await?;
-                turn.guard_notice = guard_notice;
-                return Ok(turn);
+                self.generate_anthropic(
+                    &api_key,
+                    &base_url,
+                    model,
+                    system_instruction,
+                    contents,
+                    function_declarations,
+                    options,
+                )
+                .await
             }
-            "openai-completions" => {
-                if !is_native_google {
-                    let mut turn = self
-                        .generate_openai_compatible(
-                            &api_key,
-                            &base_url,
-                            model,
-                            system_instruction,
-                            contents,
-                            function_declarations,
-                            options,
-                        )
-                        .await?;
-                    turn.guard_notice = guard_notice;
-                    return Ok(turn);
-                }
+            "openai-completions" if !is_native_google => {
+                self.generate_openai_compatible(
+                    &api_key,
+                    &base_url,
+                    model,
+                    system_instruction,
+                    contents,
+                    function_declarations,
+                    options,
+                )
+                .await
             }
-            "openai-responses" => {
-                if !is_native_google {
-                    let mut turn = self
-                        .generate_openai_responses(
-                            &api_key,
-                            &base_url,
-                            model,
-                            system_instruction,
-                            contents,
-                            function_declarations,
-                            options,
-                        )
-                        .await?;
-                    turn.guard_notice = guard_notice;
-                    return Ok(turn);
-                }
+            "openai-responses" if !is_native_google => {
+                self.generate_openai_responses(
+                    &api_key,
+                    &base_url,
+                    model,
+                    system_instruction,
+                    contents,
+                    function_declarations,
+                    options,
+                )
+                .await
+            }
+            _ if !is_native_google && options.api.is_none() => {
+                self.generate_openai_compatible(
+                    &api_key,
+                    &base_url,
+                    model,
+                    system_instruction,
+                    contents,
+                    function_declarations,
+                    options,
+                )
+                .await
             }
             _ => {
-                if !is_native_google && options.api.is_none() {
-                    let mut turn = self
-                        .generate_openai_compatible(
-                            &api_key,
-                            &base_url,
-                            model,
-                            system_instruction,
-                            contents,
-                            function_declarations,
-                            options,
-                        )
-                        .await?;
-                    turn.guard_notice = guard_notice;
-                    return Ok(turn);
-                }
+                self.generate_gemini(
+                    &api_key,
+                    &base_url,
+                    model,
+                    system_instruction,
+                    contents,
+                    function_declarations,
+                    options,
+                )
+                .await
             }
-        }
-
-        let mut turn = self.generate_gemini(
-            &api_key,
-            &base_url,
-            model,
-            system_instruction,
-            contents,
-            function_declarations,
-            options,
-        )
-        .await?;
-        turn.guard_notice = guard_notice;
-        Ok(turn)
+        };
+        attach_guard_notice(result, guard_notice)
     }
 }
