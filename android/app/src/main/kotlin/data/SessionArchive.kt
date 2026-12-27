@@ -103,11 +103,10 @@ internal class SessionArchive(
       OopbotHome.canonicalSessionPath(it.path) in archived
     }
 
-    fun archivedOf(sessions: List<SessionInfo>, archived: Map<String, Long>): List<ArchivedSession> =
-      sessions
-        .mapNotNull { session ->
-          archived[OopbotHome.canonicalSessionPath(session.path)]?.let { ArchivedSession(session, it) }
-        }
-        .sortedByDescending { it.archivedAt }
+    fun archivedOf(sessions: List<SessionInfo>, archived: Map<String, Long>): List<ArchivedSession> = sessions
+      .mapNotNull { session ->
+        archived[OopbotHome.canonicalSessionPath(session.path)]?.let { ArchivedSession(session, it) }
+      }
+      .sortedByDescending { it.archivedAt }
   }
 }
