@@ -111,6 +111,48 @@ async fn shell_output_over_buffer_labels_true_total_and_keeps_tail() {
     assert_eq!(shown + dropped, total);
 }
 
+#[test]
+fn binary_head_tail_label_counts_raw_bytes_not_lossy() {
+    // Tiap 0xFF invalid menjadi U+FFFD 3 byte teks tapi mewakili
+    // 1 byte mentah: A pada label harus jumlah byte mentah tampil
+    // (= jumlah karakter pengganti), bukan panjang string lossy.
+    let head = vec![0xFFu8; 5_000];
+    let tail = vec![0xFFu8; 5_000];
+    let out = truncate_head_tail_bytes(&head, &tail, 100_000, 1_000);
+    assert!(out.len() <= 1_000, "{} byte", out.len());
+    let (shown, total, dropped, label_len) = parse_truncation_label(&out);
+    assert_eq!(total, 100_000);
+    assert_eq!(shown + dropped, total);
+    let replacements = out.matches('\u{fffd}').count();
+    assert_eq!(shown, replacements, "A harus byte mentah terwakili");
+    assert!(
+        shown < out.len() - label_len - 2,
+        "A tidak boleh sama dengan panjang teks lossy tampil"
+    );
+}
+
+#[tokio::test]
+async fn shell_binary_output_label_counts_raw_bytes() {
+    // Output shell biner jauh di atas batas: label total byte mentah
+    // asli dan A byte mentah terwakili, bukan ekspansi lossy.
+    let out = RunShell
+        .execute(&json!({
+            "command": "printf HEAD; head -c 100000 /dev/zero | tr '\\0' '\\377'; printf TAIL"
+        }))
+        .await
+        .unwrap();
+    let stdout = out["stdout"].as_str().unwrap();
+    assert!(stdout.len() <= 20_000, "{} byte", stdout.len());
+    assert!(stdout.starts_with("HEAD"));
+    assert!(stdout.ends_with("TAIL"));
+    let (shown, total, dropped, label_len) = parse_truncation_label(stdout);
+    assert_eq!(total, 100_008);
+    assert_eq!(shown + dropped, total);
+    // HEAD+TAIL 8 byte mentah + 1 byte per karakter pengganti.
+    assert_eq!(shown, 8 + stdout.matches('\u{fffd}').count());
+    assert!(shown < stdout.len() - label_len - 2);
+}
+
 #[tokio::test]
 async fn shell_write_read_list_roundtrip() {
     let dir = std::env::temp_dir().join(format!("oopbot-test-{}", std::process::id()));

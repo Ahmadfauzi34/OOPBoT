@@ -139,32 +139,91 @@ pub fn truncate_head_tail_text(
     total_bytes: usize,
     max_bytes: usize,
 ) -> String {
-    if total_bytes <= max_bytes {
-        return head.to_string();
+    truncate_head_tail_bytes(head.as_bytes(), tail.as_bytes(), total_bytes, max_bytes)
+}
+
+/// Lossy-decode `bytes`, kembalikan teks plus peta batas karakter:
+/// `(offset_teks, offset_byte_mentah)` untuk tiap batas. Byte invalid
+/// menjadi satu U+FFFD (3 byte teks) yang mewakili 1..3 byte mentah,
+/// jadi panjang teks lossy TIDAK sama dengan byte mentah terwakili —
+/// label truncasi shell biner wajib memakai peta ini, bukan
+/// `String::from_utf8_lossy(..).len()`.
+fn lossy_with_raw_map(bytes: &[u8]) -> (String, Vec<(usize, usize)>) {
+    let mut text = String::new();
+    let mut map = vec![(0, 0)];
+    let mut rest = bytes;
+    let mut raw_base = 0usize;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                for (i, ch) in valid.char_indices() {
+                    text.push(ch);
+                    map.push((text.len(), raw_base + i + ch.len_utf8()));
+                }
+                break;
+            }
+            Err(e) => {
+                let valid = &rest[..e.valid_up_to()];
+                // SAFETY: valid_up_to menjamin awalan ini UTF-8 valid.
+                let valid = unsafe { std::str::from_utf8_unchecked(valid) };
+                for (i, ch) in valid.char_indices() {
+                    text.push(ch);
+                    map.push((text.len(), raw_base + i + ch.len_utf8()));
+                }
+                let bad = e.error_len().unwrap_or(rest.len() - e.valid_up_to());
+                text.push('\u{fffd}');
+                raw_base += e.valid_up_to() + bad;
+                map.push((text.len(), raw_base));
+                rest = &rest[e.valid_up_to() + bad..];
+                if rest.is_empty() {
+                    break;
+                }
+            }
+        }
     }
-    // Probe label dengan digit terbanyak yang mungkin (A = max_bytes,
-    // C = total) supaya anggaran isi tidak pernah membuat hasil akhir
-    // melewati max_bytes sesudah label asli dipasang.
+    (text, map)
+}
+
+/// Seperti [`truncate_head_tail_text`] tapi kandidat kepala/ekor byte
+/// mentah (output shell bisa non-UTF8). Anggaran tampilan dihitung
+/// dari teks lossy yang benar-benar masuk konteks, sedangkan A pada
+/// label adalah byte MENTAH yang terwakili potongan tampil itu —
+/// bukan panjang string lossy-nya.
+pub fn truncate_head_tail_bytes(
+    head: &[u8],
+    tail: &[u8],
+    total_bytes: usize,
+    max_bytes: usize,
+) -> String {
+    if total_bytes <= max_bytes {
+        return String::from_utf8_lossy(head).into_owned();
+    }
     let probe = truncation_label(max_bytes, total_bytes);
     let Some(content_budget) = max_bytes.checked_sub(probe.len() + 2) else {
         return truncation_label(0, total_bytes);
     };
     let head_budget = (content_budget * 2) / 3;
     let tail_budget = content_budget - head_budget;
-    let mut head_end = head_budget.min(head.len());
-    while head_end > 0 && !head.is_char_boundary(head_end) {
-        head_end -= 1;
-    }
-    let mut tail_start = tail.len().saturating_sub(tail_budget);
-    while tail_start < tail.len() && !tail.is_char_boundary(tail_start) {
-        tail_start += 1;
-    }
-    let shown = head_end + (tail.len() - tail_start);
+    let (head_text, head_map) = lossy_with_raw_map(head);
+    let (tail_text, tail_map) = lossy_with_raw_map(tail);
+    // Batas karakter terakhir yang muat anggaran kepala.
+    let &(head_end, head_raw) = head_map
+        .iter()
+        .take_while(|&&(off, _)| off <= head_budget)
+        .last()
+        .unwrap_or(&(0, 0));
+    // Batas karakter pertama yang membuat ekor tampil muat anggaran.
+    let tail_floor = tail_text.len().saturating_sub(tail_budget);
+    let &(tail_start, tail_raw_start) = tail_map
+        .iter()
+        .find(|&&(off, _)| off >= tail_floor)
+        .unwrap_or(&(tail_text.len(), tail.len()));
+    let shown_raw = head_raw + (tail.len() - tail_raw_start);
     format!(
         "{}\n{}\n{}",
-        &head[..head_end],
-        truncation_label(shown, total_bytes),
-        &tail[tail_start..]
+        &head_text[..head_end],
+        truncation_label(shown_raw, total_bytes),
+        &tail_text[tail_start..]
     )
 }
 

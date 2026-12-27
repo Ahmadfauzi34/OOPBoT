@@ -1,6 +1,6 @@
 //! Built-in tool `run_shell`, resolusi shell bash/sh (Termux & Linux), serta deteksi perintah destruktif.
 
-use super::{str_arg, truncate_head_tail_text, Tool};
+use super::{str_arg, truncate_head_tail_bytes, Tool};
 use crate::common::machine_home::shell_mentions_machine_path;
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -145,9 +145,11 @@ impl PipeBuffer {
             // Kepala memuat seluruh output.
             return String::from_utf8_lossy(&self.head).into_owned();
         }
-        truncate_head_tail_text(
-            &String::from_utf8_lossy(&self.head),
-            &String::from_utf8_lossy(&self.tail),
+        // Byte mentah, bukan string lossy: label menghitung byte
+        // mentah terwakili (output biner tidak mengembang di label).
+        truncate_head_tail_bytes(
+            &self.head,
+            &self.tail,
             self.total as usize,
             MAX_OUTPUT_BYTES,
         )
