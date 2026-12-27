@@ -6,6 +6,7 @@ use super::{
     RpcRuntime,
 };
 use crate::agent::{ChatInput, SteerHook};
+use crate::common::retry::{classify_provider_error, retry_delay_ms};
 use crate::common::time::epoch_ms;
 use crate::plugins::BgCompletionEvent;
 use crate::tools::truncate;
@@ -443,8 +444,9 @@ impl RpcRuntime {
                     }
 
                     let err_str = err.to_string();
-                    if attempt < max_attempts && is_transient_llm_error(&err_str) {
-                        let delay_ms = 500u64 * (1u64 << (attempt - 1));
+                    let class = classify_provider_error(&err_str);
+                    if attempt < max_attempts && class.is_retryable() {
+                        let delay_ms = retry_delay_ms(attempt, &class);
                         retry_started = true;
                         let (rtx, mut rrx) = tokio::sync::watch::channel(false);
                         {
@@ -458,6 +460,7 @@ impl RpcRuntime {
                             "attempt": attempt,
                             "maxAttempts": max_attempts,
                             "delayMs": delay_ms,
+                            "errorClass": class.label(),
                             "errorMessage": err_str,
                         }));
 
@@ -512,6 +515,8 @@ impl RpcRuntime {
                         "role": "assistant",
                         "content": [],
                         "stopReason": "error",
+                        "errorClass": class.label(),
+                        "attempts": attempt,
                         "errorMessage": err_str,
                         "timestamp": started_ms,
                         "durationMs": epoch_ms().saturating_sub(started_ms),
@@ -810,27 +815,6 @@ pub(super) async fn wait_watch_true(rx: &mut tokio::sync::watch::Receiver<bool>)
         }
     }
     std::future::pending::<()>().await;
-}
-
-pub(super) fn is_transient_llm_error(err: &str) -> bool {
-    let low = err.to_ascii_lowercase();
-    low.contains("429")
-        || low.contains("500")
-        || low.contains("502")
-        || low.contains("503")
-        || low.contains("504")
-        || low.contains("529")
-        || low.contains("overloaded")
-        || low.contains("rate limit")
-        || low.contains("too many requests")
-        || low.contains("temporarily unavailable")
-        || low.contains("connection reset")
-        || low.contains("connection closed")
-        || low.contains("broken pipe")
-        || low.contains("timed out")
-        || low.contains("timeout")
-        || low.contains("error sending request")
-        || low.contains("empty response")
 }
 
 pub(super) fn extract_prompt_images(images_val: &Value) -> Vec<(String, String)> {

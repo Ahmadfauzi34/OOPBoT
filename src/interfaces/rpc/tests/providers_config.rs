@@ -231,7 +231,7 @@ async fn reg_err_transient_llm_error_covers_network_and_529_without_matching_4xx
         "empty response from provider",
     ] {
         assert!(
-            is_transient_llm_error(transient),
+            crate::common::retry::classify_provider_error(transient).is_retryable(),
             "expected transient match for: {}",
             transient
         );
@@ -244,7 +244,7 @@ async fn reg_err_transient_llm_error_covers_network_and_529_without_matching_4xx
         "HTTP 404 Not Found: model does not exist",
     ] {
         assert!(
-            !is_transient_llm_error(fatal),
+            !crate::common::retry::classify_provider_error(fatal).is_retryable(),
             "did not expect transient match for: {}",
             fatal
         );

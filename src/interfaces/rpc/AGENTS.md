@@ -7,7 +7,7 @@ Implements the asynchronous JSONL agent daemon (`oopbot --mode rpc`) used by the
 - **Server Wrapper & Entrypoint:** `src/interfaces/rpc/mod.rs` (`RpcServer`, `run_rpc_mode`, `set_output_sink`, `OUTPUT_SINK`).
 - **Runtime State Machine & UI Dialogs:** `src/interfaces/rpc/runtime.rs` (`RpcRuntime`, `ActiveOp`, `QueuedPrompt`, `CoordinatorFinishGuard`, `PendingUiRequests`, `install_plugin_callbacks`, `request_ui_dialog`).
 - **JSONL Loop & Command Router:** `src/interfaces/rpc/dispatch.rs` (`run_loop_with_input`).
-- **Turn Coordinator, Wakeup & Retry:** `src/interfaces/rpc/turn.rs` (`run_prompt_coordinator`, `execute_single_turn`, `trigger_background_wakeup`, `is_transient_llm_error`).
+- **Turn Coordinator, Wakeup & Retry:** `src/interfaces/rpc/turn.rs` (`run_prompt_coordinator`, `execute_single_turn`, `trigger_background_wakeup`, retry classification in `common::retry`).
 - **RPC Slash Commands:** `src/interfaces/rpc/slash.rs` (`handle_slash_command`).
 - **Session Operations & Channel Events:** `src/interfaces/rpc/session_ops.rs` (`fork`, `clone`, `new_session`, `switch_session`, `get_session_stats`, `export_html`, `handle_channel_message`).
 - **HTML Exporter:** `src/interfaces/rpc/export_html.rs` (`render_session_html`, `html_escape`).

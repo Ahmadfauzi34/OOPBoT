@@ -13,6 +13,12 @@ pub(super) async fn parse_api_json_response(
     resp: reqwest::Response,
 ) -> Result<Value, BoxError> {
     let status = resp.status();
+    let retry_after = resp
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
     let body_text = resp.text().await.map_err(|e| {
         format!(
             "{} ({}): gagal membaca respons body: {}",
@@ -22,7 +28,15 @@ pub(super) async fn parse_api_json_response(
 
     if !status.is_success() {
         let msg = extract_api_error_message(&body_text);
-        return Err(format!("{} {}: {}", provider_label, status, msg).into());
+        // Retry-After diteruskan ke klasifikasi retry satu titik
+        // (common::retry); tanpa ini jeda provider hilang di transport.
+        return Err(match retry_after {
+            Some(secs) => {
+                format!("{} {}: {} [Retry-After: {}s]", provider_label, status, msg, secs)
+            }
+            None => format!("{} {}: {}", provider_label, status, msg),
+        }
+        .into());
     }
 
     let res_json: Value = serde_json::from_str(&body_text).map_err(|e| {
