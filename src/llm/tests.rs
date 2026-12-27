@@ -156,6 +156,10 @@ async fn reg006_openai_responses_routes_to_responses_endpoint_and_parses_output(
         }),
     ];
     let decls = vec![json!({
+        "name": "list_dir",
+        "description": "List a directory",
+        "parameters": { "type": "object" }
+    }), json!({
         "name": "read_file",
         "description": "Read a file",
         "parameters": { "type": "object" }
@@ -190,7 +194,7 @@ async fn reg006_openai_responses_routes_to_responses_endpoint_and_parses_output(
     assert_eq!(req_json["instructions"], "System guide");
     assert_eq!(req_json["max_output_tokens"], 2048);
     assert_eq!(req_json["tools"][0]["type"], "function");
-    assert_eq!(req_json["tools"][0]["name"], "read_file");
+    assert_eq!(req_json["tools"][1]["name"], "read_file");
     assert_eq!(req_json["input"][0]["content"][0]["type"], "input_text");
     assert_eq!(req_json["input"][0]["content"][1]["type"], "input_image");
     assert_eq!(req_json["input"][1]["type"], "message");
