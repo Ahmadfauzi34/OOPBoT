@@ -27,6 +27,8 @@ import app.oopbot.R
 import app.oopbot.agent.ChatTimeline
 import app.oopbot.agent.TimelineItem
 import app.oopbot.app.appGraph
+import app.oopbot.data.archivedMarksContain
+import app.oopbot.data.sameSessionPath
 import app.oopbot.host.HostRejected
 import app.oopbot.ui.components.LucideIcon
 import app.oopbot.ui.theme.OopbotTokens
@@ -53,8 +55,8 @@ internal fun ArchivedSubagentScreen(path: String, toolCallId: String, onBack: ()
   val graph = LocalContext.current.appGraph
   val archived by graph.sessionArchive.archived.collectAsStateWithLifecycle()
   val marks by graph.preferences.archivedSessions.collectAsStateWithLifecycle()
-  LaunchedEffect(marks) { if (path !in marks) onBack() }
-  val session = archived.firstOrNull { it.session.path == path }?.session
+  LaunchedEffect(marks) { if (!archivedMarksContain(marks, path)) onBack() }
+  val session = archived.firstOrNull { sameSessionPath(it.session.path, path) }?.session
   val parent by rememberParentCall(path, toolCallId)
   val call = (parent as? ParentCall.Read)?.call
   val facts = subagentFacts(toolCallId, call, ChatSubagents.None, parentPath = path)

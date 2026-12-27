@@ -9,6 +9,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
+/** Whether canonical archive [marks] hold [path], whichever spelling the caller arrived with. */
+internal fun archivedMarksContain(marks: Map<String, Long>, path: String): Boolean =
+  OopbotHome.canonicalSessionPath(path) in marks
+
+/** Whether two session-path spellings name the same session file. */
+internal fun sameSessionPath(first: String, second: String): Boolean =
+  OopbotHome.canonicalSessionPath(first) == OopbotHome.canonicalSessionPath(second)
+
 /** An archived chat and when it was archived (epoch milliseconds). */
 internal data class ArchivedSession(val session: SessionInfo, val archivedAt: Long)
 

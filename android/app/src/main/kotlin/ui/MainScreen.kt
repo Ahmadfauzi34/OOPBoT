@@ -52,6 +52,7 @@ import app.oopbot.R
 import app.oopbot.agent.AgentProcess
 import app.oopbot.app.appGraph
 import app.oopbot.core.model.ChatLocation
+import app.oopbot.core.model.OopbotHome
 import app.oopbot.core.model.Pane
 import app.oopbot.ui.components.LocalPotsSimmer
 import app.oopbot.ui.components.SnackbarStack
@@ -251,7 +252,7 @@ private fun RequestedChatEffect(
     requestedChat.filterNotNull().collect { chat ->
       requestedChat.value = null
       when {
-        sessionArchive.isArchived(chat.sessionPath) -> onOpenArchivedChat(chat.sessionPath)
+        sessionArchive.isArchived(chat.sessionPath) -> onOpenArchivedChat(OopbotHome.canonicalSessionPath(chat.sessionPath))
         actions.openChat(Pane.Primary, chat.cwd, chat.sessionPath) -> onShown()
       }
     }

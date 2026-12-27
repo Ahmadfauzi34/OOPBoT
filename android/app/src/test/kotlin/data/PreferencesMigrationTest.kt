@@ -158,6 +158,11 @@ class PreferencesMigrationTest {
     assertEquals(mapOf(current to 1000L), prefs.archivedSessions.value)
     assertTrue(current in prefs.archivedSessions.value)
     assertFalse(legacy in prefs.archivedSessions.value)
+    // The screens may arrive with either spelling; the marks comparison canonicalizes the argument.
+    assertTrue(archivedMarksContain(prefs.archivedSessions.value, legacy))
+    assertTrue(archivedMarksContain(prefs.archivedSessions.value, current))
+    assertFalse(archivedMarksContain(prefs.archivedSessions.value, "$current.other"))
+    assertTrue(sameSessionPath(legacy, current))
   }
 
   @Test
