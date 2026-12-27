@@ -19,7 +19,11 @@ pub(crate) fn signal_process_group(pgid: u32, force_kill: bool) -> bool {
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        let sig = if force_kill { libc::SIGKILL } else { libc::SIGTERM };
+        let sig = if force_kill {
+            libc::SIGKILL
+        } else {
+            libc::SIGTERM
+        };
         // SAFETY: killpg dengan pgid anak yang kita spawn sendiri.
         unsafe { libc::killpg(pgid as libc::pid_t, sig) == 0 }
     }
@@ -69,9 +73,11 @@ pub(crate) fn process_group_alive(pgid: u32) -> bool {
     }
 }
 
-/// Terminasi anak tokio beserta grupnya: SIGTERM grup, tunggu `grace`,
-/// SIGKILL grup bila belum mati, lalu sapuan SIGKILL terakhir supaya
-/// cucu yang mengabaikan SIGTERM tidak tertinggal yatim.
+/// Terminasi anak tokio beserta grupnya: SIGTERM grup, lalu tunggu
+/// sampai grup kosong atau `grace` habis — bukan hanya pemimpinnya,
+/// karena cucu bisa sedang cleanup lambat sesudah pemimpin mati.
+/// SIGKILL grup hanya sesudah deadline itu, supaya cucu yang
+/// mengabaikan SIGTERM tidak tertinggal yatim.
 pub(crate) async fn terminate_child(
     child: &mut tokio::process::Child,
     grace: Duration,
@@ -80,7 +86,8 @@ pub(crate) async fn terminate_child(
     if let Some(p) = pid {
         signal_process_group(p, false);
     }
-    let res = match tokio::time::timeout(grace, child.wait()).await {
+    let deadline = tokio::time::Instant::now() + grace;
+    let res = match tokio::time::timeout_at(deadline, child.wait()).await {
         Ok(res) => res,
         Err(_) => {
             if let Some(p) = pid {
@@ -91,7 +98,13 @@ pub(crate) async fn terminate_child(
         }
     };
     if let Some(p) = pid {
-        signal_process_group(p, true);
+        // Pemimpin sudah mati; beri sisa grace ke anggota grup lain.
+        while process_group_alive(p) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if process_group_alive(p) {
+            signal_process_group(p, true);
+        }
     }
     res
 }
@@ -107,7 +120,14 @@ pub(crate) fn terminate_std_child(
     loop {
         match child.try_wait()? {
             Some(status) => {
-                signal_process_group(pid, true);
+                // Pemimpin mati bukan berarti grup kosong: tunggu sisa
+                // grace untuk cleanup cucu sebelum sapuan SIGKILL.
+                while process_group_alive(pid) && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if process_group_alive(pid) {
+                    signal_process_group(pid, true);
+                }
                 return Ok(status);
             }
             None if std::time::Instant::now() >= deadline => break,
@@ -142,7 +162,9 @@ mod tests {
         }
     }
 
-    async fn spawn_with_grandchild(script: &str) -> (tokio::process::Child, u32, std::path::PathBuf) {
+    async fn spawn_with_grandchild(
+        script: &str,
+    ) -> (tokio::process::Child, u32, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
             "oopbot-pg-{}-{}",
             std::process::id(),
@@ -155,7 +177,10 @@ mod tests {
         let pid_file = dir.join("grandchild.pid");
         let mut cmd = tokio::process::Command::new("sh");
         cmd.arg("-c")
-            .arg(format!("{script} sleep 30 & echo $! > {}; wait", pid_file.display()))
+            .arg(format!(
+                "{script} sleep 30 & echo $! > {}; wait",
+                pid_file.display()
+            ))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -207,6 +232,86 @@ mod tests {
             .unwrap();
         assert!(start.elapsed() < Duration::from_secs(5));
         assert_dead(grandchild).await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Cucu yang cleanup-nya lambat sesudah SIGTERM: pemimpin mati
+    /// seketika, cucu butuh ~300 ms menulis penanda selesai. Grace
+    /// harus menunggu grup kosong sampai deadline, bukan menyapu
+    /// SIGKILL begitu pemimpin mati.
+    fn slow_cleanup_script(dir: &std::path::Path) -> (String, std::path::PathBuf) {
+        let done = dir.join("cleanup.done");
+        let pid_file = dir.join("grandchild.pid");
+        let script = format!(
+            "sh -c 'trap \"sleep 0.3; touch {}; exit 0\" TERM; \
+             while true; do sleep 0.05; done' & echo $! > {}; wait",
+            done.display(),
+            pid_file.display()
+        );
+        (script, done)
+    }
+
+    fn slow_cleanup_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "oopbot-pg-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn terminate_waits_for_slow_grandchild_cleanup() {
+        let dir = slow_cleanup_dir("slow");
+        let (script, done) = slow_cleanup_script(&dir);
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c")
+            .arg(script)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let mut child = cmd.spawn().unwrap();
+        // Tunggu cucu lahir + trap terpasang sebelum terminasi.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let start = std::time::Instant::now();
+        terminate_child(&mut child, Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert!(
+            done.exists(),
+            "cleanup cucu terpotong SIGKILL sebelum selesai"
+        );
+        assert!(start.elapsed() >= Duration::from_millis(250));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn terminate_std_waits_for_slow_grandchild_cleanup() {
+        use std::os::unix::process::CommandExt;
+        let dir = slow_cleanup_dir("slow-std");
+        let (script, done) = slow_cleanup_script(&dir);
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        terminate_std_child(&mut child, Duration::from_secs(2)).unwrap();
+        assert!(
+            done.exists(),
+            "cleanup cucu terpotong SIGKILL sebelum selesai (std)"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }
