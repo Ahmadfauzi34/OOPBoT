@@ -4,6 +4,11 @@ All notable changes to **OOPBoT** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Timeout and stop kill the whole process group on every spawn path:** one shared helper (`common::process_group`) now terminates shell, background, ACP agent/terminal, engine login, aria2 download, bounded git, and PTY children the same way — SIGTERM to the process group, a short grace, then SIGKILL to the group — instead of some paths killing only the leader and leaving grandchildren orphaned. Cancelling `run_shell` mid-run also kills its group, and the ACP agent now spawns in its own process group so shutdown reaches its descendants.
+
 ## [0.5.45] - 2026-12-27
 
 ### Fixed

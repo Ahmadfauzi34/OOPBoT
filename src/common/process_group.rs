@@ -1,0 +1,212 @@
+//! Satu helper terminasi grup proses untuk semua jalur spawn.
+//!
+//! Timeout/stop harus membunuh seluruh turunan, bukan hanya pemimpin:
+//! SIGTERM ke grup, jeda singkat, lalu SIGKILL ke grup. Anak yang
+//! di-spawn dengan `process_group(0)` (atau `setsid`) adalah pemimpin
+//! grupnya sendiri, jadi pgid == pid anak.
+
+use std::time::Duration;
+
+/// Jeda baku sesudah SIGTERM sebelum SIGKILL grup.
+pub(crate) const SIGTERM_GRACE: Duration = Duration::from_millis(500);
+
+/// Kirim sinyal ke seluruh grup proses `pgid`. `force_kill` memilih
+/// SIGKILL, selain itu SIGTERM. Mengembalikan true bila sinyal terkirim
+/// (grup masih ada).
+pub(crate) fn signal_process_group(pgid: u32, force_kill: bool) -> bool {
+    if pgid == 0 {
+        return false;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let sig = if force_kill { libc::SIGKILL } else { libc::SIGTERM };
+        // SAFETY: killpg dengan pgid anak yang kita spawn sendiri.
+        unsafe { libc::killpg(pgid as libc::pid_t, sig) == 0 }
+    }
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+    {
+        let sig_name = if force_kill { "KILL" } else { "TERM" };
+        std::process::Command::new("kill")
+            .args(["-s", sig_name, "--", &format!("-{pgid}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = force_kill;
+        false
+    }
+}
+
+/// Apakah masih ada anggota grup proses `pgid`.
+pub(crate) fn process_group_alive(pgid: u32) -> bool {
+    if pgid == 0 {
+        return false;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        // SAFETY: sinyal 0 hanya memeriksa eksistensi grup.
+        unsafe { libc::killpg(pgid as libc::pid_t, 0) == 0 }
+    }
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+    {
+        std::process::Command::new("kill")
+            .args(["-s", "0", "--", &format!("-{pgid}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Terminasi anak tokio beserta grupnya: SIGTERM grup, tunggu `grace`,
+/// SIGKILL grup bila belum mati, lalu sapuan SIGKILL terakhir supaya
+/// cucu yang mengabaikan SIGTERM tidak tertinggal yatim.
+pub(crate) async fn terminate_child(
+    child: &mut tokio::process::Child,
+    grace: Duration,
+) -> std::io::Result<std::process::ExitStatus> {
+    let pid = child.id();
+    if let Some(p) = pid {
+        signal_process_group(p, false);
+    }
+    let res = match tokio::time::timeout(grace, child.wait()).await {
+        Ok(res) => res,
+        Err(_) => {
+            if let Some(p) = pid {
+                signal_process_group(p, true);
+            }
+            let _ = child.start_kill();
+            child.wait().await
+        }
+    };
+    if let Some(p) = pid {
+        signal_process_group(p, true);
+    }
+    res
+}
+
+/// Versi sinkron untuk jalur std (git bounded, PTY).
+pub(crate) fn terminate_std_child(
+    child: &mut std::process::Child,
+    grace: Duration,
+) -> std::io::Result<std::process::ExitStatus> {
+    let pid = child.id();
+    signal_process_group(pid, false);
+    let deadline = std::time::Instant::now() + grace;
+    loop {
+        match child.try_wait()? {
+            Some(status) => {
+                signal_process_group(pid, true);
+                return Ok(status);
+            }
+            None if std::time::Instant::now() >= deadline => break,
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    signal_process_group(pid, true);
+    let _ = child.kill();
+    let status = child.wait()?;
+    if process_group_alive(pid) {
+        signal_process_group(pid, true);
+    }
+    Ok(status)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn pid_alive(pid: u32) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        unsafe {
+            libc::kill(pid as libc::pid_t, 0) == 0
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            std::process::Command::new("kill")
+                .args(["-s", "0", "--", &pid.to_string()])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        }
+    }
+
+    async fn spawn_with_grandchild(script: &str) -> (tokio::process::Child, u32, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "oopbot-pg-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("grandchild.pid");
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c")
+            .arg(format!("{script} sleep 30 & echo $! > {}; wait", pid_file.display()))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let child = cmd.spawn().unwrap();
+        let mut grandchild = 0;
+        for _ in 0..100 {
+            if let Ok(s) = std::fs::read_to_string(&pid_file) {
+                if let Ok(p) = s.trim().parse::<u32>() {
+                    grandchild = p;
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(grandchild > 0, "cucu tidak lahir");
+        assert!(pid_alive(grandchild));
+        (child, grandchild, dir)
+    }
+
+    async fn assert_dead(pid: u32) {
+        for _ in 0..100 {
+            if !pid_alive(pid) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("pid {pid} masih hidup (yatim)");
+    }
+
+    #[tokio::test]
+    async fn terminate_kills_grandchild_too() {
+        let (mut child, grandchild, dir) = spawn_with_grandchild("").await;
+        terminate_child(&mut child, Duration::from_millis(500))
+            .await
+            .unwrap();
+        assert_dead(grandchild).await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn terminate_escalates_to_sigkill_when_term_ignored() {
+        let (mut child, grandchild, dir) = spawn_with_grandchild("trap '' TERM;").await;
+        let start = std::time::Instant::now();
+        terminate_child(&mut child, Duration::from_millis(150))
+            .await
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_dead(grandchild).await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

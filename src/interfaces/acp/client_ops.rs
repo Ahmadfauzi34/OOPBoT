@@ -166,26 +166,6 @@ pub(super) struct AcpTerminalManager {
     terminals: HashMap<String, AcpTerminalEntry>,
 }
 
-fn signal_pgroup(pid: u32) {
-    #[cfg(unix)]
-    {
-        if pid == 0 {
-            return;
-        }
-        let target = format!("-{}", pid);
-        let _ = std::process::Command::new("kill")
-            .args(["-s", "KILL", "--", &target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-    }
-}
-
 fn spawn_pipe_collector<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     mut pipe: R,
     buf: Arc<Mutex<OutputBuffer>>,
@@ -317,11 +297,12 @@ impl AcpTerminalManager {
             let status_res = tokio::select! {
                 res = child.wait() => res,
                 _ = &mut kill_rx => {
-                    if let Some(p) = pid {
-                        signal_pgroup(p);
-                    }
-                    let _ = child.start_kill();
-                    child.wait().await
+                    let _ = pid;
+                    crate::common::process_group::terminate_child(
+                        &mut child,
+                        crate::common::process_group::SIGTERM_GRACE,
+                    )
+                    .await
                 }
             };
             if let Some(t) = stdout_task {

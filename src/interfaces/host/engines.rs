@@ -915,6 +915,8 @@ pub(super) async fn handle_engine_login_mode(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     for (k, v) in termux_subprocess_env(prefix) {
         cmd.env(k, v);
     }
@@ -1012,7 +1014,6 @@ pub(super) async fn handle_engine_login_mode(
                         }
                         Some("oopbot_auth_cancel") => {
                             cancelled = true;
-                            let _ = child.start_kill();
                             break;
                         }
                         _ => {}
@@ -1021,7 +1022,6 @@ pub(super) async fn handle_engine_login_mode(
                         android_closed = true;
                         if !sent_response {
                             cancelled = true;
-                            let _ = child.start_kill();
                             break;
                         }
                     }
@@ -1030,7 +1030,15 @@ pub(super) async fn handle_engine_login_mode(
         }
     }
 
-    let status = child.wait().await?;
+    let status = if cancelled {
+        crate::common::process_group::terminate_child(
+            &mut child,
+            crate::common::process_group::SIGTERM_GRACE,
+        )
+        .await?
+    } else {
+        child.wait().await?
+    };
     let final_res = if cancelled {
         json!({
             "type": "oopbot_result",

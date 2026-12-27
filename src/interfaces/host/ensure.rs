@@ -234,7 +234,7 @@ pub(super) async fn download_via_aria2c_at(
     let _ = std::fs::remove_file(&stage_path);
     let _ = std::fs::remove_file(&control_path);
 
-    let child = tokio::process::Command::new(aria2c_bin)
+    let mut cmd = tokio::process::Command::new(aria2c_bin); cmd
         .args([
             "-x",
             "8",
@@ -256,21 +256,31 @@ pub(super) async fn download_via_aria2c_at(
         .arg("--")
         .arg(url)
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().ok()?;
 
-    let out = match tokio::time::timeout(std::time::Duration::from_secs(120), child.wait_with_output()).await {
-        Ok(Ok(o)) if o.status.success() => o,
-        _ => {
+    match tokio::time::timeout(std::time::Duration::from_secs(120), child.wait()).await {
+        Ok(Ok(status)) if status.success() => {}
+        Ok(_) => {
             let _ = std::fs::remove_file(&stage_path);
             let _ = std::fs::remove_file(&control_path);
             return None;
         }
-    };
-    let _ = out;
+        Err(_) => {
+            let _ = crate::common::process_group::terminate_child(
+                &mut child,
+                crate::common::process_group::SIGTERM_GRACE,
+            )
+            .await;
+            let _ = std::fs::remove_file(&stage_path);
+            let _ = std::fs::remove_file(&control_path);
+            return None;
+        }
+    }
 
     let bytes = std::fs::read(&stage_path).ok().filter(|b| !b.is_empty());
     let _ = std::fs::remove_file(&stage_path);
