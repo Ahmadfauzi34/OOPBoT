@@ -89,12 +89,15 @@ const AGENTS_CONTEXT_CAP: usize = 4_000;
 fn ensure_agents_standard(config_dir: &Path) {
     let path = config_dir.join("AGENTS.md");
     let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        receipt(config_dir, "refuse missing");
         return;
     };
     if !meta.is_file() {
+        receipt(config_dir, "refuse not-regular-file");
         return;
     }
     let Ok(existing) = std::fs::read_to_string(&path) else {
+        receipt(config_dir, "refuse unreadable");
         return;
     };
     if existing.contains(STANDARD_MARKER) {
@@ -107,6 +110,7 @@ fn ensure_agents_standard(config_dir: &Path) {
         // Penutup tak ditemukan (blok diedit user) = jangan tebak
         // batasnya, file tidak disentuh.
         let Some(tail) = existing[start..].find(STANDARD_V1_TAIL) else {
+            receipt(config_dir, "refuse v1-tail-missing");
             return;
         };
         let mut end = start + tail + STANDARD_V1_TAIL.len();
@@ -115,9 +119,13 @@ fn ensure_agents_standard(config_dir: &Path) {
         }
         let updated = format!("{}{body}{}", &existing[..start], &existing[end..]);
         if updated.chars().count() > AGENTS_CONTEXT_CAP {
+            receipt(config_dir, "refuse oversize-cap");
             return;
         }
-        let _ = std::fs::write(&path, updated);
+        match write_atomic(&path, &updated, &meta) {
+            Ok(()) => receipt(config_dir, "upgrade v1->v2"),
+            Err(_) => receipt(config_dir, "refuse write-failed"),
+        }
         return;
     }
     if existing.contains("## A. Memori") {
@@ -125,10 +133,57 @@ fn ensure_agents_standard(config_dir: &Path) {
     }
     let block = format!("\n\n{body}"); // body diawali STANDARD_MARKER
     if existing.chars().count() + block.chars().count() > AGENTS_CONTEXT_CAP {
+        receipt(config_dir, "refuse oversize-cap");
         return;
     }
-    if let Ok(mut file) = OpenOptions::new().append(true).open(&path) {
-        let _ = file.write_all(block.as_bytes());
+    match write_atomic(&path, &format!("{existing}{block}"), &meta) {
+        Ok(()) => receipt(config_dir, "append v2"),
+        Err(_) => receipt(config_dir, "refuse write-failed"),
+    }
+}
+
+/// Tulis atomik temp+rename di folder yang sama: crash di tengah
+/// tidak pernah memotong AGENTS.md — yang terlihat file lama utuh
+/// atau file baru utuh, editan user di luar blok tidak hilang.
+/// Temp yatim sesudah crash tidak dibaca siapa pun; rename gagal
+/// membersihkannya. Izin file lama dipertahankan.
+fn write_atomic(path: &Path, contents: &str, meta: &std::fs::Metadata) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = dir.join(format!(
+        ".AGENTS.md.tmp-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Receipt satu baris tiap host start menyentuh standar
+/// (append/upgrade/refuse+sebab) di log host yang sudah ada
+/// (`data/log/`): penolakan diam tak terbedakan dari berhasil,
+/// falsifier perangkat membaca baris ini, bukan menebak isi
+/// AGENTS.md. Sudah-v2 = tidak menyentuh, tidak ada baris.
+fn receipt(config_dir: &Path, outcome: &str) {
+    let dir = config_dir.join("data/log");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("agents-standard.log"))
+    {
+        let _ = writeln!(file, "agents-standard: {outcome}");
     }
 }
 
@@ -454,6 +509,53 @@ mod tests {
         std::fs::write(home.join("AGENTS.md"), &big).unwrap();
         seed_oopbot_home(&home);
         assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), big);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    fn receipt_log(home: &Path) -> String {
+        std::fs::read_to_string(home.join("data/log/agents-standard.log")).unwrap_or_default()
+    }
+
+    #[test]
+    fn standard_touch_leaves_one_receipt_line_and_second_start_none() {
+        let home = temp_home("receipt-append");
+        std::fs::write(home.join("AGENTS.md"), "aturan saya").unwrap();
+        seed_oopbot_home(&home);
+        assert_eq!(receipt_log(&home), "agents-standard: append v2\n");
+        // Sudah v2: start berikutnya tidak menyentuh, nol baris baru.
+        seed_oopbot_home(&home);
+        assert_eq!(receipt_log(&home), "agents-standard: append v2\n");
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn refused_standard_leaves_reasoned_receipt() {
+        let home = temp_home("receipt-refuse");
+        let big = "x".repeat(AGENTS_CONTEXT_CAP);
+        std::fs::write(home.join("AGENTS.md"), &big).unwrap();
+        seed_oopbot_home(&home);
+        assert_eq!(receipt_log(&home), "agents-standard: refuse oversize-cap\n");
+        assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), big);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn atomic_write_failure_keeps_original_and_cleans_temp() {
+        // Rename file->direktori gagal: target asli utuh, temp
+        // dibersihkan — bentuk crash/gagal di tengah tulis tidak
+        // pernah memotong isi lama.
+        let home = temp_home("atomic-fail");
+        let target = home.join("AGENTS.md");
+        std::fs::create_dir_all(&target).unwrap();
+        let meta = std::fs::metadata(&target).unwrap();
+        assert!(write_atomic(&target, "baru", &meta).is_err());
+        assert!(target.is_dir());
+        let leftovers: Vec<_> = std::fs::read_dir(&home)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
         let _ = std::fs::remove_dir_all(home.parent().unwrap());
     }
 
