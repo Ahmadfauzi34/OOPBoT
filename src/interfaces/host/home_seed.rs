@@ -63,41 +63,127 @@ pub(super) fn seed_oopbot_home(config_dir: &Path) {
     ensure_agents_standard(config_dir);
 }
 
-/// Penanda blok standar perilaku A-D (tahap 2 rumah lama).
-const STANDARD_MARKER: &str = "<!-- oopbot:standar-perilaku v1 -->";
+/// Penanda blok standar perilaku A-D versi kini (jalur eksplisit).
+const STANDARD_MARKER: &str = "<!-- oopbot:standar-perilaku v2 -->";
+/// Penanda blok v1 (jalur relatif rumah): rumah berpenanda ini
+/// wajib ter-update — cwd agen `~/.oopbot/workspace`, jadi jalur
+/// relatif membuat `ls memori` gagal dan `workspace/workspace/`
+/// bersarang. Blok v1 diganti di tempat, bukan ditumpuk.
+const STANDARD_MARKER_V1: &str = "<!-- oopbot:standar-perilaku v1 -->";
+/// Baris penutup blok standar v1: batas akhir blok saat diganti,
+/// supaya editan user sesudah blok tetap utuh.
+const STANDARD_V1_TAIL: &str = "lulus + laporan.";
 /// Cap konteks rumah per file; blok yang mendarat di luar cap tidak
 /// pernah terbaca agen, jadi append yang melewatinya tidak dilakukan.
 const AGENTS_CONTEXT_CAP: usize = 4_000;
 
-/// Rumah lama (seed sebelum standar A-D): append blok standar
-/// berpenanda sekali, editan user utuh di atasnya. Idempoten:
-/// penanda atau judul A-D yang sudah ada = tidak disentuh.
-/// AGENTS.md yang sudah besar sehingga bloknya jatuh di luar cap
-/// konteks 4.000 karakter TIDAK di-append — standar yang tak
-/// terbaca lebih buruk daripada dinyatakan belum terpasang;
-/// user bisa memangkas/memindah isi lalu seed berikutnya memasang.
-/// Symlink/bukan file reguler tidak diikuti.
+/// Rumah lama: blok standar berpenanda dipasang/diperbarui
+/// sekali, editan user di luar blok utuh. Tanpa penanda: append
+/// blok v2. Berpenanda v1: blok v1 diganti v2 di tempat (prefix
+/// dan suffix di luar blok verbatim). Berpenanda v2 atau judul
+/// A-D tanpa penanda: tidak disentuh. Idempoten.
+/// Hasil yang melewati cap konteks 4.000 karakter TIDAK ditulis
+/// — standar yang tak terbaca lebih buruk daripada dinyatakan
+/// belum terpasang; user bisa memangkas/memindah isi lalu seed
+/// berikutnya memasang. Symlink/bukan file reguler tidak diikuti.
 fn ensure_agents_standard(config_dir: &Path) {
     let path = config_dir.join("AGENTS.md");
     let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        receipt(config_dir, "refuse missing");
         return;
     };
     if !meta.is_file() {
+        receipt(config_dir, "refuse not-regular-file");
         return;
     }
     let Ok(existing) = std::fs::read_to_string(&path) else {
+        receipt(config_dir, "refuse unreadable");
         return;
     };
-    if existing.contains(STANDARD_MARKER) || existing.contains("## A. Memori") {
+    if existing.contains(STANDARD_MARKER) {
         return;
     }
     let body = AGENTS.strip_prefix("# AGENTS.md\n").unwrap_or(AGENTS);
-    let block = format!("\n\n{body}"); // body diawali STANDARD_MARKER
-    if existing.chars().count() + block.chars().count() > AGENTS_CONTEXT_CAP {
+    if let Some(start) = existing.find(STANDARD_MARKER_V1) {
+        // Ganti blok v1 di tempat: dari penandanya sampai baris
+        // penutupnya; editan user sebelum/sesudah blok verbatim.
+        // Penutup tak ditemukan (blok diedit user) = jangan tebak
+        // batasnya, file tidak disentuh.
+        let Some(tail) = existing[start..].find(STANDARD_V1_TAIL) else {
+            receipt(config_dir, "refuse v1-tail-missing");
+            return;
+        };
+        let mut end = start + tail + STANDARD_V1_TAIL.len();
+        if existing[end..].starts_with('\n') {
+            end += 1;
+        }
+        let updated = format!("{}{body}{}", &existing[..start], &existing[end..]);
+        if updated.chars().count() > AGENTS_CONTEXT_CAP {
+            receipt(config_dir, "refuse oversize-cap");
+            return;
+        }
+        match write_atomic(&path, &updated, &meta) {
+            Ok(()) => receipt(config_dir, "upgrade v1->v2"),
+            Err(_) => receipt(config_dir, "refuse write-failed"),
+        }
         return;
     }
-    if let Ok(mut file) = OpenOptions::new().append(true).open(&path) {
-        let _ = file.write_all(block.as_bytes());
+    if existing.contains("## A. Memori") {
+        return;
+    }
+    let block = format!("\n\n{body}"); // body diawali STANDARD_MARKER
+    if existing.chars().count() + block.chars().count() > AGENTS_CONTEXT_CAP {
+        receipt(config_dir, "refuse oversize-cap");
+        return;
+    }
+    match write_atomic(&path, &format!("{existing}{block}"), &meta) {
+        Ok(()) => receipt(config_dir, "append v2"),
+        Err(_) => receipt(config_dir, "refuse write-failed"),
+    }
+}
+
+/// Tulis atomik temp+rename di folder yang sama: crash di tengah
+/// tidak pernah memotong AGENTS.md — yang terlihat file lama utuh
+/// atau file baru utuh, editan user di luar blok tidak hilang.
+/// Temp yatim sesudah crash tidak dibaca siapa pun; rename gagal
+/// membersihkannya. Izin file lama dipertahankan.
+fn write_atomic(path: &Path, contents: &str, meta: &std::fs::Metadata) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = dir.join(format!(
+        ".AGENTS.md.tmp-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Receipt satu baris tiap host start menyentuh standar
+/// (append/upgrade/refuse+sebab) di log host yang sudah ada
+/// (`data/log/`): penolakan diam tak terbedakan dari berhasil,
+/// falsifier perangkat membaca baris ini, bukan menebak isi
+/// AGENTS.md. Sudah-v2 = tidak menyentuh, tidak ada baris.
+fn receipt(config_dir: &Path, outcome: &str) {
+    let dir = config_dir.join("data/log");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("agents-standard.log"))
+    {
+        let _ = writeln!(file, "agents-standard: {outcome}");
     }
 }
 
@@ -129,54 +215,55 @@ OOPBoT tuntas berarti menghapus folder ini manual.
 
 const AGENTS: &str = "\
 # AGENTS.md
-<!-- oopbot:standar-perilaku v1 -->
+<!-- oopbot:standar-perilaku v2 -->
 
-Kontrak kerja agen. Bekerja di `workspace/`; jangan kotori
-home Termux; file user tidak ditimpa tanpa katanya.
+Kontrak kerja agen. Cwd-mu `~/.oopbot/workspace/`; jalur di
+bawah eksplisit dari rumah `~/.oopbot/`, bukan relatif cwd
+(relatif = `memori/` tak ditemukan, `workspace/workspace/`
+bersarang; dilarang). File user tak ditimpa tanpa katanya.
 
 ## A. Memori — kapan baca, kapan tulis
 
 - Sebelum menyentuh proyek/topik/orang tercatat, menyatakan
   \"belum pernah/tidak ada\", atau user menyebut hal lama:
-  baca `INDEX.md` folder `memori/` terkait, lalu file yang
-  ditunjuknya. Jangan muat seluruh `memori/` ke konteks.
-- Fakta durable ditulis pada sesi itu juga. Satu fakta satu
-  tempat, bukan duplikat; file baru wajib baris indeks.
+  baca `~/.oopbot/memori/<folder>/INDEX.md` terkait, lalu file
+  yang ditunjuknya. Jangan muat seluruh `~/.oopbot/memori/`.
+- Fakta durable ditulis sesi itu juga; satu fakta satu
+  tempat; file baru wajib baris indeks.
 - Setiap tulisan memori: tanggal + sumber (kata user/
   falsifier/PR/file:line). Tanpa sumber, tidak ditulis.
 - Fakta salah diperbaiki di tempatnya + koreksi bertanggal.
 - `MEMORY.md` hanya indeks + fakta kunci satu baris; isi
-  melewati ±3.500 karakter dipindah ke `memori/` sebelum
+  melewati ±3.500 karakter dipindah ke `~/.oopbot/memori/`
   cap konteks 4.000 memotongnya.
 - Dilarang ke memori: rahasia/kredensial, spekulasi belum
-  lulus falsifier (itu `data/log/`), receipt mentah,
+  lulus falsifier (itu `~/.oopbot/data/log/`), receipt mentah,
   transkrip, inferensi sifat user, hal hanya benar hari ini.
 
 ## B. Proyek — folder dulu, tidak berserakan
 
 - Folder dulu, baru file: kerja multi-file lahir sebagai
-  `workspace/<proyek>/` sebelum file pertamanya. Root
-  `workspace/` hanya folder proyek + `files/`. Pengecualian:
-  file tunggal sekali pakai atas kata user; hasil jadi
-  tunggal ke `workspace/files/`. Ragu? Anggap proyek.
-- Nama folder slug pendek berstrip, dari nama user bila ada;
-  dilarang nama generik/bertanggal.
+  `~/.oopbot/workspace/<proyek>/` sebelum file pertamanya
+  (dari cwd: `./<proyek>/`, BUKAN `workspace/<proyek>/`).
+  Root-nya hanya folder proyek + `files/`; pengecualian file
+  tunggal sekali pakai atas kata user, hasil jadi tunggal ke
+  `~/.oopbot/workspace/files/`. Ragu? Anggap proyek.
+- Nama slug pendek berstrip; dilarang generik/bertanggal.
 - Di folder proyek: `README.md` (apa, status, cara pakai)
   dibuat saat lahir, diperbarui saat status berubah;
-  scratch di `tmp/`; hasil jadi disalin ke `workspace/files/`.
+  scratch di `<proyek>/tmp/`; hasil jadi ke `~/.oopbot/workspace/files/`.
 - Cek folder + indeks sebelum folder baru; jangan folder kembar.
 
 ## C. Folder workspace tercatat di memori
 
 - Folder proyek baru tercatat sesi yang sama, satu baris
-  di `memori/topik/INDEX.md`:
-  `- `<proyek>` — workspace/<proyek>/ — <satu baris ini apa> (dibuat YYYY-MM-DD, status: jalan)`
-  Proyek berumur panjang juga dapat `memori/topik/<proyek>.md`.
-- Status diperbarui di baris sama; baris tidak dihapus saat
-  selesai. Folder dihapus/dipindah: baris diperbarui
-  bertanggal, jangan menunjuk tempat kosong.
+  di `~/.oopbot/memori/topik/INDEX.md`:
+  `- `<proyek>` — ~/.oopbot/workspace/<proyek>/ — <satu baris ini apa> (dibuat YYYY-MM-DD, status: jalan)`
+  Proyek berumur panjang juga dapat `~/.oopbot/memori/topik/<proyek>.md`.
+- Status diperbarui di baris sama, baris tak dihapus saat
+  selesai; folder pindah/hapus: baris diperbarui bertanggal.
 - Tidak dicatat: `tmp/`/scratch, unduhan sementara, folder
-  buatan tool lain, file tunggal di `workspace/files/`.
+  buatan tool lain, file tunggal di `~/.oopbot/workspace/files/`.
 - Folder buatan user dicatat saat pertama dikerjakan di dalamnya.
 
 ## D. Proaktif — batasnya
@@ -199,8 +286,8 @@ label UI; kutip file:line dibaca ulang; output besar jadi
 receipt via `recall_get`) → hipotesis bisa salah + saingan
 → falsifier + kontrol negatif klaim perbaikan → laporan
 (klaim, bukti, falsifier, severity, status, batas, tindak
-lanjut). Jejak di `data/log/<tanggal>-<slug>.md`; hanya
-kesimpulan terpakai naik ke `memori/`. Selesai = falsifier
+lanjut). Jejak di `~/.oopbot/data/log/<tanggal>-<slug>.md`;
+hanya kesimpulan terpakai naik ke `~/.oopbot/memori/`. Selesai = falsifier
 lulus + laporan.
 ";
 
@@ -334,13 +421,20 @@ mod tests {
             "{}",
             AGENTS.chars().count()
         );
+        assert!(AGENTS.contains(STANDARD_MARKER));
+        assert!(!AGENTS.contains(STANDARD_MARKER_V1));
         for marker in [
             "## A. Memori",
             "## B. Proyek",
             "## C. Folder workspace tercatat",
             "## D. Proaktif",
             "Folder dulu, baru file",
-            "memori/topik/INDEX.md",
+            // Jalur eksplisit: cwd agen ~/.oopbot/workspace,
+            // jalur relatif rumah terbukti gagal di perangkat.
+            "~/.oopbot/memori/topik/INDEX.md",
+            "~/.oopbot/workspace/<proyek>/",
+            "`workspace/workspace/`",
+            "bersarang; dilarang",
             "sesi berikutnya akan salah langkah",
         ] {
             assert!(AGENTS.contains(marker), "missing {marker}");
@@ -372,12 +466,96 @@ mod tests {
     }
 
     #[test]
+    fn v1_home_block_is_replaced_in_place_by_v2() {
+        let home = temp_home("v1-to-v2");
+        // Blok v1 bentuk aslinya: penanda v1, jalur relatif,
+        // baris penutup yang sama; editan user di kedua sisi.
+        let v1 = "# AGENTS.md\n\naturan saya di atas\n\n<!-- oopbot:standar-perilaku v1 -->\n\nKontrak kerja agen. Bekerja di `workspace/`.\n\n## A. Memori — kapan baca, kapan tulis\n\n- baca `memori/topik/INDEX.md`\n\n## Debug terstruktur\n\nSelesai = falsifier\nlulus + laporan.\n\naturan saya di bawah\n";
+        std::fs::write(home.join("AGENTS.md"), v1).unwrap();
+        seed_oopbot_home(&home);
+        let agents = std::fs::read_to_string(home.join("AGENTS.md")).unwrap();
+        // Editan user di luar blok verbatim, blok v1 hilang,
+        // v2 tepat sekali dengan jalur eksplisit.
+        assert!(agents.starts_with("# AGENTS.md\n\naturan saya di atas\n\n"), "{agents}");
+        assert!(agents.ends_with("\naturan saya di bawah\n"), "{agents}");
+        assert!(!agents.contains(STANDARD_MARKER_V1), "{agents}");
+        assert_eq!(agents.matches(STANDARD_MARKER).count(), 1);
+        assert!(agents.contains("~/.oopbot/memori/topik/INDEX.md"));
+        assert!(agents.contains("~/.oopbot/workspace/<proyek>/"));
+        assert!(!agents.contains("Bekerja di `workspace/`"), "{agents}");
+        assert!(agents.chars().count() <= AGENTS_CONTEXT_CAP);
+        // Idempoten: seed ulang nol perubahan.
+        seed_oopbot_home(&home);
+        assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), agents);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn v1_seed_fresh_install_shape_upgrades_to_v2_seed() {
+        // Rumah ter-seed v1 utuh (instal v0.5.43): sesudah seed
+        // ulang isinya persis seed v2, di bawah cap.
+        let home = temp_home("v1-seed");
+        let v1 = AGENTS.replacen(STANDARD_MARKER, STANDARD_MARKER_V1, 1);
+        std::fs::write(home.join("AGENTS.md"), v1).unwrap();
+        seed_oopbot_home(&home);
+        assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), AGENTS);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
     fn oversized_agents_is_not_appended_beyond_context_cap() {
         let home = temp_home("big-agents");
         let big = "x".repeat(AGENTS_CONTEXT_CAP);
         std::fs::write(home.join("AGENTS.md"), &big).unwrap();
         seed_oopbot_home(&home);
         assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), big);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    fn receipt_log(home: &Path) -> String {
+        std::fs::read_to_string(home.join("data/log/agents-standard.log")).unwrap_or_default()
+    }
+
+    #[test]
+    fn standard_touch_leaves_one_receipt_line_and_second_start_none() {
+        let home = temp_home("receipt-append");
+        std::fs::write(home.join("AGENTS.md"), "aturan saya").unwrap();
+        seed_oopbot_home(&home);
+        assert_eq!(receipt_log(&home), "agents-standard: append v2\n");
+        // Sudah v2: start berikutnya tidak menyentuh, nol baris baru.
+        seed_oopbot_home(&home);
+        assert_eq!(receipt_log(&home), "agents-standard: append v2\n");
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn refused_standard_leaves_reasoned_receipt() {
+        let home = temp_home("receipt-refuse");
+        let big = "x".repeat(AGENTS_CONTEXT_CAP);
+        std::fs::write(home.join("AGENTS.md"), &big).unwrap();
+        seed_oopbot_home(&home);
+        assert_eq!(receipt_log(&home), "agents-standard: refuse oversize-cap\n");
+        assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), big);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn atomic_write_failure_keeps_original_and_cleans_temp() {
+        // Rename file->direktori gagal: target asli utuh, temp
+        // dibersihkan — bentuk crash/gagal di tengah tulis tidak
+        // pernah memotong isi lama.
+        let home = temp_home("atomic-fail");
+        let target = home.join("AGENTS.md");
+        std::fs::create_dir_all(&target).unwrap();
+        let meta = std::fs::metadata(&target).unwrap();
+        assert!(write_atomic(&target, "baru", &meta).is_err());
+        assert!(target.is_dir());
+        let leftovers: Vec<_> = std::fs::read_dir(&home)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
         let _ = std::fs::remove_dir_all(home.parent().unwrap());
     }
 
