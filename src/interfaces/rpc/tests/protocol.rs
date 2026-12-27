@@ -81,6 +81,23 @@ fn guard_notice_reaches_timeline_as_saved_notice() {
 }
 
 #[test]
+fn sanitize_guard_notice_extracted_from_error_tail() {
+    let ev = sanitize_guard_notice_event(
+        "429 throttle\nguard: sanitize buang=2 sebab=tool-tak-terdeklarasi,jawaban-yatim",
+    )
+    .expect("baris guard di ekor error");
+    assert_eq!(ev["type"], "extension_ui_request");
+    assert_eq!(ev["id"], "guard-notice");
+    assert_eq!(
+        ev["message"],
+        "guard: sanitize buang=2 sebab=tool-tak-terdeklarasi,jawaban-yatim"
+    );
+    // Error polos / baris guard lain tidak memalsukan notice sanitasi.
+    assert!(sanitize_guard_notice_event("429 throttle").is_none());
+    assert!(sanitize_guard_notice_event("gagal\nguard: retry habis kelas=x percobaan=3").is_none());
+}
+
+#[test]
 fn formats_shell_exit_code_for_step_figure() {
     let val = json!({
         "stdout": "hello",

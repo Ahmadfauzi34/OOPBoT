@@ -14,6 +14,25 @@ use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+/// Baris guard sanitasi yang menempel di akhir pesan error generate
+/// (`attach_guard_notice` di llm) sebagai event notice timeline yang sama
+/// dengan `AgentEvent::GuardNotice`. Jalur abort yang tidak merender
+/// pesan error final (cancel saat menunggu retry) wajib memancarkannya
+/// sendiri, kalau tidak barisnya hanya ada di file log.
+pub(super) fn sanitize_guard_notice_event(err_str: &str) -> Option<Value> {
+    let line = err_str
+        .lines()
+        .rev()
+        .find(|l| l.starts_with("guard: sanitize "))?;
+    Some(json!({
+        "type": "extension_ui_request",
+        "id": "guard-notice",
+        "method": "notify",
+        "notifyType": "warning",
+        "message": line
+    }))
+}
+
 impl RpcRuntime {
     pub(super) fn emit_queue_update(&self) {
         let (steering, follow_up) = {
@@ -431,6 +450,9 @@ impl RpcRuntime {
                 }
                 Err(err) => {
                     if *cancel_rx.borrow() {
+                        if let Some(notice) = sanitize_guard_notice_event(&err.to_string()) {
+                            Self::send_line(&notice);
+                        }
                         if retry_started {
                             Self::send_line(&json!({
                                 "type": "auto_retry_end",
@@ -484,6 +506,13 @@ impl RpcRuntime {
                         match wait_out {
                             RetryWaitOutcome::SleepDone => continue,
                             RetryWaitOutcome::AbortedRun => {
+                                // Abort tidak merender pesan error final,
+                                // jadi baris guard sanitasi di err_str
+                                // dipancarkan sebagai notice timeline di
+                                // sini — bukan hanya file log/finalError.
+                                if let Some(notice) = sanitize_guard_notice_event(&err_str) {
+                                    Self::send_line(&notice);
+                                }
                                 Self::send_line(&json!({
                                     "type": "auto_retry_end",
                                     "success": false,

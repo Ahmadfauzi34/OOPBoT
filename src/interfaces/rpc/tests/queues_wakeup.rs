@@ -812,6 +812,118 @@ async fn reg002_follow_up_modes_and_retry_abort_semantics() {
 
 
 #[tokio::test]
+async fn cancel_during_retry_wait_emits_sanitize_guard_notice() {
+    // Sanitasi membuang pasangan tool tak terdeklarasi, request berikutnya
+    // 429, lalu user cancel saat menunggu retry: baris guard wajib tampil
+    // sebagai notice timeline, bukan hanya file log/finalError.
+    let _sink_guard = output_sink_test_mutex().lock().await;
+    let (_reset, mut out_rx) = install_channel_output_sink();
+    let tmp = TempConfigGuard::new("guard_notice_retry_abort");
+
+    let (base_url, _reqs, mock_handle) = spawn_mock_llm_server(move |idx, _req| async move {
+        match idx {
+            0 => (
+                200,
+                json!({
+                    "candidates": [{
+                        "content": {
+                            "role": "model",
+                            "parts": [{
+                                "functionCall": {
+                                    "id": "call_hantu_1",
+                                    "name": "tool_hantu",
+                                    "args": {}
+                                }
+                            }]
+                        }
+                    }]
+                }),
+            ),
+            _ => (
+                429,
+                json!({ "error": { "message": "429 throttle Retry-After: 30" } }),
+            ),
+        }
+    })
+    .await;
+    write_mock_provider_config(
+        tmp.path(),
+        "google",
+        "google-generative-ai",
+        "gemini-2.5-flash",
+        &format!("{}/v1beta", base_url),
+        "k-guard-retry",
+    );
+
+    let mut server = RpcServer::new_in_dir_with_cwd(
+        tmp.path().to_path_buf(),
+        tmp.path().to_path_buf(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+    let (cmd_tx, reader) = TestLineReader::new();
+    let loop_task = tokio::spawn(async move {
+        server
+            .run_loop_with_input(io::BufReader::new(reader))
+            .await
+            .unwrap();
+    });
+    let _ = recv_matching(&mut out_rx, std::time::Duration::from_secs(2), |v| {
+        v["topic"] == "oopbot:hello"
+    })
+    .await;
+
+    send_cmd(
+        &cmd_tx,
+        json!({ "id": "ar", "type": "set_auto_retry", "enabled": true }),
+    );
+    let ar = recv_response(&mut out_rx, "ar", std::time::Duration::from_millis(400)).await;
+    assert_eq!(ar["success"], true);
+
+    send_cmd(
+        &cmd_tx,
+        json!({ "id": "p1", "type": "prompt", "message": "panggil tool hantu" }),
+    );
+    let _ = recv_response(&mut out_rx, "p1", std::time::Duration::from_millis(400)).await;
+    let rs = recv_matching(&mut out_rx, std::time::Duration::from_secs(2), |v| {
+        v["type"] == "auto_retry_start"
+    })
+    .await;
+    assert!(
+        rs["errorMessage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("guard: sanitize"),
+        "prasyarat: sanitasi terjadi sebelum 429: {rs}"
+    );
+
+    send_cmd(&cmd_tx, json!({ "id": "ab", "type": "abort" }));
+    let notice = recv_matching(&mut out_rx, std::time::Duration::from_secs(2), |v| {
+        v["type"] == "extension_ui_request" && v["id"] == "guard-notice"
+    })
+    .await;
+    assert_eq!(notice["method"], "notify");
+    assert!(
+        notice["message"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("guard: sanitize buang="),
+        "baris guard tampil di timeline saat cancel menunggu retry: {notice}"
+    );
+    let settled = recv_matching(&mut out_rx, std::time::Duration::from_secs(2), |v| {
+        v["type"] == "agent_settled"
+    })
+    .await;
+    assert_eq!(settled["aborted"], true);
+
+    drop(cmd_tx);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), loop_task).await;
+    mock_handle.abort();
+}
+
+#[tokio::test]
 async fn rpc_background_channel_stop_terminates_active_tasks_and_notifier_emits_updates() {
     let _sink_guard = output_sink_test_mutex().lock().await;
     let tmp = TempConfigGuard::new("rpc_bg_channel_stop");
