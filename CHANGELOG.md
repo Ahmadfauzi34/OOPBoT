@@ -4,6 +4,11 @@ All notable changes to **OOPBoT** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **A chat archived before the `system/` move can really be restored or deleted now:** archive marks are written and removed under the canonical `~/.oopbot/system/sessions/…` spelling, the same spelling reads canonicalize to, instead of the exact spelling the caller happened to pass. A mark still keyed by the pre-`system/` spelling no longer survives restore/delete by the current spelling (and a new chat at the same path no longer starts archived), and archiving over such a mark collapses it into the one canonical key keeping its earliest time instead of leaving two keys whose read order decided the archived time.
+
 ## [0.5.43] - 2026-12-27
 
 ### Added
