@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **Standard receipt log stays bounded and every refusal is recorded:** an `AGENTS.md` carrying the standard's `## A. Memori` heading without a version marker — the one touch that used to stay silent — now leaves a `refuse heading-without-marker` receipt instead of looking like success. Repeated refusals for the same reason no longer add a line each host start, `data/log/agents-standard.log` is trimmed to its last 100 lines, and stale atomic-write temp files (`.AGENTS.md.tmp-*` older than ten minutes, left by a crash) are swept on host start while a fresh temp another host may still be writing is left alone.
 - **An archived chat from before the `system/` move opens and stays out of the inbox:** archive marks are canonicalized at the one read point in `Preferences`, whichever store they came from, so the archived chat and subagent screens (which test the current `~/.oopbot/system/sessions/…` spelling against the marks) no longer bounce a pre-`system/` transcript straight back, and the chat inbox receives canonical keys, so a legacy-archived chat's entry is really dropped and its stopped run stays out. The legacy JSON migration collapses the two spellings of a session into one canonical row (earliest archived time, latest touched time) instead of two rows, and touching a chat writes only the canonical key, collapsing a pre-`system/` row into it while keeping its archive mark.
 
 ### Changed

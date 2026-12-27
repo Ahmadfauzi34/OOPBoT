@@ -84,13 +84,14 @@ const AGENTS_CONTEXT_CAP: usize = 4_000;
 /// Rumah lama: blok standar berpenanda dipasang/diperbarui
 /// sekali, editan user di luar blok utuh. Tanpa penanda: append
 /// blok v3. Berpenanda v1/v2: blok lama diganti v3 di tempat (prefix
-/// dan suffix di luar blok verbatim). Berpenanda v3 atau judul
+/// dan suffix di luar blok verbatim). Berpenanda v3: tidak disentuh. Judul
 /// A-D tanpa penanda: tidak disentuh. Idempoten.
 /// Hasil yang melewati cap konteks 4.000 karakter TIDAK ditulis
 /// — standar yang tak terbaca lebih buruk daripada dinyatakan
 /// belum terpasang; user bisa memangkas/memindah isi lalu seed
 /// berikutnya memasang. Symlink/bukan file reguler tidak diikuti.
 fn ensure_agents_standard(config_dir: &Path) {
+    sweep_stale_temps(config_dir, ".AGENTS.md.tmp-");
     let path = config_dir.join("AGENTS.md");
     let Ok(meta) = std::fs::symlink_metadata(&path) else {
         receipt(config_dir, "refuse missing");
@@ -137,6 +138,10 @@ fn ensure_agents_standard(config_dir: &Path) {
         return;
     }
     if existing.contains("## A. Memori") {
+        // Judul standar tanpa penanda: blok buatan/diubah user,
+        // jangan tumpuk blok kedua — tapi jangan diam juga,
+        // cabang ini dulu satu-satunya sentuhan tanpa receipt.
+        receipt(config_dir, "refuse heading-without-marker");
         return;
     }
     let block = format!("\n\n{body}"); // body diawali STANDARD_MARKER
@@ -178,20 +183,76 @@ fn write_atomic(path: &Path, contents: &str, meta: &std::fs::Metadata) -> std::i
     result
 }
 
+/// Batas baris log receipt: cukup untuk falsifier membaca
+/// sentuhan terakhir, tidak tumbuh selamanya di rumah user.
+const RECEIPT_LOG_MAX_LINES: usize = 100;
+/// Temp tulis atomik yang lebih tua dari ini dianggap yatim
+/// crash dan disapu; yang lebih muda bisa milik host lain yang
+/// sedang menulis, jangan disentuh.
+const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Sapu temp yatim crash (`.AGENTS.md.tmp-*` basi) di folder
+/// rumah: salinan penuh AGENTS.md tidak tertinggal selamanya.
+/// Hanya file/symlink berawalan persis itu dan cukup tua;
+/// direktori dan temp segar (host lain mungkin sedang menulis)
+/// tidak disentuh.
+fn sweep_stale_temps(dir: &Path, prefix: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(prefix) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+        if meta.is_dir() {
+            continue;
+        }
+        let stale = meta
+            .modified()
+            .ok()
+            .and_then(|mtime| mtime.elapsed().ok())
+            .is_some_and(|age| age >= STALE_TEMP_AGE);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Receipt satu baris tiap host start menyentuh standar
 /// (append/upgrade/refuse+sebab) di log host yang sudah ada
 /// (`data/log/`): penolakan diam tak terbedakan dari berhasil,
 /// falsifier perangkat membaca baris ini, bukan menebak isi
 /// AGENTS.md. Sudah-v3 = tidak menyentuh, tidak ada baris.
+/// Refuse sebab sama berurutan tidak menambah baris (keadaan
+/// belum berubah, baris lama sudah menyatakan sebabnya), dan
+/// log dipangkas ke RECEIPT_LOG_MAX_LINES baris terakhir —
+/// refuse tiap start tidak membengkakkan rumah user.
 fn receipt(config_dir: &Path, outcome: &str) {
     let dir = config_dir.join("data/log");
     let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("agents-standard.log"))
-    {
-        let _ = writeln!(file, "agents-standard: {outcome}");
+    sweep_stale_temps(&dir, ".agents-standard.log.tmp-");
+    let path = dir.join("agents-standard.log");
+    let line = format!("agents-standard: {outcome}");
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<&str> = existing.lines().collect();
+    if outcome.starts_with("refuse") && lines.last() == Some(&line.as_str()) {
+        // Dedup: hanya pangkas bila log lama sudah melewati cap.
+        if lines.len() <= RECEIPT_LOG_MAX_LINES {
+            return;
+        }
+    } else {
+        lines.push(&line);
+    }
+    if lines.len() > RECEIPT_LOG_MAX_LINES {
+        lines.drain(..lines.len() - RECEIPT_LOG_MAX_LINES);
+    }
+    let mut contents = lines.join("\n");
+    contents.push('\n');
+    // Tulis ulang utuh (pangkas butuh itu) lewat temp+rename di
+    // folder yang sama: crash tidak memotong log lama.
+    let tmp = dir.join(format!(".agents-standard.log.tmp-{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    if std::fs::write(&tmp, contents).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -581,6 +642,70 @@ mod tests {
         seed_oopbot_home(&home);
         assert_eq!(receipt_log(&home), "agents-standard: refuse oversize-cap\n");
         assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), big);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn heading_without_marker_refuses_with_receipt_once() {
+        let home = temp_home("receipt-heading");
+        let user = "# AGENTS.md\n\n## A. Memori\n\naturan saya sendiri\n";
+        std::fs::write(home.join("AGENTS.md"), user).unwrap();
+        seed_oopbot_home(&home);
+        assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).unwrap(), user);
+        assert_eq!(
+            receipt_log(&home),
+            "agents-standard: refuse heading-without-marker\n"
+        );
+        // Refuse sebab sama berurutan tidak menambah baris.
+        seed_oopbot_home(&home);
+        assert_eq!(
+            receipt_log(&home),
+            "agents-standard: refuse heading-without-marker\n"
+        );
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn receipt_log_is_capped_and_repeated_refuse_deduped() {
+        let home = temp_home("receipt-cap");
+        std::fs::create_dir_all(home.join("data/log")).unwrap();
+        let planted: String = (0..150)
+            .map(|i| format!("agents-standard: baris-{i}\n"))
+            .collect();
+        std::fs::write(home.join("data/log/agents-standard.log"), planted).unwrap();
+        let big = "x".repeat(AGENTS_CONTEXT_CAP);
+        std::fs::write(home.join("AGENTS.md"), &big).unwrap();
+        seed_oopbot_home(&home);
+        let log = receipt_log(&home);
+        assert_eq!(log.lines().count(), RECEIPT_LOG_MAX_LINES, "{log}");
+        assert!(log.ends_with("agents-standard: refuse oversize-cap\n"), "{log}");
+        assert!(!log.contains("baris-0\n"), "{log}");
+        // Start berikut refuse sama: nol baris baru, cap tetap.
+        seed_oopbot_home(&home);
+        assert_eq!(receipt_log(&home), log);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn stale_agents_temp_is_swept_fresh_one_kept() {
+        let home = temp_home("temp-sweep");
+        std::fs::write(home.join("AGENTS.md"), "aturan saya").unwrap();
+        let stale = home.join(".AGENTS.md.tmp-999-0");
+        std::fs::write(&stale, "salinan yatim").unwrap();
+        let old = std::time::SystemTime::now()
+            - STALE_TEMP_AGE
+            - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let fresh = home.join(".AGENTS.md.tmp-888-0");
+        std::fs::write(&fresh, "mungkin host lain menulis").unwrap();
+        seed_oopbot_home(&home);
+        assert!(!stale.exists());
+        assert!(fresh.exists());
         let _ = std::fs::remove_dir_all(home.parent().unwrap());
     }
 
