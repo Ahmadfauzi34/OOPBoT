@@ -145,6 +145,17 @@ impl AgentHarness {
         if tool_name == "recall_get" {
             return result;
         }
+        if let Ok(serialized) = serde_json::to_string(&result) {
+            if serialized.len() > MAX_TOOL_RESULT_CONTEXT_BYTES {
+                crate::common::guard_receipt::record(
+                    crate::common::guard_receipt::truncate_line(
+                        tool_name,
+                        MAX_TOOL_RESULT_CONTEXT_BYTES,
+                        serialized.len(),
+                    ),
+                );
+            }
+        }
         truncate_tool_result_for_context(result, MAX_TOOL_RESULT_CONTEXT_BYTES)
     }
 

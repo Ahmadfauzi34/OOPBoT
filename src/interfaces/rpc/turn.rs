@@ -511,7 +511,14 @@ impl RpcRuntime {
                         }));
                     }
 
-                    let err_msg = json!({
+                    let guard = if retry_started {
+                        Some(crate::common::guard_receipt::record(
+                            crate::common::guard_receipt::retry_line(class.label(), attempt),
+                        ))
+                    } else {
+                        None
+                    };
+                    let mut err_msg = json!({
                         "role": "assistant",
                         "content": [],
                         "stopReason": "error",
@@ -521,6 +528,9 @@ impl RpcRuntime {
                         "timestamp": started_ms,
                         "durationMs": epoch_ms().saturating_sub(started_ms),
                     });
+                    if let Some(guard) = guard {
+                        err_msg["guard"] = json!(guard);
+                    }
                     Self::send_line(&json!({ "type": "message_start", "message": err_msg }));
                     Self::send_line(&json!({ "type": "message_end", "message": err_msg }));
                     {

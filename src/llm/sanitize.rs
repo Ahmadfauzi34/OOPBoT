@@ -107,6 +107,21 @@ pub(super) fn sanitize_tool_pairs(contents: &[Value], declarations: &[Value]) ->
         .map(|c| (c.content, c.part))
         .collect();
 
+    let dropped_total: usize = dropped.values().map(Vec::len).sum();
+    if dropped_total > 0 {
+        let mut sebab: Vec<&str> = Vec::new();
+        for whys in dropped.values() {
+            for w in whys {
+                if !sebab.contains(&w.as_str()) {
+                    sebab.push(w.as_str());
+                }
+            }
+        }
+        crate::common::guard_receipt::record(crate::common::guard_receipt::sanitize_line(
+            dropped_total,
+            &sebab.join(","),
+        ));
+    }
     let mut out: Vec<Value> = Vec::new();
     for (ci, content) in contents.iter().enumerate() {
         let Some(parts) = content.get("parts").and_then(Value::as_array) else {
