@@ -1,6 +1,6 @@
 //! Built-in tool `run_shell`, resolusi shell bash/sh (Termux & Linux), serta deteksi perintah destruktif.
 
-use super::{str_arg, truncate, Tool};
+use super::{str_arg, truncate_head_tail_bytes, Tool};
 use crate::common::machine_home::shell_mentions_machine_path;
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -108,9 +108,57 @@ pub fn resolve_command_shell() -> String {
     )
 }
 
-/// Kuras satu pipa ke buffer bersama; simpan sampai 2× batas tampil,
-/// sisanya dibuang tapi tetap dikuras agar proses tak macet di pipa penuh.
-async fn drain_pipe<R>(mut pipe: R, buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>)
+/// Buffer satu pipa: kepala + ekor masing-masing sampai batas tampil,
+/// plus total byte asli yang pernah lewat. Memori tetap 2× batas
+/// tampil seperti sebelumnya, tapi label truncasi kini jujur untuk
+/// output berapa pun besarnya — sebelumnya byte sesudah 2× batas
+/// dibuang tanpa dihitung, jadi "total" pada label berhenti di
+/// 40_000 padahal output aslinya bisa jauh lebih besar, dan ekor
+/// output tidak pernah terlihat.
+#[derive(Default)]
+struct PipeBuffer {
+    head: Vec<u8>,
+    tail: Vec<u8>,
+    total: u64,
+}
+
+impl PipeBuffer {
+    fn push(&mut self, chunk: &[u8]) {
+        self.total = self.total.saturating_add(chunk.len() as u64);
+        if self.head.len() < MAX_OUTPUT_BYTES {
+            let room = MAX_OUTPUT_BYTES - self.head.len();
+            self.head.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        }
+        if chunk.len() >= MAX_OUTPUT_BYTES {
+            self.tail = chunk[chunk.len() - MAX_OUTPUT_BYTES..].to_vec();
+        } else {
+            self.tail.extend_from_slice(chunk);
+            if self.tail.len() > MAX_OUTPUT_BYTES {
+                let excess = self.tail.len() - MAX_OUTPUT_BYTES;
+                self.tail.drain(..excess);
+            }
+        }
+    }
+
+    fn render(&self) -> String {
+        if self.total <= MAX_OUTPUT_BYTES as u64 {
+            // Kepala memuat seluruh output.
+            return String::from_utf8_lossy(&self.head).into_owned();
+        }
+        // Byte mentah, bukan string lossy: label menghitung byte
+        // mentah terwakili (output biner tidak mengembang di label).
+        truncate_head_tail_bytes(
+            &self.head,
+            &self.tail,
+            self.total as usize,
+            MAX_OUTPUT_BYTES,
+        )
+    }
+}
+
+/// Kuras satu pipa ke buffer bersama; byte di tengah dibuang tapi
+/// tetap dikuras (dan dihitung) agar proses tak macet di pipa penuh.
+async fn drain_pipe<R>(mut pipe: R, buf: std::sync::Arc<std::sync::Mutex<PipeBuffer>>)
 where
     R: tokio::io::AsyncRead + Unpin,
 {
@@ -121,17 +169,15 @@ where
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 if let Ok(mut guard) = buf.lock() {
-                    let room = (MAX_OUTPUT_BYTES * 2).saturating_sub(guard.len());
-                    guard.extend_from_slice(&chunk[..n.min(room)]);
+                    guard.push(&chunk[..n]);
                 }
             }
         }
     }
 }
 
-fn take_buffer(buf: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>) -> String {
-    let bytes = buf.lock().map(|g| g.clone()).unwrap_or_default();
-    truncate(&String::from_utf8_lossy(&bytes), MAX_OUTPUT_BYTES)
+fn take_buffer(buf: &std::sync::Arc<std::sync::Mutex<PipeBuffer>>) -> String {
+    buf.lock().map(|g| g.render()).unwrap_or_default()
 }
 
 /// Penjaga grup proses: bila future execute dibatalkan (stop user)
@@ -222,8 +268,8 @@ impl Tool for RunShell {
 
         // Baca kedua pipa konkuren ke buffer bersama supaya output parsial
         // selamat saat timeout (wait_with_output membuangnya).
-        let stdout_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let stderr_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let stdout_buf = std::sync::Arc::new(std::sync::Mutex::new(PipeBuffer::default()));
+        let stderr_buf = std::sync::Arc::new(std::sync::Mutex::new(PipeBuffer::default()));
         let mut readers = Vec::new();
         if let Some(out) = child.stdout.take() {
             readers.push(tokio::spawn(drain_pipe(out, stdout_buf.clone())));

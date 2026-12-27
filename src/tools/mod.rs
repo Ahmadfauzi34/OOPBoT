@@ -100,7 +100,181 @@ impl ToolRegistry {
 // Helper bersama untuk implementasi tool
 // ---------------------------------------------------------------------------
 
-/// Potong string di batas karakter UTF-8 yang valid.
+/// Batas byte hasil tool utuh yang masuk konteks model dalam satu
+/// bentuk truncasi (PR2 pengoptimalan guard). Nilai ini bukan cap baru
+/// yang lebih ketat: ia sama dengan cap field terbesar yang sudah ada
+/// (`read_file`/`fetch_page` 100_000 byte). Hasil di atasnya — jalur
+/// tanpa receipt store (CLI lean) atau tulis blob receipt gagal —
+/// dipotong kepala+ekor berlabel byte asli, bukan dibiarkan meledakkan
+/// konteks dan bukan pula pura-pura utuh. Bila receipt store terpasang,
+/// hasil >4_096 byte sudah jadi receipt beralamat lebih dulu dan
+/// `recall_get` tetap jalan keluar untuk isi utuh.
+pub const MAX_TOOL_RESULT_CONTEXT_BYTES: usize = 100_000;
+
+/// Label truncasi hasil tool, satu bentuk di semua titik:
+/// `[terpotong: menampilkan A dari B byte, tengah C byte dibuang]`
+/// dengan A = byte asli yang benar-benar ditampilkan (kepala+ekor),
+/// B = byte asli total, C = B - A. Angka-angkanya byte, bukan
+/// karakter, dan selalu cocok: A + C == B.
+fn truncation_label(shown_bytes: usize, total_bytes: usize) -> String {
+    format!(
+        "[terpotong: menampilkan {} dari {} byte, tengah {} byte dibuang]",
+        shown_bytes,
+        total_bytes,
+        total_bytes.saturating_sub(shown_bytes)
+    )
+}
+
+/// Kepala+ekor dari kandidat `head`/`tail` (masing-masing awalan dan
+/// akhiran teks asli; boleh lebih panjang dari anggaran) dengan total
+/// asli `total_bytes`. Hasil akhir — label termasuk — tidak melebihi
+/// `max_bytes`, kecuali `max_bytes` lebih kecil dari labelnya sendiri:
+/// di situ kejujuran label menang atas batas, karena potongan tanpa
+/// label adalah data hilang diam-diam. Pembagian anggaran 2/3 kepala,
+/// 1/3 ekor (pola compactor yang sudah ada), dipotong di batas
+/// karakter UTF-8 yang valid.
+pub fn truncate_head_tail_text(
+    head: &str,
+    tail: &str,
+    total_bytes: usize,
+    max_bytes: usize,
+) -> String {
+    truncate_head_tail_bytes(head.as_bytes(), tail.as_bytes(), total_bytes, max_bytes)
+}
+
+/// Lossy-decode `bytes`, kembalikan teks plus peta batas karakter:
+/// `(offset_teks, offset_byte_mentah)` untuk tiap batas. Byte invalid
+/// menjadi satu U+FFFD (3 byte teks) yang mewakili 1..3 byte mentah,
+/// jadi panjang teks lossy TIDAK sama dengan byte mentah terwakili —
+/// label truncasi shell biner wajib memakai peta ini, bukan
+/// `String::from_utf8_lossy(..).len()`.
+fn lossy_with_raw_map(bytes: &[u8]) -> (String, Vec<(usize, usize)>) {
+    let mut text = String::new();
+    let mut map = vec![(0, 0)];
+    let mut rest = bytes;
+    let mut raw_base = 0usize;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                for (i, ch) in valid.char_indices() {
+                    text.push(ch);
+                    map.push((text.len(), raw_base + i + ch.len_utf8()));
+                }
+                break;
+            }
+            Err(e) => {
+                let valid = &rest[..e.valid_up_to()];
+                // SAFETY: valid_up_to menjamin awalan ini UTF-8 valid.
+                let valid = unsafe { std::str::from_utf8_unchecked(valid) };
+                for (i, ch) in valid.char_indices() {
+                    text.push(ch);
+                    map.push((text.len(), raw_base + i + ch.len_utf8()));
+                }
+                let bad = e.error_len().unwrap_or(rest.len() - e.valid_up_to());
+                text.push('\u{fffd}');
+                raw_base += e.valid_up_to() + bad;
+                map.push((text.len(), raw_base));
+                rest = &rest[e.valid_up_to() + bad..];
+                if rest.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+    (text, map)
+}
+
+/// Seperti [`truncate_head_tail_text`] tapi kandidat kepala/ekor byte
+/// mentah (output shell bisa non-UTF8). Anggaran tampilan dihitung
+/// dari teks lossy yang benar-benar masuk konteks, sedangkan A pada
+/// label adalah byte MENTAH yang terwakili potongan tampil itu —
+/// bukan panjang string lossy-nya.
+pub fn truncate_head_tail_bytes(
+    head: &[u8],
+    tail: &[u8],
+    total_bytes: usize,
+    max_bytes: usize,
+) -> String {
+    if total_bytes <= max_bytes {
+        return String::from_utf8_lossy(head).into_owned();
+    }
+    let probe = truncation_label(max_bytes, total_bytes);
+    let Some(content_budget) = max_bytes.checked_sub(probe.len() + 2) else {
+        return truncation_label(0, total_bytes);
+    };
+    let head_budget = (content_budget * 2) / 3;
+    let tail_budget = content_budget - head_budget;
+    let (head_text, head_map) = lossy_with_raw_map(head);
+    let (tail_text, tail_map) = lossy_with_raw_map(tail);
+    // Batas karakter terakhir yang muat anggaran kepala.
+    let &(head_end, head_raw) = head_map
+        .iter()
+        .take_while(|&&(off, _)| off <= head_budget)
+        .last()
+        .unwrap_or(&(0, 0));
+    // Batas karakter pertama yang membuat ekor tampil muat anggaran.
+    let tail_floor = tail_text.len().saturating_sub(tail_budget);
+    let &(tail_start, tail_raw_start) = tail_map
+        .iter()
+        .find(|&&(off, _)| off >= tail_floor)
+        .unwrap_or(&(tail_text.len(), tail.len()));
+    let shown_raw = head_raw + (tail.len() - tail_raw_start);
+    format!(
+        "{}\n{}\n{}",
+        &head_text[..head_end],
+        truncation_label(shown_raw, total_bytes),
+        &tail_text[tail_start..]
+    )
+}
+
+/// Satu fungsi truncasi teks hasil tool: kepala+ekor, label byte asli
+/// (lihat [`truncate_head_tail_text`]). Teks di bawah batas lolos utuh
+/// tanpa label.
+pub fn truncate_tool_result_text(s: &str, max_bytes: usize) -> String {
+    truncate_head_tail_text(s, s, s.len(), max_bytes)
+}
+
+/// Terapkan bentuk truncasi yang sama pada hasil tool utuh di titik
+/// hasil masuk konteks. Hasil yang serialisasi JSON-nya muat lolos
+/// apa adanya (nilai, bukan teks). Hasil yang tidak muat TIDAK
+/// dikirim sebagai JSON terpotong yang pura-pura JSON: ia dibungkus
+/// objek penanda berisi teks kepala+ekor dari serialisasi aslinya,
+/// berlabel byte asli serialisasi itu, dan teksnya sendiri bukan
+/// JSON yang valid. Ukuran wrapper terserialisasi pun dijaga tidak
+/// melebihi `max_bytes` (escaping JSON dihitung, bukan diabaikan).
+pub fn truncate_tool_result_for_context(result: Value, max_bytes: usize) -> Value {
+    let Ok(serialized) = serde_json::to_string(&result) else {
+        return result;
+    };
+    if serialized.len() <= max_bytes {
+        return result;
+    }
+    const MARKER: &str = "[hasil tool terpotong: teks berikut bukan JSON utuh]\n";
+    let mut inner_budget = max_bytes;
+    loop {
+        let text = format!(
+            "{}{}",
+            MARKER,
+            truncate_tool_result_text(&serialized, inner_budget)
+        );
+        let wrapped = json!({ "truncated": true, "text": text });
+        let wrapped_len = serde_json::to_string(&wrapped)
+            .map(|s| s.len())
+            .unwrap_or(usize::MAX);
+        if wrapped_len <= max_bytes || inner_budget <= MARKER.len() + 128 {
+            return wrapped;
+        }
+        // Kecilkan anggaran isi sebanding kelebihan escaping; selalu
+        // berkurang minimal 1 supaya loop pasti berhenti.
+        let scaled = inner_budget.saturating_mul(max_bytes) / wrapped_len.max(1);
+        inner_budget = scaled.min(inner_budget - 1).max(MARKER.len() + 128);
+    }
+}
+
+/// Potong string di batas karakter UTF-8 yang valid. Ini cap payload
+/// UI/preview (dialog `ask_user`, judul, pratinjau perintah) — BUKAN
+/// bentuk truncasi hasil tool ke konteks; untuk itu pakai
+/// [`truncate_tool_result_text`] / [`truncate_tool_result_for_context`].
 pub fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();

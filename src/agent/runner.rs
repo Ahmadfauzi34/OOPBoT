@@ -10,7 +10,9 @@ use crate::llm::{
     function_response_part, user_message_with_images, user_text, FunctionCall, GenerationOptions,
     TokenUsage,
 };
-use crate::tools::ToolRegistry;
+use crate::tools::{
+    truncate_tool_result_for_context, ToolRegistry, MAX_TOOL_RESULT_CONTEXT_BYTES,
+};
 use serde_json::{json, Value};
 use std::time::Instant;
 
@@ -128,11 +130,22 @@ impl AgentHarness {
         Ok((turn.text, turn.usage))
     }
 
+    /// Satu titik hasil tool masuk konteks (event, timeline, dan model
+    /// melihat bentuk yang sama): receipt beralamat bila store
+    /// terpasang; selain itu — CLI lean tanpa store, atau tulis blob
+    /// receipt gagal sehingga hasil utuh kembali — truncasi
+    /// kepala+ekor berlabel byte asli pada batas yang sama dengan cap
+    /// field terbesar yang sudah ada. `recall_get` dikecualikan:
+    /// potongannya sudah ber-cap engine dan isinya harus persis.
     fn receiptify(&self, tool_name: &str, result: Value) -> Value {
-        match self.receipt_store() {
+        let result = match self.receipt_store() {
             Some(store) => store.maybe_receipt(&self.active_session_id(), tool_name, result),
             None => result,
+        };
+        if tool_name == "recall_get" {
+            return result;
         }
+        truncate_tool_result_for_context(result, MAX_TOOL_RESULT_CONTEXT_BYTES)
     }
 
     /// Jalankan satu function call dan pancarkan event `ToolCallStart` + `ToolCallEnd`.

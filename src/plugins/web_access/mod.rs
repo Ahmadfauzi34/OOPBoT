@@ -7,7 +7,7 @@ mod tests;
 use self::engines::{execute_search, WebSearchConfig, WebSearchEndpoints};
 use self::html::strip_html_tags;
 use crate::plugins::Plugin;
-use crate::tools::{truncate, Tool, ToolRegistry};
+use crate::tools::{truncate_tool_result_text, Tool, ToolRegistry};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -269,7 +269,7 @@ impl Tool for FetchPageTool {
             raw_body
         };
 
-        let clean = truncate(&text, max_bytes);
+        let clean = truncate_tool_result_text(&text, max_bytes);
 
         Ok(json!({
             "url": url,
