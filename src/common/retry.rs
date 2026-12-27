@@ -71,15 +71,16 @@ fn status_code(low: &str) -> Option<u16> {
 }
 
 /// `Retry-After: 30`, `retryDelay: "30s"`, `retry in 12s` -> milidetik.
+/// Hanya delay-seconds numerik yang diterima: angka harus langsung sesudah
+/// pemisah. Bentuk HTTP-date (`Retry-After: Wed, 21 Oct 2015 07:28:00 GMT`)
+/// ditolak (None -> backoff biasa), bukan dibaca sebagai angka pertama yang
+/// kebetulan muncul di tanggalnya.
 fn parse_retry_after_ms(low: &str) -> Option<u64> {
     for marker in ["retry-after", "retrydelay", "retry in", "try again in"] {
         if let Some(pos) = low.find(marker) {
-            let rest = &low[pos + marker.len()..];
-            let digits: String = rest
-                .chars()
-                .skip_while(|c| !c.is_ascii_digit())
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
+            let rest = low[pos + marker.len()..]
+                .trim_start_matches([' ', ':', '"', '\'', '=']);
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             if let Ok(secs) = digits.parse::<u64>() {
                 return Some(secs.saturating_mul(1000));
             }
@@ -188,6 +189,27 @@ mod tests {
         assert_eq!(retry_delay_ms(1, &c), 30_000);
         let capped = classify_provider_error("Gemini 429 [Retry-After: 3600s]");
         assert_eq!(retry_delay_ms(1, &capped), MAX_RETRY_DELAY_MS);
+    }
+
+    #[test]
+    fn retry_after_http_date_is_not_misparsed_as_seconds() {
+        // HTTP-date sah menurut RFC 9110, tapi parser ini hanya menerima
+        // delay-seconds numerik; tanggalnya tidak boleh terbaca sebagai
+        // "21 detik" dari angka hari.
+        let c = classify_provider_error(
+            "Gemini 503 Service Unavailable [Retry-After: Wed, 21 Oct 2015 07:28:00 GMT]",
+        );
+        assert!(c.is_retryable());
+        assert_eq!(c.retry_after_ms(), None);
+        assert_eq!(retry_delay_ms(1, &c), 500);
+        // Numerik tetap dihormati di semua ejaan marker.
+        for (e, ms) in [
+            ("Gemini 429 [Retry-After: 30]", 30_000),
+            ("Gemini 429 retryDelay: \"12s\"", 12_000),
+            ("Gemini 429, retry in 7s", 7_000),
+        ] {
+            assert_eq!(classify_provider_error(e).retry_after_ms(), Some(ms), "{e}");
+        }
     }
 
     #[test]
