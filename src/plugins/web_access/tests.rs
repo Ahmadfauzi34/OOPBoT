@@ -514,7 +514,7 @@ async fn fetch_page_cleans_html_preserves_json_and_handles_403() {
     })
     .await;
 
-    let fp = FetchPageTool::new(reqwest::Client::new());
+    let fp = FetchPageTool::new_allowing_private_for_tests(reqwest::Client::new());
 
     let html_res = fp
         .execute(&json!({ "url": format!("{}/article", base) }))
@@ -751,3 +751,43 @@ async fn auto_mode_falls_back_when_gemini_google_search_rate_limited() {
     handle.abort();
 }
 
+
+#[tokio::test]
+async fn fetch_page_post_requires_confirmation_and_sends_once() {
+    let (base, handle) = spawn_mock_http(|method, target, body| {
+        if target == "/submit" {
+            return (
+                200,
+                "text/plain",
+                format!("{method}:{body}"),
+            );
+        }
+        (404, "text/plain", "Not Found".to_string())
+    })
+    .await;
+    let fp = FetchPageTool::new_allowing_private_for_tests(reqwest::Client::new());
+    // POST masuk kartu persetujuan yang sudah ada; GET tidak.
+    assert!(fp.requires_confirmation_for_args(&json!({ "url": "https://example.com", "method": "POST" })));
+    assert!(!fp.requires_confirmation_for_args(&json!({ "url": "https://example.com" })));
+    let res = fp
+        .execute(&json!({ "url": format!("{base}/submit"), "method": "POST", "body": "halo" }))
+        .await
+        .unwrap();
+    assert_eq!(res["content"], "POST:halo");
+    assert_eq!(res["final_url"], format!("{base}/submit"));
+    handle.abort();
+}
+
+#[tokio::test]
+async fn fetch_page_private_literal_denied_before_connect_with_receipt() {
+    let fp = FetchPageTool::new(reqwest::Client::new());
+    for url in [
+        "http://127.0.0.1:9/admin",
+        "http://2130706433:9/",
+        "http://[::ffff:7f00:1]:9/",
+        "http://printer.local/",
+    ] {
+        let err = fp.execute(&json!({ "url": url })).await.unwrap_err();
+        assert!(err.contains("guard: ssrf tool=fetch_page"), "{url}: {err}");
+    }
+}
