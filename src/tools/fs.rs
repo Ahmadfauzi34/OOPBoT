@@ -1,6 +1,6 @@
 //! Built-in filesystem tools: `read_file`, `write_file`, `edit_file`, dan `list_dir`.
 
-use super::{expand_path, str_arg, truncate, Tool};
+use super::{expand_path, str_arg, truncate_tool_result_text, Tool};
 use crate::common::machine_home::{
     agent_closed_entry_for_roots, config_dir_from_env, is_agent_data_dir_roots,
     is_machine_entry_name, is_machine_home_roots, machine_refusal,
@@ -171,7 +171,7 @@ impl Tool for ReadFile {
             let truncated = sliced.len() > MAX_READ_BYTES;
             return Ok(json!({
                 "path": path.display().to_string(),
-                "content": truncate(&sliced, MAX_READ_BYTES),
+                "content": truncate_tool_result_text(&sliced, MAX_READ_BYTES),
                 "start_line": start,
                 "end_line": actual_end,
                 "total_lines": total_lines,
@@ -182,7 +182,7 @@ impl Tool for ReadFile {
         let truncated = text.len() > MAX_READ_BYTES;
         Ok(json!({
             "path": path.display().to_string(),
-            "content": truncate(&text, MAX_READ_BYTES),
+            "content": truncate_tool_result_text(&text, MAX_READ_BYTES),
             "total_lines": total_lines,
             "truncated": truncated
         }))

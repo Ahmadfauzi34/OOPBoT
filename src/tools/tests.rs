@@ -10,6 +10,107 @@ fn truncate_respects_char_boundary() {
     assert!(t.contains("terpotong"));
 }
 
+/// Parse label `[terpotong: menampilkan A dari B byte, tengah C byte
+/// dibuang]` dari teks hasil truncasi; kembalikan (A, B, C, panjang label).
+fn parse_truncation_label(text: &str) -> (usize, usize, usize, usize) {
+    let start = text
+        .find("[terpotong: menampilkan ")
+        .expect("label truncasi tidak ada");
+    let end = text[start..].find(']').expect("label tidak tertutup") + start;
+    let label = &text[start..=end];
+    let nums: Vec<usize> = label
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().unwrap())
+        .collect();
+    assert_eq!(nums.len(), 3, "label harus memuat A, B, C: {label}");
+    (nums[0], nums[1], nums[2], label.len())
+}
+
+#[test]
+fn one_mb_tool_result_text_label_matches_byte_counts() {
+    // Falsifier PR2: hasil 1 MB terpotong, labelnya cocok hitungan byte.
+    let input = format!(
+        "HEAD{}MIDDLE{}TAIL",
+        "a".repeat(499_993),
+        "b".repeat(499_993)
+    );
+    assert_eq!(input.len(), 1_000_000);
+    let out = truncate_tool_result_text(&input, 20_000);
+    assert!(out.len() <= 20_000, "hasil {} byte melewati batas", out.len());
+    assert!(out.starts_with("HEAD"), "kepala hilang");
+    assert!(out.ends_with("TAIL"), "ekor hilang");
+    assert!(!out.contains("MIDDLE"), "tengah seharusnya dibuang");
+    let (shown, total, dropped, label_len) = parse_truncation_label(&out);
+    assert_eq!(total, 1_000_000);
+    assert_eq!(shown + dropped, total, "A + C harus sama dengan B");
+    // A adalah byte asli yang benar-benar tampil: seluruh output
+    // dikurangi label dan dua newline pemisahnya.
+    assert_eq!(shown, out.len() - label_len - 2);
+}
+
+#[test]
+fn large_json_tool_result_is_wrapped_as_marked_text_not_broken_json() {
+    // Falsifier PR2: hasil JSON besar tidak terkirim sebagai JSON rusak.
+    let result = json!({ "exit_code": 0, "stdout": "x".repeat(1_000_000) });
+    let serialized_len = serde_json::to_string(&result).unwrap().len();
+    let wrapped = truncate_tool_result_for_context(result, 10_000);
+    assert_eq!(wrapped["truncated"], json!(true));
+    let text = wrapped["text"].as_str().expect("wrapper harus berisi teks");
+    assert!(
+        text.contains("bukan JSON utuh"),
+        "penanda bukan-JSON hilang: {:.120}",
+        text
+    );
+    assert!(
+        serde_json::from_str::<serde_json::Value>(text).is_err(),
+        "teks terpotong tidak boleh pura-pura JSON yang valid"
+    );
+    let (shown, total, dropped, _) = parse_truncation_label(text);
+    assert_eq!(total, serialized_len);
+    assert_eq!(shown + dropped, total);
+    assert!(
+        serde_json::to_string(&wrapped).unwrap().len() <= 10_000,
+        "wrapper terserialisasi melewati batas konteks"
+    );
+
+    // Hasil kecil lolos apa adanya sebagai nilai, bukan teks.
+    let small = json!({ "ok": true });
+    assert_eq!(truncate_tool_result_for_context(small.clone(), 10_000), small);
+}
+
+#[test]
+fn tool_result_text_truncation_respects_utf8_and_byte_label() {
+    let input = "é".repeat(10_000); // 20_000 byte, 10_000 karakter
+    let out = truncate_tool_result_text(&input, 1_000);
+    assert!(out.len() <= 1_000);
+    let (shown, total, dropped, label_len) = parse_truncation_label(&out);
+    assert_eq!(total, 20_000, "label harus byte asli, bukan karakter");
+    assert_eq!(shown + dropped, total);
+    assert_eq!(shown, out.len() - label_len - 2);
+    assert_eq!(shown % 2, 0, "karakter 2-byte tidak boleh terbelah");
+}
+
+#[tokio::test]
+async fn shell_output_over_buffer_labels_true_total_and_keeps_tail() {
+    // Output jauh di atas 2x batas tampil: total pada label adalah
+    // byte asli seluruh output (bukan berhenti di ukuran buffer) dan
+    // ekor output tetap terlihat.
+    let out = RunShell
+        .execute(&json!({
+            "command": "printf HEAD; head -c 100000 /dev/zero | tr '\\0' x; printf TAIL"
+        }))
+        .await
+        .unwrap();
+    let stdout = out["stdout"].as_str().unwrap();
+    assert!(stdout.len() <= 20_000, "{} byte", stdout.len());
+    assert!(stdout.starts_with("HEAD"), "{:.80}", stdout);
+    assert!(stdout.ends_with("TAIL"), "ekor hilang: {:.80}", stdout);
+    let (shown, total, dropped, _) = parse_truncation_label(stdout);
+    assert_eq!(total, 100_008);
+    assert_eq!(shown + dropped, total);
+}
+
 #[tokio::test]
 async fn shell_write_read_list_roundtrip() {
     let dir = std::env::temp_dir().join(format!("oopbot-test-{}", std::process::id()));

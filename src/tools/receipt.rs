@@ -331,6 +331,42 @@ mod tests {
     }
 
     #[test]
+    fn one_mb_result_receipt_recall_middle_is_exact() {
+        // Falsifier PR2: truncasi konteks bukan kehilangan data —
+        // hasil 1 MB jadi receipt dan potongan tengah yang dibuang
+        // dari konteks tetap utuh lewat recall_get.
+        let (home, store) = temp_store("one-mb");
+        store.set_session("chat-a");
+        let big = format!(
+            "HEAD{}MIDDLE{}TAIL",
+            "a".repeat(499_993),
+            "b".repeat(499_993)
+        );
+        assert_eq!(big.len(), 1_000_000);
+        let receipt = store.maybe_receipt("chat-a", "run_shell", json!({ "stdout": big }));
+        assert_eq!(receipt["receipt"], json!(true), "{receipt:.200}");
+        assert!(receipt["bytes"].as_u64().unwrap() > 1_000_000);
+        assert!(receipt["head"].as_str().unwrap().contains("HEAD"));
+        assert!(receipt["tail"].as_str().unwrap().contains("TAIL"));
+        let id = receipt["id"].as_str().unwrap().to_string();
+        let blob = std::fs::read_to_string(
+            home.join("data/results")
+                .join(session_scope("chat-a"))
+                .join(format!("{id}.json")),
+        )
+        .unwrap();
+        let middle_at = blob.find("MIDDLE").expect("tengah ada di blob");
+        let slice = store.get(&id, middle_at - 3, 12).unwrap();
+        let expected: String = blob.chars().skip(middle_at - 3).take(12).collect();
+        assert_eq!(slice["content"].as_str().unwrap(), expected);
+        assert!(
+            slice["content"].as_str().unwrap().contains("MIDDLE"),
+            "{}",
+            slice["content"]
+        );
+    }
+
+    #[test]
     fn foreign_and_unknown_ids_refuse_identically() {
         let (_home, store) = temp_store("scope");
         store.set_session("chat-a");
