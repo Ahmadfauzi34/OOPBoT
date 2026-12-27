@@ -166,26 +166,6 @@ pub(super) struct AcpTerminalManager {
     terminals: HashMap<String, AcpTerminalEntry>,
 }
 
-fn signal_pgroup(pid: u32) {
-    #[cfg(unix)]
-    {
-        if pid == 0 {
-            return;
-        }
-        let target = format!("-{}", pid);
-        let _ = std::process::Command::new("kill")
-            .args(["-s", "KILL", "--", &target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-    }
-}
-
 fn spawn_pipe_collector<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     mut pipe: R,
     buf: Arc<Mutex<OutputBuffer>>,
@@ -317,11 +297,12 @@ impl AcpTerminalManager {
             let status_res = tokio::select! {
                 res = child.wait() => res,
                 _ = &mut kill_rx => {
-                    if let Some(p) = pid {
-                        signal_pgroup(p);
-                    }
-                    let _ = child.start_kill();
-                    child.wait().await
+                    let _ = pid;
+                    crate::common::process_group::terminate_child(
+                        &mut child,
+                        crate::common::process_group::SIGTERM_GRACE,
+                    )
+                    .await
                 }
             };
             if let Some(t) = stdout_task {
@@ -412,9 +393,6 @@ impl AcpTerminalManager {
         let Some(entry) = self.terminals.get_mut(term_id) else {
             return Err((-32602, format!("Terminal '{}' tidak ditemukan", term_id)));
         };
-        if let Some(pid) = entry.pid {
-            signal_pgroup(pid);
-        }
         if let Some(tx) = entry.kill_tx.take() {
             let _ = tx.send(());
         }
@@ -430,9 +408,6 @@ impl AcpTerminalManager {
         let Some(mut entry) = self.terminals.remove(term_id) else {
             return Err((-32602, format!("Terminal '{}' tidak ditemukan", term_id)));
         };
-        if let Some(pid) = entry.pid {
-            signal_pgroup(pid);
-        }
         if let Some(tx) = entry.kill_tx.take() {
             let _ = tx.send(());
         }
@@ -441,9 +416,6 @@ impl AcpTerminalManager {
 
     pub(super) fn shutdown_all(&mut self) {
         for (_, mut entry) in self.terminals.drain() {
-            if let Some(pid) = entry.pid {
-                signal_pgroup(pid);
-            }
             if let Some(tx) = entry.kill_tx.take() {
                 let _ = tx.send(());
             }

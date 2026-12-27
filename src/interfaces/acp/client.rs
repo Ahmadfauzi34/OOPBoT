@@ -58,6 +58,7 @@ fn rpc_id_key(id: &Value) -> String {
 pub struct AcpClient {
     stdin: Arc<AsyncMutex<tokio::process::ChildStdin>>,
     child: Arc<AsyncMutex<Child>>,
+    pid: Option<u32>,
     pending: PendingMap,
     next_id: AtomicU64,
     stderr_lines: Arc<Mutex<VecDeque<String>>>,
@@ -75,6 +76,8 @@ impl AcpClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
         for (k, v) in &config.env {
             cmd.env(k, v);
         }
@@ -87,6 +90,7 @@ impl AcpClient {
             )
         })?;
 
+        let pid = child.id();
         let stdin = child
             .stdin
             .take()
@@ -179,6 +183,7 @@ impl AcpClient {
             Self {
                 stdin: Arc::new(AsyncMutex::new(stdin)),
                 child: Arc::new(AsyncMutex::new(child)),
+                pid,
                 pending,
                 next_id: AtomicU64::new(1),
                 stderr_lines,
@@ -280,8 +285,19 @@ impl AcpClient {
     /// Hentikan subprocess ACP secara bersih.
     pub async fn shutdown(&self) {
         let mut child = self.child.lock().await;
-        let _ = child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+        let _ = crate::common::process_group::terminate_child(
+            &mut child,
+            crate::common::process_group::SIGTERM_GRACE,
+        )
+        .await;
+    }
+}
+
+impl Drop for AcpClient {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            crate::common::process_group::signal_process_group(pid, true);
+        }
     }
 }
 

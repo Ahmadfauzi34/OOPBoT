@@ -279,7 +279,10 @@ pub(super) fn run_terminal_loop<R: BufRead + Send + 'static, W: Write + Send + '
                     _ => {}
                 },
                 TermEvent::InputEof => {
-                    let _ = pty.child.kill();
+                    let _ = crate::common::process_group::terminate_std_child(
+                        &mut pty.child,
+                        crate::common::process_group::SIGTERM_GRACE,
+                    );
                     break;
                 }
                 TermEvent::PtyClosed => {

@@ -992,60 +992,15 @@ fn append_task_bytes(state: &BgState, id: u32, chunk: &[u8]) {
 
 async fn terminate_child_tree(
     child: &mut tokio::process::Child,
-    pid: Option<u32>,
+    _pid: Option<u32>,
 ) -> std::io::Result<std::process::ExitStatus> {
-    if let Some(p) = pid {
-        signal_process_group(p, false);
-    }
-    let res = match tokio::time::timeout(Duration::from_millis(SIGTERM_GRACE_MS), child.wait()).await
-    {
-        Ok(res) => res,
-        Err(_) => {
-            if let Some(p) = pid {
-                signal_process_group(p, true);
-            }
-            let _ = child.start_kill();
-            child.wait().await
-        }
-    };
-    if let Some(p) = pid {
-        signal_process_group(p, true);
-    }
-    res
+    crate::common::process_group::terminate_child(
+        child,
+        Duration::from_millis(SIGTERM_GRACE_MS),
+    )
+    .await
 }
 
 pub(super) fn signal_process_group(pgid: u32, force_kill: bool) {
-    #[cfg(unix)]
-    {
-        if pgid == 0 {
-            return;
-        }
-        let sig_name = if force_kill { "KILL" } else { "TERM" };
-        let target = format!("-{}", pgid);
-        let ok = std::process::Command::new("kill")
-            .args(["-s", sig_name, "--", &target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-
-        if !ok {
-            let shell = crate::tools::resolve_command_shell();
-            let _ = std::process::Command::new(shell)
-                .args([
-                    "-c",
-                    &format!("kill -{} -- -{} 2>/dev/null || kill -{} -{} 2>/dev/null || true", sig_name, pgid, sig_name, pgid),
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (pgid, force_kill);
-    }
+    crate::common::process_group::signal_process_group(pgid, force_kill);
 }

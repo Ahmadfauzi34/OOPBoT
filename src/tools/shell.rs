@@ -134,19 +134,16 @@ fn take_buffer(buf: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>) -> String {
     truncate(&String::from_utf8_lossy(&bytes), MAX_OUTPUT_BYTES)
 }
 
-/// Bunuh seluruh process group anak (unix); no-op di platform lain.
-fn kill_process_group(pid: Option<u32>) {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    if let Some(pid) = pid {
-        if pid > 0 {
-            // SAFETY: killpg dengan pgid anak yang kita spawn sendiri.
-            unsafe {
-                libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-            }
+/// Penjaga grup proses: bila future execute dibatalkan (stop user)
+/// sebelum anak selesai, grup dibunuh — kill_on_drop hanya membunuh
+/// pemimpin dan meninggalkan cucu yatim.
+struct GroupGuard(Option<u32>);
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            crate::common::process_group::signal_process_group(pid, true);
         }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let _ = pid;
 }
 
 /// Semantik tepi sama dengan `background_start`: absent = default 60,
@@ -221,6 +218,7 @@ impl Tool for RunShell {
             .spawn()
             .map_err(|e| format!("gagal menjalankan {}: {}", shell, e))?;
         let pid = child.id();
+        let mut group_guard = GroupGuard(pid);
 
         // Baca kedua pipa konkuren ke buffer bersama supaya output parsial
         // selamat saat timeout (wait_with_output membuangnya).
@@ -236,9 +234,12 @@ impl Tool for RunShell {
 
         match tokio::time::timeout(Duration::from_secs(timeout), child.wait()).await {
             Err(_) => {
-                kill_process_group(pid);
-                let _ = child.start_kill();
-                let _ = child.wait().await;
+                let _ = crate::common::process_group::terminate_child(
+                    &mut child,
+                    crate::common::process_group::SIGTERM_GRACE,
+                )
+                .await;
+                group_guard.0 = None;
                 for r in readers {
                     let _ = tokio::time::timeout(Duration::from_millis(200), r).await;
                 }
@@ -262,8 +263,12 @@ impl Tool for RunShell {
                     },
                 ))
             }
-            Ok(Err(e)) => Err(format!("gagal menunggu proses: {}", e)),
+            Ok(Err(e)) => {
+                group_guard.0 = None;
+                Err(format!("gagal menunggu proses: {}", e))
+            }
             Ok(Ok(status)) => {
+                group_guard.0 = None;
                 for r in readers {
                     let _ = r.await;
                 }

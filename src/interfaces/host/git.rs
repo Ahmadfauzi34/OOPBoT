@@ -34,47 +34,11 @@ pub(super) enum GitCmdOutput {
     Failed,
 }
 
-#[cfg(unix)]
-fn send_pgid_signal(pid: u32, signal: &str) -> bool {
-    let target = format!("-{}", pid);
-    let ok = Command::new("kill")
-        .args(["-s", signal, "--", &target])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if ok {
-        return true;
-    }
-    Command::new("sh")
-        .args([
-            "-c",
-            &format!("kill -{} -{} 2>/dev/null", signal, pid),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
 fn kill_child_tree(child: &mut std::process::Child) {
-    #[cfg(unix)]
-    let pid = child.id();
-    #[cfg(unix)]
-    if pid > 0 {
-        let _ = send_pgid_signal(pid, "KILL");
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    // Verify the process group is gone and retry SIGKILL once if any member survived.
-    #[cfg(unix)]
-    if pid > 0 && send_pgid_signal(pid, "0") {
-        let _ = send_pgid_signal(pid, "KILL");
-    }
+    let _ = crate::common::process_group::terminate_std_child(
+        child,
+        Duration::from_millis(150),
+    );
 }
 
 fn join_reader_bounded(
