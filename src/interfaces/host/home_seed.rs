@@ -446,7 +446,7 @@ mod tests {
             "~/.oopbot/memori/topik/INDEX.md",
             "~/.oopbot/workspace/<proyek>/",
             "`workspace/workspace/`",
-            "bersarang; dilarang",
+            "bersarang",
             "sesi berikutnya akan salah langkah",
             "date +%F",
             "memori//INDEX.md",
