@@ -12,6 +12,7 @@ pub(crate) mod arch;
 pub mod error;
 pub(crate) mod machine_home;
 pub(crate) mod process_group;
+pub(crate) mod retry;
 pub(crate) mod system_dir;
 pub(crate) mod fs;
 pub(crate) mod time;
