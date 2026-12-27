@@ -33,8 +33,7 @@ internal class SessionArchive(
     combine(repository.sessions, preferences.archivedSessions, ::archivedOf)
       .stateIn(scope, SharingStarted.Eagerly, archivedOf(repository.sessions.value, preferences.archivedSessions.value))
 
-  fun isArchived(path: String): Boolean =
-    OopbotHome.canonicalSessionPath(path) in preferences.archivedSessions.value
+  fun isArchived(path: String): Boolean = OopbotHome.canonicalSessionPath(path) in preferences.archivedSessions.value
 
   /**
    * Archives the session files [paths]. Their workspaces [cwds] stay in the sidebar, even once they have no chats
@@ -100,8 +99,9 @@ internal class SessionArchive(
     fun canonicalKeys(marks: Map<String, Long>): Map<String, Long> =
       marks.mapKeys { (path, _) -> OopbotHome.canonicalSessionPath(path) }
 
-    fun activeOf(sessions: List<SessionInfo>, archived: Map<String, Long>): List<SessionInfo> =
-      sessions.filterNot { OopbotHome.canonicalSessionPath(it.path) in archived }
+    fun activeOf(sessions: List<SessionInfo>, archived: Map<String, Long>): List<SessionInfo> = sessions.filterNot {
+      OopbotHome.canonicalSessionPath(it.path) in archived
+    }
 
     fun archivedOf(sessions: List<SessionInfo>, archived: Map<String, Long>): List<ArchivedSession> =
       sessions

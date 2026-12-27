@@ -54,6 +54,7 @@ internal class Preferences internal constructor(
   private val themeState = MutableStateFlow(readTheme())
   private val lastProjectCwdState = MutableStateFlow(prefs.getString(LAST_PROJECT_CWD, null))
   private val workspacesState = MutableStateFlow(db?.prefs?.readWorkspaces() ?: readWorkspaces())
+
   // The one read point for archive marks, whichever store they came from: keys leave here canonical, so every
   // reader (the archived screens' `path in marks`, ChatInbox.setArchived) meets the current spelling.
   private val archivedState =

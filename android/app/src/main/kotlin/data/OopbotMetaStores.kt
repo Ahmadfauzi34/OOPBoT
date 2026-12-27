@@ -10,10 +10,9 @@ import app.oopbot.core.model.folderKey
 import app.oopbot.host.GitDiffMode
 
 /** Archive marks keyed by either session-path spelling, collapsed to the canonical key keeping the earliest time. */
-internal fun canonicalArchivedMarks(marks: Map<String, Long>): Map<String, Long> =
-  marks.entries
-    .groupBy { (path, _) -> OopbotHome.canonicalSessionPath(path) }
-    .mapValues { (_, entries) -> entries.minOf { it.value } }
+internal fun canonicalArchivedMarks(marks: Map<String, Long>): Map<String, Long> = marks.entries
+  .groupBy { (path, _) -> OopbotHome.canonicalSessionPath(path) }
+  .mapValues { (_, entries) -> entries.minOf { it.value } }
 
 internal data class LegacyPrefsData(
   val workspaces: List<String>,
