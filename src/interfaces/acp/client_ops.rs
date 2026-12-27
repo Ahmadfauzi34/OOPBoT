@@ -393,9 +393,6 @@ impl AcpTerminalManager {
         let Some(entry) = self.terminals.get_mut(term_id) else {
             return Err((-32602, format!("Terminal '{}' tidak ditemukan", term_id)));
         };
-        if let Some(pid) = entry.pid {
-            signal_pgroup(pid);
-        }
         if let Some(tx) = entry.kill_tx.take() {
             let _ = tx.send(());
         }
@@ -411,9 +408,6 @@ impl AcpTerminalManager {
         let Some(mut entry) = self.terminals.remove(term_id) else {
             return Err((-32602, format!("Terminal '{}' tidak ditemukan", term_id)));
         };
-        if let Some(pid) = entry.pid {
-            signal_pgroup(pid);
-        }
         if let Some(tx) = entry.kill_tx.take() {
             let _ = tx.send(());
         }
@@ -422,9 +416,6 @@ impl AcpTerminalManager {
 
     pub(super) fn shutdown_all(&mut self) {
         for (_, mut entry) in self.terminals.drain() {
-            if let Some(pid) = entry.pid {
-                signal_pgroup(pid);
-            }
             if let Some(tx) = entry.kill_tx.take() {
                 let _ = tx.send(());
             }
