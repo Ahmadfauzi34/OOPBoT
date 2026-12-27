@@ -9,6 +9,11 @@ import app.oopbot.core.model.SavedNotice
 import app.oopbot.core.model.folderKey
 import app.oopbot.host.GitDiffMode
 
+/** Archive marks keyed by either session-path spelling, collapsed to the canonical key keeping the earliest time. */
+internal fun canonicalArchivedMarks(marks: Map<String, Long>): Map<String, Long> = marks.entries
+  .groupBy { (path, _) -> OopbotHome.canonicalSessionPath(path) }
+  .mapValues { (_, entries) -> entries.minOf { it.value } }
+
 internal data class LegacyPrefsData(
   val workspaces: List<String>,
   val archived: Map<String, Long>,
@@ -66,11 +71,19 @@ internal class PrefsDbStore(private val db: SqlDb, private val enqueueWrite: (Sq
     }
   }
 
+  /**
+   * One row per session under its canonical spelling: the two spellings of a session collapse, keeping the earliest
+   * archived time (when it was first archived) and the latest touched time (when it was last seen).
+   */
   private fun SqlDb.insertLegacySessions(legacy: LegacyPrefsData) {
-    for (path in legacy.archived.keys + legacy.touched.keys) {
+    val archived = canonicalArchivedMarks(legacy.archived)
+    val touched = legacy.touched.entries
+      .groupBy { (path, _) -> OopbotHome.canonicalSessionPath(path) }
+      .mapValues { (_, entries) -> entries.maxOf { it.value } }
+    for (path in archived.keys + touched.keys) {
       exec(
         "INSERT OR REPLACE INTO session_meta(path, archived_at, touched_at) VALUES (?, ?, ?)",
-        arrayOf(path, legacy.archived[path], legacy.touched[path]),
+        arrayOf(path, archived[path], touched[path]),
       )
     }
   }
@@ -168,17 +181,20 @@ internal class PrefsDbStore(private val db: SqlDb, private val enqueueWrite: (Sq
     }
   }
 
+  /** Touches [paths] under their canonical spelling, collapsing a pre-`system/` row into it like [archiveSessions]. */
   fun touchSessions(paths: Collection<String>, at: Long) {
     if (paths.isEmpty()) return
     enqueueWrite {
-      for (path in paths) {
+      for (path in paths.map(OopbotHome::canonicalSessionPath).toSet()) {
+        val legacy = OopbotHome.legacySessionPath(path)
         exec(
           """
           INSERT OR REPLACE INTO session_meta(path, archived_at, touched_at)
-          VALUES (?, (SELECT archived_at FROM session_meta WHERE path = ?), ?)
+          VALUES (?, (SELECT MIN(archived_at) FROM session_meta WHERE path IN (?, ?)), ?)
           """.trimIndent(),
-          arrayOf(path, path, at),
+          arrayOf(path, path, legacy, at),
         )
+        if (legacy != path) exec("DELETE FROM session_meta WHERE path = ?", arrayOf(legacy))
       }
     }
   }

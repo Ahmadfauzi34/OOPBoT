@@ -54,7 +54,11 @@ internal class Preferences internal constructor(
   private val themeState = MutableStateFlow(readTheme())
   private val lastProjectCwdState = MutableStateFlow(prefs.getString(LAST_PROJECT_CWD, null))
   private val workspacesState = MutableStateFlow(db?.prefs?.readWorkspaces() ?: readWorkspaces())
-  private val archivedState = MutableStateFlow(db?.prefs?.readArchived() ?: readLongMap(ARCHIVED_SESSIONS))
+
+  // The one read point for archive marks, whichever store they came from: keys leave here canonical, so every
+  // reader (the archived screens' `path in marks`, ChatInbox.setArchived) meets the current spelling.
+  private val archivedState =
+    MutableStateFlow(canonicalArchivedMarks(db?.prefs?.readArchived() ?: readLongMap(ARCHIVED_SESSIONS)))
   private val touchedState = MutableStateFlow(db?.prefs?.readTouched() ?: readLongMap(TOUCHED_SESSIONS))
   private val autoArchiveState = MutableStateFlow(prefs.getBoolean(AUTO_ARCHIVE, false))
   private val autoArchiveDaysState = MutableStateFlow(
@@ -128,7 +132,7 @@ internal class Preferences internal constructor(
   /** Folders added as sidebar workspaces, newest first, kept even while they have no chats. */
   val workspaces: StateFlow<List<String>> = workspacesState.asStateFlow()
 
-  /** Archived session files by path, each with when it was archived (epoch milliseconds). */
+  /** Archived session files by canonical path, each with when it was archived (epoch milliseconds). */
   val archivedSessions: StateFlow<Map<String, Long>> = archivedState.asStateFlow()
 
   /**
@@ -297,13 +301,14 @@ internal class Preferences internal constructor(
     }
   }
 
-  /** Records that [paths] were touched at [at]. */
+  /** Records that [paths] were touched at [at], under their canonical spelling; a pre-`system/` touch collapses in. */
   fun touchSessions(paths: Collection<String>, at: Long) {
     if (paths.isEmpty()) return
-    val pathSet = paths.toSet()
-    val updated = touchedState.value + pathSet.associateWith { at }
+    val canonical = paths.map(OopbotHome::canonicalSessionPath).toSet()
+    val spellings = canonical + canonical.map(OopbotHome::legacySessionPath)
+    val updated = (touchedState.value - spellings) + canonical.associateWith { at }
     if (db != null) {
-      db.prefs.touchSessions(pathSet, at)
+      db.prefs.touchSessions(canonical, at)
     } else {
       prefs.edit { putString(TOUCHED_SESSIONS, JSONObject(updated).toString()) }
     }

@@ -38,6 +38,8 @@ import app.oopbot.agent.ChatTimeline
 import app.oopbot.agent.TimelineState
 import app.oopbot.app.appGraph
 import app.oopbot.core.model.ChatLocation
+import app.oopbot.data.archivedMarksContain
+import app.oopbot.data.sameSessionPath
 import app.oopbot.host.HostRejected
 import app.oopbot.host.SessionInfo
 import app.oopbot.ui.LocalTransitionSettled
@@ -92,7 +94,7 @@ internal fun ArchivedChatScreen(
   val graph = LocalContext.current.appGraph
   val archived by graph.sessionArchive.archived.collectAsStateWithLifecycle()
   val marks by graph.preferences.archivedSessions.collectAsStateWithLifecycle()
-  val session = archived.firstOrNull { it.session.path == path }?.session
+  val session = archived.firstOrNull { sameSessionPath(it.session.path, path) }?.session
   val genericError = stringResource(R.string.shell_error_generic)
   val snackbar = remember { SnackbarStackState() }
   val scope = rememberCoroutineScope()
@@ -101,7 +103,7 @@ internal fun ArchivedChatScreen(
   var toolKey by remember { mutableStateOf<String?>(null) }
   var confirmingDelete by remember { mutableStateOf(false) }
   var busy by remember { mutableStateOf(false) }
-  LaunchedEffect(marks) { if (path !in marks) onBack() }
+  LaunchedEffect(marks) { if (!archivedMarksContain(marks, path)) onBack() }
   Column(modifier = Modifier.fillMaxSize().background(oopbotColors.surface0)) {
     TranscriptHeader(session, deleteEnabled = !busy, onBack, onDelete = { confirmingDelete = true })
     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

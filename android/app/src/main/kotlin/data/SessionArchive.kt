@@ -9,6 +9,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
+/** Whether canonical archive [marks] hold [path], whichever spelling the caller arrived with. */
+internal fun archivedMarksContain(marks: Map<String, Long>, path: String): Boolean =
+  OopbotHome.canonicalSessionPath(path) in marks
+
+/** Whether two session-path spellings name the same session file. */
+internal fun sameSessionPath(first: String, second: String): Boolean =
+  OopbotHome.canonicalSessionPath(first) == OopbotHome.canonicalSessionPath(second)
+
 /** An archived chat and when it was archived (epoch milliseconds). */
 internal data class ArchivedSession(val session: SessionInfo, val archivedAt: Long)
 
@@ -33,8 +41,7 @@ internal class SessionArchive(
     combine(repository.sessions, preferences.archivedSessions, ::archivedOf)
       .stateIn(scope, SharingStarted.Eagerly, archivedOf(repository.sessions.value, preferences.archivedSessions.value))
 
-  fun isArchived(path: String): Boolean =
-    OopbotHome.canonicalSessionPath(path) in canonicalKeys(preferences.archivedSessions.value)
+  fun isArchived(path: String): Boolean = OopbotHome.canonicalSessionPath(path) in preferences.archivedSessions.value
 
   /**
    * Archives the session files [paths]. Their workspaces [cwds] stay in the sidebar, even once they have no chats
@@ -96,22 +103,18 @@ internal class SessionArchive(
   }
 
   private companion object {
-    /** Archive/touched marks keyed by the pre-`system/` spelling meet the current one. */
+    /** Touched marks keyed by the pre-`system/` spelling meet the current one; archive marks arrive canonical. */
     fun canonicalKeys(marks: Map<String, Long>): Map<String, Long> =
       marks.mapKeys { (path, _) -> OopbotHome.canonicalSessionPath(path) }
 
-    fun activeOf(sessions: List<SessionInfo>, archived: Map<String, Long>): List<SessionInfo> {
-      val keys = canonicalKeys(archived)
-      return sessions.filterNot { OopbotHome.canonicalSessionPath(it.path) in keys }
+    fun activeOf(sessions: List<SessionInfo>, archived: Map<String, Long>): List<SessionInfo> = sessions.filterNot {
+      OopbotHome.canonicalSessionPath(it.path) in archived
     }
 
-    fun archivedOf(sessions: List<SessionInfo>, archived: Map<String, Long>): List<ArchivedSession> {
-      val keys = canonicalKeys(archived)
-      return sessions
-        .mapNotNull { session ->
-          keys[OopbotHome.canonicalSessionPath(session.path)]?.let { ArchivedSession(session, it) }
-        }
-        .sortedByDescending { it.archivedAt }
-    }
+    fun archivedOf(sessions: List<SessionInfo>, archived: Map<String, Long>): List<ArchivedSession> = sessions
+      .mapNotNull { session ->
+        archived[OopbotHome.canonicalSessionPath(session.path)]?.let { ArchivedSession(session, it) }
+      }
+      .sortedByDescending { it.archivedAt }
   }
 }
