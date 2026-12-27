@@ -156,6 +156,10 @@ async fn reg006_openai_responses_routes_to_responses_endpoint_and_parses_output(
         }),
     ];
     let decls = vec![json!({
+        "name": "list_dir",
+        "description": "List a directory",
+        "parameters": { "type": "object" }
+    }), json!({
         "name": "read_file",
         "description": "Read a file",
         "parameters": { "type": "object" }
@@ -190,7 +194,7 @@ async fn reg006_openai_responses_routes_to_responses_endpoint_and_parses_output(
     assert_eq!(req_json["instructions"], "System guide");
     assert_eq!(req_json["max_output_tokens"], 2048);
     assert_eq!(req_json["tools"][0]["type"], "function");
-    assert_eq!(req_json["tools"][0]["name"], "read_file");
+    assert_eq!(req_json["tools"][1]["name"], "read_file");
     assert_eq!(req_json["input"][0]["content"][0]["type"], "input_text");
     assert_eq!(req_json["input"][0]["content"][1]["type"], "input_image");
     assert_eq!(req_json["input"][1]["type"], "message");
@@ -623,4 +627,39 @@ async fn gemini_generate_sanitizes_tool_schemas_in_request_body() {
         .get("additionalProperties")
         .is_none());
     assert_eq!(sent_params["properties"]["env"]["type"], "object");
+}
+
+#[test]
+fn sanitize_pairs_all_invariants_with_honest_marker() {
+    let contents = vec![
+        json!({"role":"user","parts":[{"text":"mulai"}]}),
+        // ronde terinterupsi: panggilan tanpa jawaban + duplikat id + tak terdeklarasi
+        json!({"role":"model","parts":[
+            {"functionCall":{"id":"a","name":"read_file","args":{}}},
+            {"functionCall":{"id":"b","name":"read_file","args":{}}},
+            {"functionCall":{"id":"b","name":"read_file","args":{}}},
+            {"functionCall":{"id":"c","name":"tool_mati","args":{}}}
+        ]}),
+        // jawaban terbalik urutan + yatim
+        json!({"role":"user","parts":[
+            {"functionResponse":{"id":"b","name":"read_file","response":{"ok":2}}},
+            {"functionResponse":{"id":"a","name":"read_file","response":{"ok":1}}},
+            {"functionResponse":{"id":"z","name":"read_file","response":{"ok":9}}}
+        ]}),
+        json!({"role":"model","parts":[{"functionCall":{"id":"d","name":"read_file","args":{}}}]}),
+        json!({"role":"model","parts":[]}),
+    ];
+    let decls = vec![json!({"name":"read_file"})];
+    let before = contents.clone();
+    let out = super::sanitize::sanitize_tool_pairs(&contents, &decls);
+    assert_eq!(contents, before, "riwayat tersimpan tidak disentuh");
+    let s = serde_json::to_string(&out).unwrap();
+    assert!(s.contains("sanitasi:"), "penanda jujur terlihat: {s}");
+    assert!(!s.contains("tool_mati") && !s.contains("\"z\"") && !s.contains("\"d\""));
+    // jawaban mengikuti urutan panggilan a lalu b
+    let resp = &out[2]["parts"];
+    assert_eq!(resp[0]["functionResponse"]["id"], "a");
+    assert_eq!(resp[1]["functionResponse"]["id"], "b");
+    // turn kosong dibuang, panggilan d tanpa jawaban jadi penanda saja
+    assert_eq!(out.len(), 4);
 }

@@ -14,6 +14,7 @@ mod gemini;
 mod http;
 mod openai_chat;
 mod openai_responses;
+mod sanitize;
 mod types;
 
 #[cfg(test)]
@@ -213,6 +214,9 @@ impl LlmClient {
             (c.api_key.clone(), c.base_url.trim_end_matches('/').to_string())
         };
 
+        // Satu sanitasi pasangan tool untuk semua wire; riwayat tersimpan utuh.
+        let sanitized = sanitize::sanitize_tool_pairs(contents, function_declarations);
+        let contents = &sanitized[..];
         let is_native_google = base_url.contains("googleapis.com") && !base_url.contains("/openai");
         let api_kind = options.api.as_deref().unwrap_or_else(|| {
             if is_native_google {
