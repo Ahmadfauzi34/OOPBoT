@@ -8,7 +8,7 @@ use super::{
 use crate::common::BoxError;
 use crate::llm::{
     function_response_part, user_message_with_images, user_text, FunctionCall, GenerationOptions,
-    TokenUsage,
+    GuardNoticeSlot, TokenUsage,
 };
 use crate::tools::{
     truncate_tool_result_for_context, ToolRegistry, MAX_TOOL_RESULT_CONTEXT_BYTES,
@@ -114,17 +114,25 @@ impl AgentHarness {
         parts.extend(attached_images);
         let contents = vec![json!({ "role": "user", "parts": parts })];
         let sys = "Kamu adalah asisten peringkas percakapan yang akurat dan ringkas. Bila ada gambar terlampir, rangkum detail visual pentingnya.";
+        let guard_slot: GuardNoticeSlot = Default::default();
         let turn = tokio::select! {
             biased;
             _ = wait_cancelled(&mut cancel_rx) => {
-                return Err("Operasi dibatalkan (aborted)".into());
+                // Notice sanitasi (bila ada) sudah di slot sebelum request
+                // di-await; abort tidak membuangnya diam-diam.
+                let guard = guard_slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+                return Err(match guard {
+                    Some(guard) => format!("Operasi dibatalkan (aborted)\n{guard}").into(),
+                    None => "Operasi dibatalkan (aborted)".into(),
+                });
             }
-            res = self.client.generate_with_options(
+            res = self.client.generate_with_options_guard_slot(
                 &active_model,
                 sys,
                 &contents,
                 &[],
                 &gen_options,
+                Some(guard_slot.clone()),
             ) => res?,
         };
         Ok((turn.text, turn.usage))
@@ -621,18 +629,31 @@ impl AgentHarness {
                 None,
             )
             .total_estimated_tokens;
+            // Slot diisi sinkron sesudah sanitasi di dalam generate,
+            // sebelum request di-await: abort di tengah request tetap
+            // bisa menampilkan baris guard, bukan hanya file log.
+            let guard_slot: GuardNoticeSlot = Default::default();
             let turn_res = tokio::select! {
                 biased;
                 _ = wait_cancelled(&mut cancel_rx) => {
+                    if let Some(guard) =
+                        guard_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                    {
+                        self.emit(
+                            AgentEvent::GuardNotice { text: guard },
+                            &collector,
+                        );
+                    }
                     was_aborted = true;
                     break;
                 }
-                res = self.client.generate_with_options(
+                res = self.client.generate_with_options_guard_slot(
                     &active_model,
                     &system_instruction,
                     &history,
                     &decls,
                     &gen_options,
+                    Some(guard_slot.clone()),
                 ) => res,
             };
             let turn = match turn_res {

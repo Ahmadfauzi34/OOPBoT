@@ -34,7 +34,7 @@ pub use types::{
 use crate::config::{parse_models_response, ModelInfo};
 use http::parse_api_json_response;
 use serde_json::Value;
-use std::sync::RwLock;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -42,6 +42,12 @@ struct Credentials {
     api_key: String,
     base_url: String,
 }
+
+/// Slot notice guard yang diisi sinkron sesudah sanitasi, sebelum await
+/// request pertama. Pemanggil yang membatalkan future generate (select!
+/// abort) tetap bisa mengambil barisnya dari slot — notice tidak ikut
+/// terbuang bersama future yang dibatalkan.
+pub type GuardNoticeSlot = Arc<Mutex<Option<String>>>;
 
 /// Baris guard sanitasi wajib keluar di kedua jalur: sukses menempel di
 /// turn (timeline GuardNotice), gagal menempel di pesan error final —
@@ -227,6 +233,29 @@ impl LlmClient {
         function_declarations: &[Value],
         options: &GenerationOptions,
     ) -> Result<ModelTurn, BoxError> {
+        self.generate_with_options_guard_slot(
+            model,
+            system_instruction,
+            contents,
+            function_declarations,
+            options,
+            None,
+        )
+        .await
+    }
+
+    /// Seperti `generate_with_options`, tetapi baris guard sanitasi juga
+    /// disimpan ke `guard_slot` segera sesudah sanitasi (sebelum request
+    /// di-await), supaya jalur abort pemanggil tetap bisa menampilkannya.
+    pub async fn generate_with_options_guard_slot(
+        &self,
+        model: &str,
+        system_instruction: &str,
+        contents: &[Value],
+        function_declarations: &[Value],
+        options: &GenerationOptions,
+        guard_slot: Option<GuardNoticeSlot>,
+    ) -> Result<ModelTurn, BoxError> {
         let (api_key, base_url) = {
             let c = self.creds.read().unwrap_or_else(|e| e.into_inner());
             (c.api_key.clone(), c.base_url.trim_end_matches('/').to_string())
@@ -235,6 +264,9 @@ impl LlmClient {
         // Satu sanitasi pasangan tool untuk semua wire; riwayat tersimpan utuh.
         let (sanitized, guard_notice) =
             sanitize::sanitize_tool_pairs(contents, function_declarations);
+        if let (Some(slot), Some(guard)) = (&guard_slot, &guard_notice) {
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard.clone());
+        }
         let contents = &sanitized[..];
         let is_native_google = base_url.contains("googleapis.com") && !base_url.contains("/openai");
         let api_kind = options.api.as_deref().unwrap_or_else(|| {

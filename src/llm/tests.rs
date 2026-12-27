@@ -705,3 +705,72 @@ async fn sanitize_notice_survives_failed_request() {
         "notice sanitasi hilang di jalur error: {msg}"
     );
 }
+
+#[tokio::test]
+async fn sanitize_notice_survives_cancel_after_sanitize() {
+    // Abort sesudah sanitasi: future generate dibatalkan di tengah request
+    // (server menerima koneksi tapi tak pernah menjawab), baris guard wajib
+    // sudah ada di slot untuk ditampilkan jalur abort — bukan hanya file log.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        // Terima lalu tahan koneksi tanpa menjawab.
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+    let client = std::sync::Arc::new(
+        LlmClient::new_with_base_url(
+            "test-key".into(),
+            "model-uji".into(),
+            Some(format!("http://{addr}/v1")),
+        )
+        .unwrap(),
+    );
+    let contents = vec![
+        user_text("lanjut"),
+        json!({"role":"user","parts":[
+            {"functionResponse":{"id":"z","name":"read_file","response":{"ok":9}}}
+        ]}),
+    ];
+    let decls = vec![json!({"name":"read_file"})];
+    let slot: super::GuardNoticeSlot = Default::default();
+    let task = {
+        let client = client.clone();
+        let slot = slot.clone();
+        tokio::spawn(async move {
+            client
+                .generate_with_options_guard_slot(
+                    "model-uji",
+                    "sys",
+                    &contents,
+                    &decls,
+                    &GenerationOptions {
+                        api: Some("openai-completions".into()),
+                        ..Default::default()
+                    },
+                    Some(slot),
+                )
+                .await
+        })
+    };
+    // Tunggu sanitasi mengisi slot (terjadi sebelum request di-await).
+    for _ in 0..200 {
+        if slot.lock().unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    task.abort();
+    let _ = task.await;
+    let guard = slot
+        .lock()
+        .unwrap()
+        .take()
+        .expect("notice sanitasi hilang di jalur abort");
+    assert!(
+        guard.starts_with("guard: sanitize buang="),
+        "baris guard abort: {guard}"
+    );
+}
