@@ -4,6 +4,11 @@ All notable changes to **OOPBoT** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Behavior standard v3: honest index dates, exact paths, index distillation:** the seeded standard now requires memory dates from the device clock (`date +%F`, never guessed), writes every path in one exact form (no joining slash-terminated folders, closing the `memori//INDEX.md` double slash seen on device), names `~/.oopbot/MEMORY.md`/`USER.md`/`IDENTITY.md` explicitly, and distils a topic index past 200 lines by moving finished projects one line each to `~/.oopbot/memori/topik/arsip-YYYY.md`. Homes carrying the v1 or v2 block upgrade in place through the existing atomic write + receipt path (`upgrade v2->v3`); user edits outside the block stay verbatim and the 4,000-character context cap still refuses oversize results.
+
 ## [0.5.44] - 2026-12-27
 
 ### Fixed
