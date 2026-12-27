@@ -291,11 +291,14 @@ impl Tool for RunShell {
                 }
                 let stdout = take_buffer(&stdout_buf);
                 let stderr = take_buffer(&stderr_buf);
+                let guard = crate::common::guard_receipt::record(
+                    crate::common::guard_receipt::timeout_line("run_shell", timeout),
+                );
                 Err(format!(
                     "timeout setelah {} detik; proses dihentikan. \
                      Naikkan `timeout_secs` (maks 600) untuk perintah yang memang lama, \
                      atau pakai `background_start` untuk kerja tanpa batas.\n\
-                     stdout parsial:\n{}\nstderr parsial:\n{}",
+                     stdout parsial:\n{}\nstderr parsial:\n{}\n{}",
                     timeout,
                     if stdout.is_empty() {
                         "(kosong)"
@@ -307,6 +310,7 @@ impl Tool for RunShell {
                     } else {
                         &stderr
                     },
+                    guard,
                 ))
             }
             Ok(Err(e)) => {

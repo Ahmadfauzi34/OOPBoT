@@ -23,7 +23,44 @@ pub(super) fn map_tool_for_oopbot_ui(tool_name: &str, args: &Value) -> (String, 
     }
 }
 
+/// Teks timeline untuk ToolCallEnd. Hasil terpotong berbentuk wrapper
+/// `{truncated, text}` tanpa field `error` — cabang Error/Rejected wajib
+/// menampilkan teks wrapper itu (termasuk baris guard), bukan literal
+/// "error" dari field yang sudah hilang.
+pub(super) fn tool_end_display(
+    status: &ToolStatus,
+    tool_name: &str,
+    output: &Value,
+) -> (String, bool) {
+    if output["truncated"].as_bool() == Some(true) {
+        if let Some(text) = output["text"].as_str() {
+            return (text.to_string(), !matches!(status, ToolStatus::Done));
+        }
+    }
+    match status {
+        ToolStatus::Rejected => (
+            output["error"]
+                .as_str()
+                .unwrap_or("User menolak eksekusi tool ini. Tanyakan alternatif ke user.")
+                .to_string(),
+            true,
+        ),
+        ToolStatus::Error => (
+            output["error"].as_str().unwrap_or("error").to_string(),
+            true,
+        ),
+        _ => format_tool_output(tool_name, output),
+    }
+}
+
 pub(super) fn format_tool_output(tool_name: &str, val: &Value) -> (String, bool) {
+    // Hasil terpotong kehilangan field aslinya (stdout/content/...);
+    // teks wrapper — termasuk baris guard — adalah permukaan timeline-nya.
+    if val["truncated"].as_bool() == Some(true) {
+        if let Some(text) = val["text"].as_str() {
+            return (text.to_string(), false);
+        }
+    }
     match tool_name {
         "run_shell" => {
             let stdout = val["stdout"].as_str().unwrap_or_default();
@@ -425,27 +462,8 @@ impl EventSink for RpcEventSink {
                     .remove(call_id)
                     .unwrap_or_else(|| map_tool_for_oopbot_ui(tool_name, &Value::Null));
 
-                let (display_text, is_error) = match status {
-                    ToolStatus::Rejected => {
-                        let msg = output["error"]
-                            .as_str()
-                            .unwrap_or("User menolak eksekusi tool ini. Tanyakan alternatif ke user.")
-                            .to_string();
-                        (msg, true)
-                    }
-                    ToolStatus::Error => {
-                        let msg = output["error"].as_str().unwrap_or("error").to_string();
-                        (msg, true)
-                    }
-                    ToolStatus::Done => {
-                        let (text, is_err) = format_tool_output(tool_name, output);
-                        (text, is_err)
-                    }
-                    _ => {
-                        let (text, is_err) = format_tool_output(tool_name, output);
-                        (text, is_err)
-                    }
-                };
+                let (display_text, is_error) =
+                    tool_end_display(status, tool_name, output);
 
                 let details_opt = output.get("details").filter(|v| !v.is_null()).cloned();
 
@@ -531,6 +549,17 @@ impl EventSink for RpcEventSink {
                         }
                     }
                 }
+            }
+            AgentEvent::GuardNotice { text } => {
+                // Notice tersimpan Android (SavedNotice): baris guard
+                // tampil di timeline dan selamat reload, sama seperti log.
+                self.emit(&json!({
+                    "type": "extension_ui_request",
+                    "id": "guard-notice",
+                    "method": "notify",
+                    "notifyType": "warning",
+                    "message": text
+                }));
             }
             AgentEvent::AssistantText { text } => {
                 let mut internal = self.internal.lock().unwrap_or_else(|e| e.into_inner());

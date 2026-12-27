@@ -89,14 +89,34 @@ impl EventSink for CliEventSink {
                     }
                 }
                 ToolStatus::Rejected => {
+                    // Wrapper terpotong tak punya field error: tampilkan
+                    // teksnya (termasuk baris guard), bukan pesan generik.
+                    if output["truncated"].as_bool() == Some(true) {
+                        if let Some(text) = output["text"].as_str() {
+                            for line in crate::tools::truncate_tool_result_text(text, 1200).lines() {
+                                println!("│  │ {}", line);
+                            }
+                        }
+                    }
                     println!("│  └─ 🚫 ditolak user");
                 }
                 ToolStatus::Error => {
-                    let err = output["error"].as_str().unwrap_or("error");
-                    println!("│  └─ ❌ {} ({} ms)", err, duration_ms);
+                    let err = if output["truncated"].as_bool() == Some(true) {
+                        output["text"].as_str().unwrap_or("error")
+                    } else {
+                        output["error"].as_str().unwrap_or("error")
+                    };
+                    println!(
+                        "│  └─ ❌ {} ({} ms)",
+                        crate::tools::truncate_tool_result_text(err, 1200),
+                        duration_ms
+                    );
                 }
                 _ => {}
             },
+            AgentEvent::GuardNotice { text } => {
+                println!("├─ 🛡 {}", text);
+            }
             AgentEvent::AssistantText { .. } => {}
             AgentEvent::TurnEnd {
                 steps_count,

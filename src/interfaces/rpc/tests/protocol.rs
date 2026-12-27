@@ -28,6 +28,76 @@ fn maps_tools_for_oopbot_timeline() {
 }
 
 #[test]
+fn truncated_tool_output_shows_guard_line_on_timeline() {
+    let val = json!({
+        "truncated": true,
+        "text": "[hasil tool terpotong]\nisi\nguard: truncate tool=run_shell 100000/200000 byte"
+    });
+    let (text, is_err) = format_tool_output("run_shell", &val);
+    assert!(!is_err);
+    assert!(text.contains("guard: truncate tool=run_shell"), "{text}");
+}
+
+#[test]
+fn truncated_error_and_rejected_show_wrapper_not_literal_error() {
+    // Wrapper terpotong kehilangan field `error`; cabang Error/Rejected
+    // wajib menampilkan teks wrapper + baris guard, bukan literal "error".
+    let val = json!({
+        "truncated": true,
+        "text": "[hasil tool terpotong]\nisi\nguard: truncate tool=run_shell 100000/200000 byte"
+    });
+    for status in [ToolStatus::Error, ToolStatus::Rejected] {
+        let (text, is_err) = tool_end_display(&status, "run_shell", &val);
+        assert!(is_err, "{status:?}");
+        assert!(text.contains("guard: truncate tool=run_shell"), "{text}");
+        assert_ne!(text, "error");
+    }
+    // Tanpa wrapper, pesan error asli tetap yang tampil.
+    let plain = json!({ "error": "gagal nyata" });
+    let (text, is_err) = tool_end_display(&ToolStatus::Error, "run_shell", &plain);
+    assert!(is_err);
+    assert_eq!(text, "gagal nyata");
+}
+
+#[test]
+fn guard_notice_reaches_timeline_as_saved_notice() {
+    let ui_state = Arc::new(Mutex::new(RpcUiState::default()));
+    let emitted = Arc::new(Mutex::new(Vec::new()));
+    let emitted_clone = emitted.clone();
+    let sink = RpcEventSink::with_emitter(ui_state, move |val| {
+        emitted_clone.lock().unwrap().push(val.clone());
+    });
+    sink.on_event(&AgentEvent::GuardNotice {
+        text: "guard: sanitize buang=2 sebab=jawaban-yatim".to_string(),
+    });
+    let lines = emitted.lock().unwrap().clone();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["type"], "extension_ui_request");
+    assert_eq!(lines[0]["method"], "notify");
+    assert_eq!(
+        lines[0]["message"],
+        "guard: sanitize buang=2 sebab=jawaban-yatim"
+    );
+}
+
+#[test]
+fn sanitize_guard_notice_extracted_from_error_tail() {
+    let ev = sanitize_guard_notice_event(
+        "429 throttle\nguard: sanitize buang=2 sebab=tool-tak-terdeklarasi,jawaban-yatim",
+    )
+    .expect("baris guard di ekor error");
+    assert_eq!(ev["type"], "extension_ui_request");
+    assert_eq!(ev["id"], "guard-notice");
+    assert_eq!(
+        ev["message"],
+        "guard: sanitize buang=2 sebab=tool-tak-terdeklarasi,jawaban-yatim"
+    );
+    // Error polos / baris guard lain tidak memalsukan notice sanitasi.
+    assert!(sanitize_guard_notice_event("429 throttle").is_none());
+    assert!(sanitize_guard_notice_event("gagal\nguard: retry habis kelas=x percobaan=3").is_none());
+}
+
+#[test]
 fn formats_shell_exit_code_for_step_figure() {
     let val = json!({
         "stdout": "hello",
