@@ -158,7 +158,6 @@ pub(crate) async fn resolve_and_pin(
         .collect();
     let pinned = validate_resolved(&addrs)?;
     Ok(Some((host_str.to_string(), pinned)))
-    }
 }
 
 /// Redirect tidak boleh menurunkan https ke http.
