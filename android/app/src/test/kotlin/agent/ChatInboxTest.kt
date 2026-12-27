@@ -3,6 +3,8 @@ package app.oopbot.agent
 import app.oopbot.core.model.ChatLocation
 import app.oopbot.core.model.InboxEntry
 import app.oopbot.core.model.InboxReason
+import app.oopbot.data.InMemorySharedPreferences
+import app.oopbot.data.Preferences
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -140,6 +142,24 @@ class ChatInboxTest {
 
     inbox.setArchived(setOf("archived"))
     inbox.add(entry("archived", InboxReason.Exited))
+
+    assertEquals(listOf("kept"), paths())
+  }
+
+  @Test
+  fun aPreSystemArchiveMarkStillTakesTheCurrentSpellingOut() {
+    val legacy = "/data/data/com.termux/files/home/.oopbot/sessions/a.jsonl"
+    val current = "/data/data/com.termux/files/home/.oopbot/system/sessions/a.jsonl"
+    val preferences = Preferences(
+      InMemorySharedPreferences(mapOf("archivedSessions" to """{"$legacy":1000}""")),
+      "build-1",
+    )
+    inbox.add(entry(current, InboxReason.Finished))
+    inbox.add(entry("kept", InboxReason.Finished))
+
+    // AppGraph feeds the inbox exactly these keys; they arrive canonical, so the current spelling is dropped.
+    inbox.setArchived(preferences.archivedSessions.value.keys)
+    inbox.add(entry(current, InboxReason.Exited))
 
     assertEquals(listOf("kept"), paths())
   }

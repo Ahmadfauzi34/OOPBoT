@@ -100,7 +100,9 @@ class PreferencesMigrationTest {
     val dbFile = folder.newFile("prefs-legacy-archive.db")
     JdbcSqlDb(dbFile).use { sqlDb ->
       val prefs = Preferences(xmlPrefs, "build-1", OopbotDatabase(sqlDb, syncExecutor))
-      assertEquals(mapOf(legacy to 1000L), prefs.archivedSessions.value)
+      // The read point canonicalizes: the archived screens test `path in marks` by the current spelling.
+      assertEquals(mapOf(current to 1000L), prefs.archivedSessions.value)
+      assertTrue(current in prefs.archivedSessions.value)
       // Restore and delete both reach the mark through unarchiveSessions, by the current spelling.
       prefs.unarchiveSessions(listOf(current))
       assertEquals(emptyMap<String, Long>(), prefs.archivedSessions.value)
@@ -142,5 +144,101 @@ class PreferencesMigrationTest {
     assertEquals(mapOf(current to 1000L), prefs.archivedSessions.value)
     prefs.unarchiveSessions(listOf(current))
     assertEquals(emptyMap<String, Long>(), prefs.archivedSessions.value)
+  }
+
+  @Test
+  fun legacyArchivedMarkReadsCanonicalWithoutDatabase() {
+    val legacy = "/data/data/com.termux/files/home/.oopbot/sessions/a.jsonl"
+    val current = "/data/data/com.termux/files/home/.oopbot/system/sessions/a.jsonl"
+    val prefs = Preferences(
+      InMemorySharedPreferences(mapOf("archivedSessions" to """{"$legacy":1000,"$current":2000}""")),
+      "build-1",
+    )
+    // Both archived screens bounce back unless `path in marks` by the current spelling; two spellings, one mark.
+    assertEquals(mapOf(current to 1000L), prefs.archivedSessions.value)
+    assertTrue(current in prefs.archivedSessions.value)
+    assertFalse(legacy in prefs.archivedSessions.value)
+  }
+
+  @Test
+  fun preSystemRowsAlreadyInDatabaseReadCanonical() {
+    val legacy = "/data/data/com.termux/files/home/.oopbot/sessions/a.jsonl"
+    val current = "/data/data/com.termux/files/home/.oopbot/system/sessions/a.jsonl"
+    val dbFile = folder.newFile("prefs-legacy-rows.db")
+    JdbcSqlDb(dbFile).use { sqlDb ->
+      val database = OopbotDatabase(sqlDb, syncExecutor)
+      // Migrate first (empty), then plant the rows an older build's migration left behind.
+      Preferences(InMemorySharedPreferences(), "build-1", database)
+      sqlDb.exec(
+        "INSERT INTO session_meta(path, archived_at, touched_at) VALUES (?, ?, NULL)",
+        arrayOf(legacy, 1000L),
+      )
+      sqlDb.exec(
+        "INSERT INTO session_meta(path, archived_at, touched_at) VALUES (?, ?, NULL)",
+        arrayOf(current, 2000L),
+      )
+      val prefs = Preferences(InMemorySharedPreferences(), "build-1", database)
+      assertEquals(mapOf(current to 1000L), prefs.archivedSessions.value)
+      assertTrue(current in prefs.archivedSessions.value)
+    }
+  }
+
+  @Test
+  fun legacyMigrationCollapsesTwoSpellingsIntoOneCanonicalRow() {
+    val legacy = "/data/data/com.termux/files/home/.oopbot/sessions/a.jsonl"
+    val current = "/data/data/com.termux/files/home/.oopbot/system/sessions/a.jsonl"
+    val xmlPrefs = InMemorySharedPreferences(
+      mapOf(
+        "archivedSessions" to """{"$legacy":1000,"$current":2000}""",
+        "touchedSessions" to """{"$legacy":3000,"$current":4000}""",
+      ),
+    )
+    val dbFile = folder.newFile("prefs-legacy-one-row.db")
+    JdbcSqlDb(dbFile).use { sqlDb ->
+      val prefs = Preferences(xmlPrefs, "build-1", OopbotDatabase(sqlDb, syncExecutor))
+      assertEquals(mapOf(current to 1000L), prefs.archivedSessions.value)
+      assertEquals(mapOf(current to 4000L), prefs.touchedSessions.value)
+      val rows = sqlDb.query("SELECT path, archived_at, touched_at FROM session_meta") {
+        Triple(it.string(0), it.longOrNull(1), it.longOrNull(2))
+      }
+      // Earliest archived time, latest touched time, one canonical row.
+      assertEquals(listOf(Triple(current, 1000L, 4000L)), rows)
+    }
+  }
+
+  @Test
+  fun touchByEitherSpellingWritesOnlyTheCanonicalKey() {
+    val legacy = "/data/data/com.termux/files/home/.oopbot/sessions/a.jsonl"
+    val current = "/data/data/com.termux/files/home/.oopbot/system/sessions/a.jsonl"
+    val noDb = Preferences(
+      InMemorySharedPreferences(mapOf("touchedSessions" to """{"$legacy":1000}""")),
+      "build-1",
+    )
+    noDb.touchSessions(listOf(legacy), at = 2000L)
+    assertEquals(mapOf(current to 2000L), noDb.touchedSessions.value)
+
+    val dbFile = folder.newFile("prefs-touch-canonical.db")
+    JdbcSqlDb(dbFile).use { sqlDb ->
+      val database = OopbotDatabase(sqlDb, syncExecutor)
+      Preferences(InMemorySharedPreferences(), "build-1", database)
+      // A pre-`system/` row that is both archived and touched: touching collapses it, keeping the archive mark.
+      sqlDb.exec(
+        "INSERT INTO session_meta(path, archived_at, touched_at) VALUES (?, ?, ?)",
+        arrayOf(legacy, 1000L, 1500L),
+      )
+      val prefs = Preferences(InMemorySharedPreferences(), "build-1", database)
+      prefs.touchSessions(listOf(current), at = 2000L)
+      assertEquals(mapOf(current to 2000L), prefs.touchedSessions.value)
+      assertEquals(mapOf(current to 1000L), prefs.archivedSessions.value)
+      val rows = sqlDb.query("SELECT path, archived_at, touched_at FROM session_meta") {
+        Triple(it.string(0), it.longOrNull(1), it.longOrNull(2))
+      }
+      assertEquals(listOf(Triple(current, 1000L, 2000L)), rows)
+    }
+    JdbcSqlDb(dbFile).use { reopenedDb ->
+      val restored = Preferences(InMemorySharedPreferences(), "build-1", OopbotDatabase(reopenedDb, syncExecutor))
+      assertEquals(mapOf(current to 2000L), restored.touchedSessions.value)
+      assertEquals(mapOf(current to 1000L), restored.archivedSessions.value)
+    }
   }
 }
