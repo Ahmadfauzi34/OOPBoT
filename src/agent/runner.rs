@@ -160,7 +160,7 @@ impl AgentHarness {
                 let mut wrapped = truncate_tool_result_for_context(result, budget);
                 if let Some(text) = wrapped
                     .get_mut("text")
-                    .and_then(Value::as_str)
+                    .and_then(|v| v.as_str())
                     .map(str::to_string)
                 {
                     wrapped["text"] = json!(format!("{text}\n{guard}"));
