@@ -151,7 +151,9 @@ pub(crate) async fn resolve_and_pin(
     if host_str.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().is_ok() {
         return Ok(None);
     }
-    let port = url.port_or_known_port().ok_or("port-tidak-diketahui")?;
+    let port = url
+        .port()
+        .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host_str, port))
         .await
         .map_err(|_| "dns-gagal")?
