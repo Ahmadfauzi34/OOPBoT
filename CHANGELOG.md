@@ -4,7 +4,7 @@ All notable changes to **OOPBoT** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.45] - 2026-12-27
 
 ### Fixed
 - **Standard receipt log stays bounded and every refusal is recorded:** an `AGENTS.md` carrying the standard's `## A. Memori` heading without a version marker — the one touch that used to stay silent — now leaves a `refuse heading-without-marker` receipt instead of looking like success. Repeated refusals for the same reason no longer add a line each host start, `data/log/agents-standard.log` is trimmed to its last 100 lines, and stale atomic-write temp files (`.AGENTS.md.tmp-*` older than ten minutes, left by a crash) are swept on host start while a fresh temp another host may still be writing is left alone.
