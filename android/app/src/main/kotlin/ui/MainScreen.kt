@@ -252,7 +252,9 @@ private fun RequestedChatEffect(
     requestedChat.filterNotNull().collect { chat ->
       requestedChat.value = null
       when {
-        sessionArchive.isArchived(chat.sessionPath) -> onOpenArchivedChat(OopbotHome.canonicalSessionPath(chat.sessionPath))
+        sessionArchive.isArchived(chat.sessionPath) ->
+          onOpenArchivedChat(OopbotHome.canonicalSessionPath(chat.sessionPath))
+
         actions.openChat(Pane.Primary, chat.cwd, chat.sessionPath) -> onShown()
       }
     }
