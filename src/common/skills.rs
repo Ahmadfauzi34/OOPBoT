@@ -23,7 +23,7 @@ pub(crate) const BUILTIN_SLASH: &[&str] = &[
     "scan", "token", "models", "model", "thinking", "provider", "max-tokens", "clear", "todos",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkillSource {
     Home,
     Workspace,
