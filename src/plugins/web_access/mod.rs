@@ -309,7 +309,13 @@ impl Tool for FetchPageTool {
         // Redirect manual ≤5, dinilai ulang per hop sebelum connect.
         let res = loop {
             let client = if self.allow_private_for_tests {
-                self.client.clone()
+                // Klien tes pun tidak boleh mengikuti redirect sendiri:
+                // loop manual di bawah yang menilai tiap hop.
+                reqwest::Client::builder()
+                    .timeout(Duration::from_secs(15))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .map_err(|e| format!("Gagal membangun klien HTTP: {e}"))?
             } else {
                 let pin = ssrf::resolve_and_pin(&current, raw_host.as_deref())
                     .await
