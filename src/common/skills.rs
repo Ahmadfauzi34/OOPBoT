@@ -15,12 +15,20 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MAX_CATALOG_CHARS: usize = 4_000;
-const MAX_DESCRIPTION_CHARS: usize = 500;
+const MAX_DESCRIPTION_CHARS: usize = 1024;
 const MAX_BODY_CHARS: usize = 16_000;
 const MAX_READ_BYTES: u64 = 256 * 1024;
 /// Slash bawaan RPC: skill senama dinyatakan bentrok, tidak menimpa.
 pub(crate) const BUILTIN_SLASH: &[&str] = &[
-    "scan", "token", "models", "model", "thinking", "provider", "max-tokens", "clear", "todos",
+    "scan",
+    "token",
+    "models",
+    "model",
+    "thinking",
+    "provider",
+    "max-tokens",
+    "clear",
+    "todos",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +77,7 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !name.starts_with('-')
         && !name.ends_with('-')
+        && !name.contains("--")
 }
 
 /// Parse frontmatter `---` sederhana: name/description/allowed-tools.
@@ -81,16 +90,43 @@ fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), Stri
     let (mut name, mut description, mut allowed) = (None, None, Vec::new());
     let mut body_start = None;
     let mut offset = text.lines().next().map_or(0, |l| l.len() + 1);
-    for line in lines {
+    let mut lines = lines.peekable();
+    while let Some(line) = lines.next() {
         offset += line.len() + 1;
         if line.trim() == "---" {
             body_start = Some(offset.min(text.len()));
             break;
         }
-        let Some((key, value)) = line.split_once(':') else {
+        let Some((key, raw_value)) = line.split_once(':') else {
             continue;
         };
-        let value = value.trim().trim_matches('"').trim_matches('\'');
+        // YAML block scalar standar: `description: >` (folded) / `|`
+        // (literal), isi baris terindentasi berikutnya.
+        let raw_trim = raw_value.trim();
+        let owned_value;
+        let value = if matches!(raw_trim, ">" | ">-" | ">+" | "|" | "|-" | "|+") {
+            let folded = raw_trim.starts_with('>');
+            let mut parts: Vec<String> = Vec::new();
+            while let Some(next) = lines.peek() {
+                if next.trim() == "---" || (!next.is_empty() && !next.starts_with([' ', '\t'])) {
+                    break;
+                }
+                let next = lines.next().unwrap();
+                offset += next.len() + 1;
+                parts.push(next.trim().to_string());
+            }
+            while parts.last().is_some_and(|p| p.is_empty()) {
+                parts.pop();
+            }
+            owned_value = if folded {
+                parts.join(" ")
+            } else {
+                parts.join("\n")
+            };
+            owned_value.trim()
+        } else {
+            raw_trim.trim_matches('"').trim_matches('\'')
+        };
         match key.trim() {
             "name" => name = Some(value.to_string()),
             "description" => description = Some(value.to_string()),
@@ -116,6 +152,17 @@ fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), Stri
 }
 
 fn scan_root(root: &Path, source: SkillSource, catalog: &mut SkillCatalog) {
+    // Akar skills sendiri symlink tidak diikuti (kelas sama folder skill).
+    if std::fs::symlink_metadata(root)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        catalog.invalid.push(InvalidSkill {
+            label: format!("skills ({})", source.label()),
+            reason: "akar skills symlink tidak diikuti".into(),
+        });
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
@@ -149,8 +196,8 @@ fn scan_root(root: &Path, source: SkillSource, catalog: &mut SkillCatalog) {
             continue;
         }
         let mut raw = Vec::new();
-        let read = std::fs::File::open(&path)
-            .and_then(|f| f.take(MAX_READ_BYTES).read_to_end(&mut raw));
+        let read =
+            std::fs::File::open(&path).and_then(|f| f.take(MAX_READ_BYTES).read_to_end(&mut raw));
         if read.is_err() {
             catalog.invalid.push(InvalidSkill {
                 label: folder,
@@ -170,7 +217,7 @@ fn scan_root(root: &Path, source: SkillSource, catalog: &mut SkillCatalog) {
                 } else if name != folder {
                     Some("name tidak cocok nama folder")
                 } else if description.chars().count() > MAX_DESCRIPTION_CHARS {
-                    Some("description melewati 500 karakter")
+                    Some("description melewati 1024 karakter")
                 } else if BUILTIN_SLASH.contains(&name.as_str()) {
                     Some("nama bentrok slash bawaan")
                 } else {
@@ -186,10 +233,9 @@ fn scan_root(root: &Path, source: SkillSource, catalog: &mut SkillCatalog) {
                 if let Some(existing) = catalog.skills.iter_mut().find(|s| s.name == name) {
                     // Workspace menang atas rumah; sesama akar: pertama menang.
                     if source == SkillSource::Workspace && existing.source == SkillSource::Home {
-                        catalog.shadowed.push(format!(
-                            "{} (rumah tertutup workspace)",
-                            existing.name
-                        ));
+                        catalog
+                            .shadowed
+                            .push(format!("{} (rumah tertutup workspace)", existing.name));
                         *existing = Skill {
                             name,
                             description,
@@ -223,11 +269,21 @@ pub(crate) fn discover(config_dir: &Path, cwd: &Path) -> SkillCatalog {
     if config_dir.file_name().is_some_and(|n| n == ".oopbot") {
         scan_root(&config_dir.join("skills"), SkillSource::Home, &mut catalog);
     }
-    scan_root(
-        &cwd.join(".agents/skills"),
-        SkillSource::Workspace,
-        &mut catalog,
-    );
+    if std::fs::symlink_metadata(cwd.join(".agents"))
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        catalog.invalid.push(InvalidSkill {
+            label: "skills (workspace)".into(),
+            reason: "akar skills symlink tidak diikuti".into(),
+        });
+    } else {
+        scan_root(
+            &cwd.join(".agents/skills"),
+            SkillSource::Workspace,
+            &mut catalog,
+        );
+    }
     catalog.skills.sort_by(|a, b| a.name.cmp(&b.name));
     catalog
 }
@@ -247,33 +303,40 @@ pub(crate) fn catalog_section(catalog: &SkillCatalog) -> String {
          declaration, not permission — existing tool confirmation cards \
          still apply unchanged.",
     );
+    // Cap total: valid + invalid + shadowed semua dihitung, penanda
+    // omitted ikut di dalam cap (cadangan ruang di akhir).
     let mut omitted = 0usize;
-    for skill in &catalog.skills {
-        let line = format!(
-            "\n- {} ({}): {}",
-            skill.name,
-            skill.source.label(),
-            skill.description
-        );
-        if out.chars().count() + line.chars().count() > MAX_CATALOG_CHARS {
+    let mut push_capped = |out: &mut String, line: String| {
+        if out.chars().count() + line.chars().count() > MAX_CATALOG_CHARS - 80 {
             omitted += 1;
-            continue;
+        } else {
+            out.push_str(&line);
         }
-        out.push_str(&line);
+    };
+    for skill in &catalog.skills {
+        push_capped(
+            &mut out,
+            format!(
+                "\n- {} ({}): {}",
+                skill.name,
+                skill.source.label(),
+                skill.description
+            ),
+        );
+    }
+    for inv in &catalog.invalid {
+        push_capped(
+            &mut out,
+            format!("\n- [invalid skill: {} — {}]", inv.label, inv.reason),
+        );
+    }
+    for name in &catalog.shadowed {
+        push_capped(&mut out, format!("\n- [shadowed skill: {name}]"));
     }
     if omitted > 0 {
         out.push_str(&format!(
-            "\n[omitted by the skill-catalog cap: {omitted} skill(s)]"
+            "\n[omitted by the skill-catalog cap: {omitted} entries]"
         ));
-    }
-    for inv in &catalog.invalid {
-        out.push_str(&format!(
-            "\n- [invalid skill: {} — {}]",
-            inv.label, inv.reason
-        ));
-    }
-    for name in &catalog.shadowed {
-        out.push_str(&format!("\n- [shadowed skill: {name}]"));
     }
     out
 }
@@ -372,7 +435,11 @@ mod tests {
         assert!(section.contains("Merapikan catatan"), "{section}");
         assert!(!section.contains("ISI RAHASIA"), "isi bocor: {section}");
         assert!(section.contains("not permission"), "{section}");
-        let skill = catalog.skills.iter().find(|s| s.name == "rapikan-catatan").unwrap();
+        let skill = catalog
+            .skills
+            .iter()
+            .find(|s| s.name == "rapikan-catatan")
+            .unwrap();
         assert_eq!(skill.allowed_tools, vec!["read_file", "write_file"]);
     }
 
@@ -441,5 +508,86 @@ mod tests {
         let custom = home.parent().unwrap().join("bukan-rumah");
         std::fs::create_dir_all(custom.join("skills")).unwrap();
         assert!(discover(&custom, &ws).skills.is_empty());
+    }
+    #[test]
+    fn catalog_cap_counts_invalid_and_shadowed() {
+        let (home, ws) = fixture("cap");
+        for i in 0..200 {
+            write_skill(
+                &home.join("skills"),
+                &format!("rusak-{i}"),
+                "tanpa frontmatter\n",
+            );
+        }
+        let catalog = discover(&home, &ws);
+        assert_eq!(catalog.invalid.len(), 200);
+        let section = catalog_section(&catalog);
+        assert!(
+            section.chars().count() <= MAX_CATALOG_CHARS,
+            "{}",
+            section.chars().count()
+        );
+        assert!(
+            section.contains("omitted by the skill-catalog cap"),
+            "{section}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_skills_root_not_followed() {
+        let (home, ws) = fixture("rootsym");
+        let outside = home.parent().unwrap().join("outside");
+        write_skill(
+            &outside,
+            "luar",
+            "---\nname: luar\ndescription: skill di luar akar\n---\nx\n",
+        );
+        std::fs::remove_dir_all(home.join("skills")).unwrap();
+        std::os::unix::fs::symlink(&outside, home.join("skills")).unwrap();
+        std::fs::remove_dir_all(ws.join(".agents")).unwrap();
+        std::os::unix::fs::symlink(&outside, ws.join(".agents")).unwrap();
+        let catalog = discover(&home, &ws);
+        assert!(
+            catalog.skills.is_empty(),
+            "{:?}",
+            catalog.skills.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
+        assert_eq!(catalog.invalid.len(), 2, "{:?}", catalog.invalid);
+    }
+
+    #[test]
+    fn standard_compat_desc_1024_block_scalar_and_double_hyphen() {
+        let (home, ws) = fixture("compat");
+        let desc = "kata ".repeat(200); // 1000 char <=1024
+        write_skill(
+            &home.join("skills"),
+            "panjang",
+            &format!("---\nname: panjang\ndescription: {desc}\n---\nx\n"),
+        );
+        write_skill(&home.join("skills"), "lipat", "---\nname: lipat\ndescription: >\n  Merapikan catatan\n  harian menjadi ringkasan\nallowed-tools: read_file\n---\nisi\n");
+        write_skill(
+            &home.join("skills"),
+            "a--b",
+            "---\nname: a--b\ndescription: nama strip ganda tidak standar\n---\nx\n",
+        );
+        let catalog = discover(&home, &ws);
+        let names: Vec<_> = catalog.skills.iter().map(|s| s.name.as_str()).collect();
+        assert!(
+            names.contains(&"panjang"),
+            "{names:?} {:?}",
+            catalog.invalid
+        );
+        let lipat = catalog.skills.iter().find(|s| s.name == "lipat").unwrap();
+        assert_eq!(
+            lipat.description,
+            "Merapikan catatan harian menjadi ringkasan"
+        );
+        assert_eq!(lipat.allowed_tools, vec!["read_file"]);
+        assert!(
+            catalog.invalid.iter().any(|i| i.label == "a--b"),
+            "{:?}",
+            catalog.invalid
+        );
     }
 }
