@@ -420,6 +420,15 @@ pub struct RpcRuntime {
     /// Nama skill teraktivasi sesi ini (isi SKILL.md ditempel ke
     /// instruksi; aktivasi berulang tidak menggandakan).
     pub(super) activated_skills: Arc<Mutex<Vec<String>>>,
+    /// Baris receipt skill invalid yang sudah dilaporkan sesi ini
+    /// (timeline + guard.log sekali per label+sebab; skill yang
+    /// diperbaiki lalu rusak lagi dilaporkan lagi).
+    pub(super) reported_invalid_skills: Mutex<HashSet<(String, String)>>,
+    /// Notice skill menunggu permukaan timeline: refresh yang
+    /// dipanggil tanpa timeline (start, pindah sesi, aktivasi)
+    /// mengantre di sini, turn/compaction berikutnya menampilkannya
+    /// — receipt tidak hilang hanya karena refresh pertama diam.
+    pub(super) pending_skill_notices: Mutex<Vec<String>>,
 }
 
 impl RpcRuntime {
@@ -638,6 +647,8 @@ impl RpcRuntime {
             completed_seq_tx,
             http_scan_lock: tokio::sync::Mutex::new(()),
             activated_skills,
+            reported_invalid_skills: Mutex::new(HashSet::new()),
+            pending_skill_notices: Mutex::new(Vec::new()),
         };
 
         let clamped = rt
@@ -661,15 +672,41 @@ impl RpcRuntime {
     /// instruksi dasar. Dipanggil tiap sesi dimuat (baru/pindah/fork/clone
     /// lewat `apply_loaded_session`) supaya editan user tercermin di sesi
     /// berikutnya tanpa restart proses; cap ditegakkan loader-nya.
-    /// Kembalikan baris receipt skill teraktivasi yang hilang pada
-    /// refresh ini (sudah tercatat di guard.log; pemanggil yang punya
-    /// permukaan timeline menampilkannya).
-    pub(super) fn refresh_home_context(&self) -> Vec<String> {
+    /// Baris receipt skill teraktivasi yang hilang pada refresh ini
+    /// (sudah tercatat di guard.log) diantre ke pending notices —
+    /// bukan dikembalikan untuk dibuang pemanggil tanpa timeline
+    /// (reload sesi sama, aktivasi skill lain: sel hanya-file).
+    /// Pemanggil yang punya permukaan timeline men-drain antrean
+    /// sekali; baris identik yang belum tampil tidak digandakan.
+    pub(super) fn refresh_home_context(&self) {
         let mut instruction =
             with_home_context(&self.base_system_instruction, &self.config_dir);
         // Katalog skill: hanya name+description (progressive disclosure);
         // isi skill teraktivasi ditempel sesudahnya, sekali per nama.
         let catalog = skills::discover(&self.config_dir, &self.cwd);
+        // Skill invalid ber-receipt sebab di timeline + guard.log,
+        // sekali per label+sebab per sesi — bukan hanya baris
+        // katalog system yang tidak dilihat user (falsifier
+        // v0.5.47: invalid hilang senyap dari permukaan user).
+        {
+            let current: HashSet<(String, String)> =
+                catalog.invalid.iter().map(skills::invalid_identity).collect();
+            let mut reported = self
+                .reported_invalid_skills
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            reported.retain(|line| current.contains(line));
+            let mut pending = self
+                .pending_skill_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for inv in &catalog.invalid {
+                let line = skills::invalid_line(inv);
+                if reported.insert(skills::invalid_identity(inv)) && !pending.contains(&line) {
+                    pending.push(crate::common::guard_receipt::record(line));
+                }
+            }
+        }
         let section = skills::catalog_section(&catalog);
         if !section.is_empty() {
             instruction.push_str("\n\n");
@@ -709,6 +746,18 @@ impl RpcRuntime {
                         .saturating_sub(attachment_used + heading.len() + reserve);
                     if budget < 256 {
                         omitted.push(skill.name.clone());
+                        // Badan tidak terlampir: dedup dicabut +
+                        // receipt, supaya aktivasi ulang jujur
+                        // dicoba lagi, bukan dijawab sudah-aktif
+                        // di atas isi yang tidak ada (kelas yang
+                        // sama dengan skill hilang).
+                        self.activated_skills
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .retain(|n| n != name);
+                        missing_lines.push(crate::common::guard_receipt::record(
+                            skills::missing_line(name, "cap-lampiran"),
+                        ));
                         continue;
                     }
                     match skills::load_body_capped(skill, budget) {
@@ -767,7 +816,60 @@ impl RpcRuntime {
             instruction.push_str(&marker);
         }
         self.agent.set_system_instruction(instruction);
-        missing_lines
+        if !missing_lines.is_empty() {
+            let mut pending = self
+                .pending_skill_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for line in missing_lines {
+                if !pending.contains(&line) {
+                    pending.push(line);
+                }
+            }
+        }
+    }
+
+    /// Ambil notice skill terantre untuk ditampilkan di timeline
+    /// pemanggil (turn / compaction). Sekali ambil, antrean kosong.
+    pub(super) fn drain_skill_notices(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .pending_skill_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    /// Bersihkan state skill sesi bila `new_id` sesi yang berbeda.
+    /// Muat ulang sesi yang SAMA (mis. sesudah compaction app
+    /// memuat ulang sesi aktif) bukan pindah sesi: set aktivasi
+    /// dipertahankan supaya badan skill tetap terlampir dan dedup
+    /// tetap jujur, bukan hilang diam lalu dijawab sudah-aktif.
+    pub(super) fn clear_skill_state_if_session_changed(&self, new_id: &str) -> bool {
+        let same = {
+            let m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
+            !new_id.is_empty() && m.session_id == new_id
+        };
+        if same {
+            return false;
+        }
+        self.activated_skills
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.reported_invalid_skills
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        // pending_skill_notices TIDAK dibersihkan: baris di sana
+        // receipt yang sudah tercatat (mis. skill hilang terantre
+        // saat reload sesi sama) yang belum sempat ditampilkan
+        // timeline. Membuangnya saat pindah sesi membuatnya
+        // hanya-file di guard.log. Antrean di-drain sekali oleh
+        // turn/compaction berikutnya di sesi mana pun; enqueue
+        // invalid/hilang mendedup baris identik yang masih
+        // pending, jadi reset reported di atas tidak menggandakan.
+        true
     }
 
     /// Aktivasi skill sesi ini: catat nama (dedup), muat ulang instruksi
@@ -788,17 +890,31 @@ impl RpcRuntime {
             }
         };
         // Refresh menegakkan kejujuran dedup: skill yang hilang dicabut
-        // + receipt hilang; jangan klaim aktif/dedup di atas isi kosong.
-        let missing = self.refresh_home_context();
+        // + receipt hilang terantre; jangan klaim aktif/dedup di atas
+        // isi kosong. Baris skill ini diambil dari antrean untuk
+        // ditampilkan pemanggil sekarang; baris skill LAIN yang ikut
+        // tercabut refresh ini tetap terantre untuk turn/compaction
+        // berikutnya, bukan dibuang hanya-file.
+        self.refresh_home_context();
         let still_active = self
             .activated_skills
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains(&skill.name);
         if !still_active {
-            return missing
-                .into_iter()
-                .find(|line| line.contains(&format!("nama={} ", skill.name)));
+            // Needle persis baris HILANG skill ini: baris invalid
+            // pending untuk nama yang sama (`guard: skill invalid
+            // nama=…`) tidak boleh terambil menggantikannya — ia
+            // tetap terantre untuk drain berikutnya.
+            let needle = format!("guard: skill hilang nama={} sebab=", skill.name);
+            let mut pending = self
+                .pending_skill_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            return pending
+                .iter()
+                .position(|line| line.starts_with(&needle))
+                .map(|idx| pending.remove(idx));
         }
         if already {
             return Some(crate::common::guard_receipt::record(

@@ -309,7 +309,8 @@ mod tests {
         // Skill hilang: refresh mencabut nama dedup + receipt hilang
         // sekali, isi keluar dari instruksi.
         std::fs::remove_dir_all(&skill_dir).unwrap();
-        let missing = server.refresh_home_context();
+        server.refresh_home_context();
+        let missing = server.drain_skill_notices();
         assert_eq!(missing.len(), 1, "{missing:?}");
         assert!(
             missing[0].contains("guard: skill hilang nama=hilang sebab=tidak-di-katalog"),
@@ -317,7 +318,8 @@ mod tests {
             missing[0]
         );
         assert!(!server.agent.system_instruction().contains("Isi skill hilang."));
-        assert!(server.refresh_home_context().is_empty(), "receipt hilang tidak berulang");
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty(), "receipt hilang tidak berulang");
 
         // Dedup sudah dicabut: skill yang kembali bisa diaktifkan lagi.
         std::fs::create_dir_all(&skill_dir).unwrap();
@@ -325,6 +327,78 @@ mod tests {
         let line = server.activate_skill(&skill, "slash").unwrap();
         assert!(line.contains("guard: skill aktif nama=hilang"), "{line}");
         assert!(server.agent.system_instruction().contains("Isi skill hilang."));
+    }
+
+    #[test]
+    fn invalid_skill_receipt_once_per_session_and_again_after_rebreak() {
+        let home = temp_home("skill-invalid-receipt");
+        let dir = home.join("skills/rusak-uji");
+        std::fs::create_dir_all(&dir).unwrap();
+        let broken = "---\nname: nama-lain\ndescription: Skill rusak uji\n---\nIsi.\n";
+        std::fs::write(dir.join("SKILL.md"), broken).unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        // Refresh start mengantre receipt sebab; turn pertama
+        // menampilkannya di timeline (drain), bukan hilang diam.
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].starts_with("guard: skill invalid nama=rusak-uji sebab="),
+            "{}",
+            notices[0]
+        );
+        assert!(notices[0].contains("name-tidak-cocok-nama-folder"), "{}", notices[0]);
+        // Refresh berikutnya tidak mengulang receipt yang sama.
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+        // Diperbaiki lalu rusak lagi: dilaporkan lagi.
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: rusak-uji\ndescription: Skill rusak uji\n---\nIsi.\n",
+        )
+        .unwrap();
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+        std::fs::write(dir.join("SKILL.md"), broken).unwrap();
+        server.refresh_home_context();
+        assert_eq!(server.drain_skill_notices().len(), 1);
+    }
+
+    #[test]
+    fn same_session_reload_keeps_activated_skill_body() {
+        let home = temp_home("skill-compaction-reload");
+        let dir = home.join("skills/tahan");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: tahan\ndescription: Skill uji tahan compaction\n---\nIsi skill tahan.\n",
+        )
+        .unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let catalog = crate::common::skills::discover(&home, &home);
+        let skill = catalog.skills[0].clone();
+        assert!(server.activate_skill(&skill, "slash").is_some());
+        let session_id = server
+            .mutable
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_id
+            .clone();
+        // Muat ulang sesi yang sama (jalur compaction): aktivasi
+        // tidak dibersihkan, badan tetap terlampir sesudah refresh,
+        // dedup tetap jujur karena isinya memang ada.
+        assert!(!server.clear_skill_state_if_session_changed(&session_id));
+        server.refresh_home_context();
+        assert!(server.agent.system_instruction().contains("Isi skill tahan."));
+        let dedup = server.activate_skill(&skill, "slash").unwrap();
+        assert!(dedup.contains("guard: skill dedup nama=tahan"), "{dedup}");
+        // Sesi berbeda tetap membersihkan.
+        assert!(server.clear_skill_state_if_session_changed("sesi-lain"));
+        server.refresh_home_context();
+        assert!(!server.agent.system_instruction().contains("Isi skill tahan."));
+        let line = server.activate_skill(&skill, "slash").unwrap();
+        assert!(line.contains("guard: skill aktif nama=tahan"), "{line}");
     }
 
     #[test]
@@ -382,5 +456,201 @@ mod tests {
             sys.contains("cap total 32000 byte lampiran skill"),
             "penanda omitted cap wajib ada"
         );
+        // Skill yang tidak terlampir karena cap: dedup dicabut,
+        // aktivasi ulang dijawab receipt cap (bisa dicoba lagi),
+        // bukan dedup sudah-aktif di atas badan yang tidak ada.
+        let third = catalog.skills.iter().find(|s| s.name == "tiga").unwrap();
+        let line = server.activate_skill(third, "slash").unwrap();
+        assert!(
+            line.contains("guard: skill hilang nama=tiga sebab=cap-lampiran"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn same_session_reload_missing_skill_notice_queued_once() {
+        let home = temp_home("skill-reload-hilang");
+        let dir = home.join("skills/muat-ulang");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: muat-ulang\ndescription: Skill uji reload hilang\n---\nIsi muat ulang.\n",
+        )
+        .unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        // Sesi nyata berfile, lalu aktivasi di sesi itu.
+        server.handle_new_session_command("cmd_reload_new", None);
+        let catalog = crate::common::skills::discover(&home, &home);
+        let skill = catalog.skills[0].clone();
+        assert!(server.activate_skill(&skill, "slash").is_some());
+        assert!(server.drain_skill_notices().is_empty());
+        // Skill dihapus, app memuat ulang sesi yang SAMA: refresh di
+        // apply_loaded_session mencabut dedup — receipt hilang wajib
+        // terantre untuk timeline, bukan hanya guard.log.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let session_file = server
+            .mutable
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_file
+            .clone();
+        server.handle_switch_session_command("cmd_reload_same", &session_file.to_string_lossy());
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains("guard: skill hilang nama=muat-ulang sebab=tidak-di-katalog"),
+            "{}",
+            notices[0]
+        );
+        assert!(!server.agent.system_instruction().contains("Isi muat ulang."));
+        // Tanpa duplikat: drain/refresh berikutnya kosong.
+        assert!(server.drain_skill_notices().is_empty());
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+    }
+
+    #[test]
+    fn pending_missing_notice_survives_session_switch_drained_once() {
+        let home = temp_home("skill-reload-pindah-hilang");
+        let dir = home.join("skills/antre-pindah");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: antre-pindah\ndescription: Skill uji antre pindah sesi\n---\nIsi antre pindah.\n",
+        )
+        .unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        server.handle_new_session_command("cmd_antre_new", None);
+        let catalog = crate::common::skills::discover(&home, &home);
+        let skill = catalog.skills[0].clone();
+        assert!(server.activate_skill(&skill, "slash").is_some());
+        assert!(server.drain_skill_notices().is_empty());
+        // Skill hilang, reload sesi SAMA mengantre receipt hilang
+        // (permukaan switch tidak men-drain). Belum ditampilkan.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let session_file = server
+            .mutable
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_file
+            .clone();
+        server.handle_switch_session_command("cmd_antre_reload", &session_file.to_string_lossy());
+        // Pindah sesi sebelum turn/compaction men-drain: pending
+        // missing tidak boleh dibuang jadi hanya-file guard.log.
+        server.handle_new_session_command("cmd_antre_pindah", None);
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains("guard: skill hilang nama=antre-pindah sebab=tidak-di-katalog"),
+            "{}",
+            notices[0]
+        );
+        // Tepat sekali: drain/refresh berikutnya kosong.
+        assert!(server.drain_skill_notices().is_empty());
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+    }
+
+    #[test]
+    fn activating_other_skill_queues_revoked_skill_notice_once() {
+        let home = temp_home("skill-aktivasi-lain-hilang");
+        for name in ["alpha", "beta"] {
+            let dir = home.join(format!("skills/{name}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!(
+                    "---\nname: {name}\ndescription: Skill uji {name}\n---\nIsi {name}.\n"
+                ),
+            )
+            .unwrap();
+        }
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let catalog = crate::common::skills::discover(&home, &home);
+        let alpha = catalog
+            .skills
+            .iter()
+            .find(|s| s.name == "alpha")
+            .unwrap()
+            .clone();
+        let beta = catalog
+            .skills
+            .iter()
+            .find(|s| s.name == "beta")
+            .unwrap()
+            .clone();
+        assert!(server.activate_skill(&alpha, "slash").is_some());
+        assert!(server.drain_skill_notices().is_empty());
+        // Alpha hilang; aktivasi beta memicu refresh yang mencabut
+        // alpha. Return aktivasi hanya baris beta — baris hilang
+        // alpha wajib terantre, bukan dibuang hanya-file.
+        std::fs::remove_dir_all(home.join("skills/alpha")).unwrap();
+        let line = server.activate_skill(&beta, "slash").unwrap();
+        assert!(line.contains("guard: skill aktif nama=beta"), "{line}");
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains("guard: skill hilang nama=alpha sebab=tidak-di-katalog"),
+            "{}",
+            notices[0]
+        );
+        assert!(server.agent.system_instruction().contains("Isi beta."));
+        assert!(!server.agent.system_instruction().contains("Isi alpha."));
+        // Tanpa duplikat di drain/refresh berikutnya.
+        assert!(server.drain_skill_notices().is_empty());
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+    }
+
+    #[test]
+    fn activation_returns_missing_line_not_pending_invalid_line() {
+        let home = temp_home("skill-aktivasi-needle");
+        let dir = home.join("skills/gamma");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"),
+            "---\nname: gamma\ndescription: Skill uji gamma\n---\nIsi gamma.\n").unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let catalog = crate::common::skills::discover(&home, &home);
+        let gamma = catalog.skills[0].clone();
+        assert!(server.activate_skill(&gamma, "slash").is_some());
+        assert!(server.drain_skill_notices().is_empty());
+        // Gamma rusak: refresh mengantre baris invalid DAN baris hilang
+        // untuk nama yang sama. Aktivasi ulang wajib mengembalikan
+        // baris hilang, bukan invalid yang terantre lebih dulu; baris
+        // invalid tetap untuk drain berikutnya.
+        std::fs::write(dir.join("SKILL.md"),
+            "---\nname: nama-lain\ndescription: Skill uji gamma\n---\nIsi gamma.\n").unwrap();
+        let line = server.activate_skill(&gamma, "slash").unwrap();
+        assert!(line.starts_with("guard: skill hilang nama=gamma sebab="), "{line}");
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        let invalid = &notices[0];
+        assert!(invalid.starts_with("guard: skill invalid nama=gamma sebab="), "{invalid}");
+        assert!(server.drain_skill_notices().is_empty());
+    }
+
+    #[test]
+    fn invalid_cleaning_collision_both_reported() {
+        let home = temp_home("skill-invalid-tabrakan");
+        // Dua folder invalid yang label bersihnya sama persis (spasi
+        // vs strip) dengan sebab yang sama: identitas mentah + sidik
+        // membedakan, keduanya dilaporkan sekali.
+        for folder in ["rusak uji", "rusak-uji"] {
+            std::fs::create_dir_all(home.join("skills").join(folder)).unwrap();
+        }
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 2, "{notices:?}");
+        assert!(notices.iter().all(|n| {
+            n.starts_with("guard: skill invalid nama=rusak-uji sebab=")
+        }));
+        assert_ne!(notices[0], notices[1], "sidik wajib membedakan");
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
     }
 }

@@ -19,6 +19,10 @@ impl RpcRuntime {
         let new_file = loaded.session_file.clone();
         let branch_entries = active_branch_entries(&loaded.entries, loaded.leaf_id.as_deref());
 
+        // State skill dibersihkan hanya bila sesi benar-benar
+        // berganti; muat ulang sesi yang sama (compaction) menjaga
+        // aktivasi + badan skill tetap terlampir.
+        self.clear_skill_state_if_session_changed(&new_id);
         {
             let mut m = self.mutable.lock().unwrap_or_else(|e| e.into_inner());
             m.session_file = new_file;
@@ -34,13 +38,6 @@ impl RpcRuntime {
             *s = RpcUiState::from_loaded_session(loaded);
         }
         self.plugins.replay_branch(&branch_entries);
-        // Set dedup aktivasi skill milik sesi sebelumnya: sesi
-        // baru/pindah/fork/clone mulai bersih, isi skill sesi lama
-        // tidak bocor ke instruksi sesi ini dan aktivasi ulang jujur.
-        self.activated_skills
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
         // Sesi baru/pindah/fork/clone: muat ulang konteks rumah dari file,
         // editan user atas .md akar ~/.oopbot tercermin tanpa restart.
         self.refresh_home_context();

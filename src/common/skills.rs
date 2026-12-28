@@ -875,6 +875,47 @@ pub(crate) fn dedup_line(skill: &Skill) -> String {
 /// jujur dan namanya dicabut dari set dedup (lihat pemanggil), supaya
 /// aktivasi berikutnya tidak dijawab "sudah aktif" padahal isinya
 /// tidak ada di instruksi.
+/// Identitas invalid yang persis: label+sebab MENTAH, bukan baris
+/// bersihnya. Pembersihan spasi/`=` dan cap 160 di `invalid_line`
+/// adalah tampilan; dua invalid yang tampilannya sama (`a b` vs
+/// `a-b`, beda sesudah char 160) tetap dua identitas berbeda dan
+/// tidak boleh menyatu senyap di set reported.
+pub(crate) fn invalid_identity(inv: &InvalidSkill) -> (String, String) {
+    (inv.label.clone(), inv.reason.clone())
+}
+
+/// Skill invalid: receipt sebab untuk timeline + guard.log, bukan
+/// hanya baris katalog di system instruction yang tidak pernah
+/// dilihat user. Field dibersihkan spasi/`=` (anti suntik field)
+/// dan di-cap supaya label/sebab raksasa tidak membanjiri log.
+/// `sidik=` sidik jari FNV-1a atas label+sebab mentah membedakan
+/// baris yang tampilan bersihnya bertabrakan, supaya pending/log/
+/// timeline tidak mendedup dua invalid berbeda jadi satu.
+pub(crate) fn invalid_line(inv: &InvalidSkill) -> String {
+    fn clean_field(value: &str) -> String {
+        flatten_whitespace(value)
+            .chars()
+            .take(160)
+            .map(|c| if c.is_whitespace() || c == '=' { '-' } else { c })
+            .collect()
+    }
+    fn fingerprint(inv: &InvalidSkill) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let bytes = inv.label.bytes().chain(std::iter::once(0xff)).chain(inv.reason.bytes());
+        for byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+    format!(
+        "guard: skill invalid nama={} sebab={} sidik={:016x}",
+        clean_field(&inv.label),
+        clean_field(&inv.reason),
+        fingerprint(inv)
+    )
+}
+
 pub(crate) fn missing_line(name: &str, sebab: &str) -> String {
     format!(
         "guard: skill hilang nama={} sebab={}",
@@ -1506,4 +1547,25 @@ mod tests {
         assert!(catalog.invalid.iter().any(|i| i.reason.contains("compatibility")), "{:?}", catalog.invalid);
     }
 
+    #[test]
+    fn invalid_line_distinguishes_cleaning_and_cap_collisions() {
+        let line = |label: &str, reason: &str| invalid_line(&InvalidSkill {
+            label: label.to_string(),
+            reason: reason.to_string(),
+        });
+        // Pembersihan spasi/`=` tidak menyatukan identitas berbeda.
+        assert_ne!(line("a b", "x=y"), line("a-b", "x-y"));
+        assert_ne!(line("sama", "sebab satu"), line("sama", "sebab-satu"));
+        // Beda sesudah cap tampilan 160 char tetap baris berbeda.
+        let long_a = format!("{}-ekor-a", "x".repeat(200));
+        let long_b = format!("{}-ekor-b", "x".repeat(200));
+        assert_ne!(line("sama", &long_a), line("sama", &long_b));
+        let label_a = format!("{}-a", "y".repeat(200));
+        let label_b = format!("{}-b", "y".repeat(200));
+        assert_ne!(line(&label_a, "sebab"), line(&label_b, "sebab"));
+        // Identitas mentah sama persis: baris sama (dedup sah).
+        assert_eq!(line("a b", "x=y"), line("a b", "x=y"));
+        let cleaned = line("a b", "x=y");
+        assert!(cleaned.starts_with("guard: skill invalid nama=a-b sebab=x-y sidik="));
+    }
 }
