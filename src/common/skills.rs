@@ -372,7 +372,7 @@ mod tests {
         assert!(section.contains("Merapikan catatan"), "{section}");
         assert!(!section.contains("ISI RAHASIA"), "isi bocor: {section}");
         assert!(section.contains("not permission"), "{section}");
-        let skill = &catalog.skills[0];
+        let skill = catalog.skills.iter().find(|s| s.name == "rapikan-catatan").unwrap();
         assert_eq!(skill.allowed_tools, vec!["read_file", "write_file"]);
     }
 
