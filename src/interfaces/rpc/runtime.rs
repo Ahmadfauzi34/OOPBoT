@@ -423,7 +423,7 @@ pub struct RpcRuntime {
     /// Baris receipt skill invalid yang sudah dilaporkan sesi ini
     /// (timeline + guard.log sekali per label+sebab; skill yang
     /// diperbaiki lalu rusak lagi dilaporkan lagi).
-    pub(super) reported_invalid_skills: Mutex<HashSet<String>>,
+    pub(super) reported_invalid_skills: Mutex<HashSet<(String, String)>>,
     /// Notice skill menunggu permukaan timeline: refresh yang
     /// dipanggil tanpa timeline (start, pindah sesi, aktivasi)
     /// mengantre di sini, turn/compaction berikutnya menampilkannya
@@ -689,8 +689,8 @@ impl RpcRuntime {
         // katalog system yang tidak dilihat user (falsifier
         // v0.5.47: invalid hilang senyap dari permukaan user).
         {
-            let current: HashSet<String> =
-                catalog.invalid.iter().map(skills::invalid_line).collect();
+            let current: HashSet<(String, String)> =
+                catalog.invalid.iter().map(skills::invalid_identity).collect();
             let mut reported = self
                 .reported_invalid_skills
                 .lock()
@@ -702,7 +702,7 @@ impl RpcRuntime {
                 .unwrap_or_else(|e| e.into_inner());
             for inv in &catalog.invalid {
                 let line = skills::invalid_line(inv);
-                if reported.insert(line.clone()) && !pending.contains(&line) {
+                if reported.insert(skills::invalid_identity(inv)) && !pending.contains(&line) {
                     pending.push(crate::common::guard_receipt::record(line));
                 }
             }
@@ -902,14 +902,18 @@ impl RpcRuntime {
             .unwrap_or_else(|e| e.into_inner())
             .contains(&skill.name);
         if !still_active {
-            let needle = format!("nama={} ", skill.name);
+            // Needle persis baris HILANG skill ini: baris invalid
+            // pending untuk nama yang sama (`guard: skill invalid
+            // nama=…`) tidak boleh terambil menggantikannya — ia
+            // tetap terantre untuk drain berikutnya.
+            let needle = format!("guard: skill hilang nama={} sebab=", skill.name);
             let mut pending = self
                 .pending_skill_notices
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             return pending
                 .iter()
-                .position(|line| line.contains(&needle))
+                .position(|line| line.starts_with(&needle))
                 .map(|idx| pending.remove(idx));
         }
         if already {

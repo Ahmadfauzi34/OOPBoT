@@ -604,4 +604,53 @@ mod tests {
         server.refresh_home_context();
         assert!(server.drain_skill_notices().is_empty());
     }
+
+    #[test]
+    fn activation_returns_missing_line_not_pending_invalid_line() {
+        let home = temp_home("skill-aktivasi-needle");
+        let dir = home.join("skills/gamma");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"),
+            "---\nname: gamma\ndescription: Skill uji gamma\n---\nIsi gamma.\n").unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let catalog = crate::common::skills::discover(&home, &home);
+        let gamma = catalog.skills[0].clone();
+        assert!(server.activate_skill(&gamma, "slash").is_some());
+        assert!(server.drain_skill_notices().is_empty());
+        // Gamma rusak: refresh mengantre baris invalid DAN baris hilang
+        // untuk nama yang sama. Aktivasi ulang wajib mengembalikan
+        // baris hilang, bukan invalid yang terantre lebih dulu; baris
+        // invalid tetap untuk drain berikutnya.
+        std::fs::write(dir.join("SKILL.md"),
+            "---\nname: nama-lain\ndescription: Skill uji gamma\n---\nIsi gamma.\n").unwrap();
+        let line = server.activate_skill(&gamma, "slash").unwrap();
+        assert!(line.starts_with("guard: skill hilang nama=gamma sebab="), "{line}");
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        let invalid = &notices[0];
+        assert!(invalid.starts_with("guard: skill invalid nama=gamma sebab="), "{invalid}");
+        assert!(server.drain_skill_notices().is_empty());
+    }
+
+    #[test]
+    fn invalid_cleaning_collision_both_reported() {
+        let home = temp_home("skill-invalid-tabrakan");
+        // Dua folder invalid yang label bersihnya sama persis (spasi
+        // vs strip) dengan sebab yang sama: identitas mentah + sidik
+        // membedakan, keduanya dilaporkan sekali.
+        for folder in ["rusak uji", "rusak-uji"] {
+            std::fs::create_dir_all(home.join("skills").join(folder)).unwrap();
+        }
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 2, "{notices:?}");
+        assert!(notices.iter().all(|n| {
+            n.starts_with("guard: skill invalid nama=rusak-uji sebab=")
+        }));
+        assert_ne!(notices[0], notices[1], "sidik wajib membedakan");
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+    }
 }
