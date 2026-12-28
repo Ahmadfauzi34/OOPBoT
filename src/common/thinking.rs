@@ -31,6 +31,18 @@ fn family(model: &str) -> Family {
     if m.starts_with("gemma") {
         return Family::None;
     }
+    // Satu-satunya entri image di tabel docs: nama persis, bukan pola.
+    if m == "gemini-3.1-flash-lite-image" {
+        return Family::Level(&["minimal", "high"]);
+    }
+    // Varian modalitas khusus (image/live/tts) di luar entri persis di
+    // atas jangan ditebak dari substring flash/pro: levelnya terbukti
+    // beda dari varian teks senama. Hanya Off, tanpa thinkingConfig.
+    if m.split('-')
+        .any(|seg| matches!(seg, "image" | "live" | "tts"))
+    {
+        return Family::None;
+    }
     // Gemini 2.5: budget, rentang per varian.
     if m.starts_with("gemini-2.5-pro") {
         // Pro tidak bisa mematikan thinking (budget minimum 128).
@@ -56,9 +68,6 @@ fn family(model: &str) -> Family {
     if m.starts_with("gemini-3") || m.starts_with("gemini-4") || m == "gemini-helium" {
         if m == "gemini-3-pro-preview" {
             return Family::Level(&["low", "high"]);
-        }
-        if m.contains("flash-lite-image") {
-            return Family::Level(&["minimal", "high"]);
         }
         if m.contains("-pro") || m.starts_with("gemini-3.8") || m.starts_with("gemini-3.7") {
             return Family::Level(&["low", "medium", "high"]);
@@ -211,6 +220,41 @@ mod tests {
             google_thinking_config("gemini-2.5-pro", "off").unwrap()["thinkingBudget"],
             128
         );
+    }
+
+    #[test]
+    fn image_live_tts_outside_exact_entry_off_only_no_config() {
+        // Entri persis di tabel docs tetap minimal/high.
+        assert_eq!(
+            google_thinking_levels("gemini-3.1-flash-lite-image").unwrap(),
+            vec!["minimal", "high"]
+        );
+        assert_eq!(
+            google_thinking_config("gemini-3.1-flash-lite-image", "low").unwrap()["thinkingLevel"],
+            "minimal"
+        );
+        // Varian modalitas lain tidak ditebak dari substring flash/pro,
+        // termasuk 2.5 (bukan budget flash) dan nyaris-entri persis.
+        for model in [
+            "gemini-3.5-flash-image",
+            "gemini-3-pro-image-preview",
+            "gemini-2.5-flash-image",
+            "gemini-3.5-flash-lite-image",
+            "gemini-3-flash-live-preview",
+            "gemini-2.5-flash-preview-tts",
+        ] {
+            assert_eq!(
+                google_thinking_levels(model).unwrap(),
+                vec!["off"],
+                "{model}"
+            );
+            for level in ORDER {
+                assert!(
+                    google_thinking_config(model, level).is_none(),
+                    "{model} {level}"
+                );
+            }
+        }
     }
 
     #[test]
