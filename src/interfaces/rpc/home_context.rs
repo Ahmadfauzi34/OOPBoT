@@ -345,7 +345,7 @@ mod tests {
             "{}",
             notices[0]
         );
-        assert!(notices[0].contains("nama-lain"), "{}", notices[0]);
+        assert!(notices[0].contains("name-tidak-cocok-nama-folder"), "{}", notices[0]);
         // Refresh berikutnya tidak mengulang receipt yang sama.
         server.refresh_home_context();
         assert!(server.drain_skill_notices().is_empty());
