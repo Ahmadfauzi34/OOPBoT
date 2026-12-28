@@ -42,9 +42,15 @@ impl LlmClient {
             // thinkingLevel tanpa Off, 2.5 thinkingBudget, Gemma dan
             // model tak dikenal tanpa thinkingConfig.
             if options.reasoning {
-                if let Some(cfg) =
-                    crate::common::thinking::google_thinking_config(clean_model, level)
-                {
+                let (cfg, receipt) =
+                    crate::common::thinking::google_thinking_config_with_receipt(
+                        clean_model,
+                        level,
+                    );
+                if let Some(line) = receipt {
+                    crate::common::guard_receipt::record(line);
+                }
+                if let Some(cfg) = cfg {
                     gen_config.insert("thinkingConfig".to_string(), cfg);
                 }
             }

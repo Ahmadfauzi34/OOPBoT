@@ -43,6 +43,16 @@ pub(crate) fn sanitize_line(buang: usize, sebab: &str) -> String {
     format!("guard: sanitize buang={} sebab={}", buang, clean(sebab))
 }
 
+pub(crate) fn thinking_line(model: &str, diminta: &str, hasil: &str, sebab: &str) -> String {
+    format!(
+        "guard: thinking model={} diminta={} hasil={} sebab={}",
+        clean(model),
+        clean(diminta),
+        clean(hasil),
+        clean(sebab)
+    )
+}
+
 pub(crate) fn ssrf_line(tool: &str, host: &str, sebab: &str) -> String {
     format!(
         "guard: ssrf tool={} host={} sebab={}",
@@ -106,6 +116,10 @@ mod tests {
         );
         assert_eq!(retry_line("provider-transient", 3), "guard: retry habis kelas=provider-transient percobaan=3");
         assert_eq!(sanitize_line(2, "jawaban yatim"), "guard: sanitize buang=2 sebab=jawaban-yatim");
+        assert_eq!(
+            thinking_line("gemini-3.5-flash-lite", "off", "minimal", "clamp"),
+            "guard: thinking model=gemini-3.5-flash-lite diminta=off hasil=minimal sebab=clamp"
+        );
         // Nama berisi spasi/= tidak bisa menyuntikkan field kedua.
         assert_eq!(timeout_line("a b=c", 1), "guard: timeout tool=a-b-c batas=1s");
     }

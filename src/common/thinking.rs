@@ -113,21 +113,55 @@ pub fn google_thinking_levels(model: &str) -> Option<Vec<&'static str>> {
 /// didukung (Off lama di Gemini 3 menjadi level terendahnya), tidak
 /// pernah terkirim apa adanya.
 pub fn google_thinking_config(model: &str, level: &str) -> Option<Value> {
+    google_thinking_config_with_receipt(model, level).0
+}
+
+/// Seperti `google_thinking_config`, plus baris receipt bila permintaan
+/// diubah clamp atau ditolak: kenaikan senyap (Off lama menjadi level
+/// terendah berbayar) dan level tak dikenal tidak lagi senyap. Level
+/// tak dikenal ditolak (tanpa `thinkingConfig`), bukan dipetakan ke
+/// Off/terendah. Pemanggil mencatat receipt ke guard.log.
+pub fn google_thinking_config_with_receipt(
+    model: &str,
+    level: &str,
+) -> (Option<Value>, Option<String>) {
+    if !ORDER.contains(&level) {
+        return (
+            None,
+            Some(crate::common::guard_receipt::thinking_line(
+                model,
+                level,
+                "ditolak",
+                "level-tak-dikenal",
+            )),
+        );
+    }
+    let receipt = |chosen: &str| {
+        (chosen != level).then(|| {
+            crate::common::guard_receipt::thinking_line(model, level, chosen, "clamp")
+        })
+    };
     match family(model) {
-        Family::None => None,
+        Family::None => (None, None),
         Family::Level(levels) => {
             let chosen = clamp(level, levels);
-            Some(json!({ "includeThoughts": true, "thinkingLevel": chosen }))
+            (
+                Some(json!({ "includeThoughts": true, "thinkingLevel": chosen })),
+                receipt(chosen),
+            )
         }
         Family::Budget(pairs) => {
             let levels: Vec<&str> = pairs.iter().map(|(lvl, _)| *lvl).collect();
             let chosen = clamp(level, &levels);
-            let budget = pairs.iter().find(|(lvl, _)| *lvl == chosen)?.1;
-            if budget == 0 {
-                Some(json!({ "thinkingBudget": 0 }))
+            let Some(budget) = pairs.iter().find(|(lvl, _)| *lvl == chosen).map(|p| p.1) else {
+                return (None, receipt(chosen));
+            };
+            let cfg = if budget == 0 {
+                json!({ "thinkingBudget": 0 })
             } else {
-                Some(json!({ "includeThoughts": true, "thinkingBudget": budget }))
-            }
+                json!({ "includeThoughts": true, "thinkingBudget": budget })
+            };
+            (Some(cfg), receipt(chosen))
         }
     }
 }
@@ -254,6 +288,32 @@ mod tests {
                     "{model} {level}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn clamp_and_unknown_level_carry_receipt() {
+        // Clamp menaikkan Off -> minimal: receipt, bukan senyap.
+        let (cfg, receipt) =
+            google_thinking_config_with_receipt("gemini-3.5-flash-lite", "off");
+        assert_eq!(cfg.unwrap()["thinkingLevel"], "minimal");
+        assert_eq!(
+            receipt.as_deref(),
+            Some("guard: thinking model=gemini-3.5-flash-lite diminta=off hasil=minimal sebab=clamp")
+        );
+        // Level sah: tanpa receipt.
+        let (_, receipt) =
+            google_thinking_config_with_receipt("gemini-3.5-flash-lite", "low");
+        assert!(receipt.is_none());
+        // Level tak dikenal ditolak + receipt, bukan dipetakan ke Off.
+        for level in ["turbo", "Off", ""] {
+            let (cfg, receipt) =
+                google_thinking_config_with_receipt("gemini-2.5-flash", level);
+            assert!(cfg.is_none(), "{level}");
+            assert!(
+                receipt.unwrap().contains("sebab=level-tak-dikenal"),
+                "{level}"
+            );
         }
     }
 

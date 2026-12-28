@@ -86,6 +86,16 @@ fn google_thinking_levels_strict_per_model() {
     let gemma = catalog.find("gemma-4-31b-it").unwrap();
     assert_eq!(gemma.available_thinking_levels(), vec!["off"]);
     assert_eq!(gemma.clamp_thinking_level("high"), "off");
+    // reasoning:false tidak menawarkan Off untuk Gemini 3: intersect
+    // tabel ketat tetap berlaku, jatuh ke level terendah strict.
+    let mut lite_no_reasoning = lite.clone();
+    lite_no_reasoning.reasoning = false;
+    assert_eq!(
+        lite_no_reasoning.available_thinking_levels(),
+        vec!["minimal"]
+    );
+    // Level tak dikenal jatuh ke terendah, bukan medium.
+    assert_eq!(lite.clamp_thinking_level("turbo"), "minimal");
 }
 
 #[test]

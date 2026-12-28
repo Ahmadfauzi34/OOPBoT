@@ -257,7 +257,10 @@ impl ModelInfo {
     /// Daftar level thinking yang tersedia untuk model ini sesuai pengaturan aplikasi.
     pub fn available_thinking_levels(&self) -> Vec<String> {
         if !self.reasoning {
-            return vec!["off".to_string()];
+            // Metadata reasoning:false tidak membuka pintu samping:
+            // model Google tetap lewat intersect tabel ketat (Gemini 3
+            // tanpa Off walau metadata-nya salah; Gemma tetap Off).
+            return self.intersect_google_thinking(vec!["off".to_string()]);
         }
         let mut levels = vec!["off".to_string()];
         if let Some(map) = &self.thinking_level_map {
@@ -324,7 +327,8 @@ impl ModelInfo {
         }
         // Terdekat di bawah permintaan (Off lama di model tanpa Off
         // menjadi level terendahnya, bukan melompat ke medium);
-        // permintaan tak dikenal jatuh ke medium bila ada.
+        // permintaan tak dikenal jatuh ke level terendah + receipt,
+        // bukan medium/Off senyap.
         let want = CANONICAL_THINKING_LEVELS
             .iter()
             .position(|lvl| *lvl == requested);
@@ -341,8 +345,17 @@ impl ModelInfo {
                 })
                 .cloned()
                 .unwrap_or_else(|| supported[0].clone()),
-            None if supported.iter().any(|l| l == "medium") => "medium".to_string(),
-            None => supported[0].clone(),
+            None => {
+                crate::common::guard_receipt::record(
+                    crate::common::guard_receipt::thinking_line(
+                        &self.id,
+                        requested,
+                        &supported[0],
+                        "level-tak-dikenal",
+                    ),
+                );
+                supported[0].clone()
+            }
         }
     }
 }
