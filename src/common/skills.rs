@@ -875,6 +875,25 @@ pub(crate) fn dedup_line(skill: &Skill) -> String {
 /// jujur dan namanya dicabut dari set dedup (lihat pemanggil), supaya
 /// aktivasi berikutnya tidak dijawab "sudah aktif" padahal isinya
 /// tidak ada di instruksi.
+/// Skill invalid: receipt sebab untuk timeline + guard.log, bukan
+/// hanya baris katalog di system instruction yang tidak pernah
+/// dilihat user. Field dibersihkan spasi/`=` (anti suntik field)
+/// dan di-cap supaya label/sebab raksasa tidak membanjiri log.
+pub(crate) fn invalid_line(inv: &InvalidSkill) -> String {
+    fn clean_field(value: &str) -> String {
+        flatten_whitespace(value)
+            .chars()
+            .take(160)
+            .map(|c| if c.is_whitespace() || c == '=' { '-' } else { c })
+            .collect()
+    }
+    format!(
+        "guard: skill invalid nama={} sebab={}",
+        clean_field(&inv.label),
+        clean_field(&inv.reason)
+    )
+}
+
 pub(crate) fn missing_line(name: &str, sebab: &str) -> String {
     format!(
         "guard: skill hilang nama={} sebab={}",

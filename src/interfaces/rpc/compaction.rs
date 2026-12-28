@@ -199,6 +199,23 @@ impl RpcRuntime {
             session_name.as_deref(),
             rebuilt_after.llm_history,
         );
+        // Compaction mengganti history, bukan instruksi: tempel
+        // ulang badan skill aktif sekarang juga dan tampilkan
+        // receipt-nya (hilang/cap/invalid) di timeline, supaya
+        // badan tidak hilang diam sementara dedup mengklaim aktif.
+        for line in self
+            .refresh_home_context()
+            .into_iter()
+            .chain(self.drain_skill_notices())
+        {
+            Self::send_line(&json!({
+                "type": "extension_ui_request",
+                "id": "guard-notice",
+                "method": "notify",
+                "notifyType": "warning",
+                "message": line
+            }));
+        }
         self.plugins.replay_branch(&branch_after);
         self.emit_active_widgets();
 

@@ -328,6 +328,78 @@ mod tests {
     }
 
     #[test]
+    fn invalid_skill_receipt_once_per_session_and_again_after_rebreak() {
+        let home = temp_home("skill-invalid-receipt");
+        let dir = home.join("skills/rusak-uji");
+        std::fs::create_dir_all(&dir).unwrap();
+        let broken = "---\nname: nama-lain\ndescription: Skill rusak uji\n---\nIsi.\n";
+        std::fs::write(dir.join("SKILL.md"), broken).unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        // Refresh start mengantre receipt sebab; turn pertama
+        // menampilkannya di timeline (drain), bukan hilang diam.
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].starts_with("guard: skill invalid nama=rusak-uji sebab="),
+            "{}",
+            notices[0]
+        );
+        assert!(notices[0].contains("nama-lain"), "{}", notices[0]);
+        // Refresh berikutnya tidak mengulang receipt yang sama.
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+        // Diperbaiki lalu rusak lagi: dilaporkan lagi.
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: rusak-uji\ndescription: Skill rusak uji\n---\nIsi.\n",
+        )
+        .unwrap();
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+        std::fs::write(dir.join("SKILL.md"), broken).unwrap();
+        server.refresh_home_context();
+        assert_eq!(server.drain_skill_notices().len(), 1);
+    }
+
+    #[test]
+    fn same_session_reload_keeps_activated_skill_body() {
+        let home = temp_home("skill-compaction-reload");
+        let dir = home.join("skills/tahan");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: tahan\ndescription: Skill uji tahan compaction\n---\nIsi skill tahan.\n",
+        )
+        .unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let catalog = crate::common::skills::discover(&home, &home);
+        let skill = catalog.skills[0].clone();
+        assert!(server.activate_skill(&skill, "slash").is_some());
+        let session_id = server
+            .mutable
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_id
+            .clone();
+        // Muat ulang sesi yang sama (jalur compaction): aktivasi
+        // tidak dibersihkan, badan tetap terlampir sesudah refresh,
+        // dedup tetap jujur karena isinya memang ada.
+        assert!(!server.clear_skill_state_if_session_changed(&session_id));
+        server.refresh_home_context();
+        assert!(server.agent.system_instruction().contains("Isi skill tahan."));
+        let dedup = server.activate_skill(&skill, "slash").unwrap();
+        assert!(dedup.contains("guard: skill dedup nama=tahan"), "{dedup}");
+        // Sesi berbeda tetap membersihkan.
+        assert!(server.clear_skill_state_if_session_changed("sesi-lain"));
+        server.refresh_home_context();
+        assert!(!server.agent.system_instruction().contains("Isi skill tahan."));
+        let line = server.activate_skill(&skill, "slash").unwrap();
+        assert!(line.contains("guard: skill aktif nama=tahan"), "{line}");
+    }
+
+    #[test]
     fn session_switch_clears_activated_skill_dedup() {
         let home = temp_home("skill-pindah-sesi");
         let skill_dir = home.join("skills/pindah");
@@ -381,6 +453,15 @@ mod tests {
         assert!(
             sys.contains("cap total 32000 byte lampiran skill"),
             "penanda omitted cap wajib ada"
+        );
+        // Skill yang tidak terlampir karena cap: dedup dicabut,
+        // aktivasi ulang dijawab receipt cap (bisa dicoba lagi),
+        // bukan dedup sudah-aktif di atas badan yang tidak ada.
+        let third = catalog.skills.iter().find(|s| s.name == "tiga").unwrap();
+        let line = server.activate_skill(third, "slash").unwrap();
+        assert!(
+            line.contains("guard: skill hilang nama=tiga sebab=cap-lampiran"),
+            "{line}"
         );
     }
 }

@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Invalid skills and compaction-dropped skill bodies are no longer silent:** an invalid skill now leaves one `guard: skill invalid nama=… sebab=…` receipt per session on the timeline and in `data/log/guard.log` (reported again if it is fixed and breaks again), instead of only a catalog line in the system instruction the user never sees. Reloading the same session after compaction no longer clears activated skills, so the body stays attached; and a skill whose body cannot be attached (missing, unloadable, or over the 32,000-byte total attachment cap) is revoked from the dedup set with a reasoned `guard: skill hilang …` receipt, so it can be activated again instead of being answered already-active over a body that is not there.
+
 ## [0.5.47] - 2026-12-28
 
 ### Added
