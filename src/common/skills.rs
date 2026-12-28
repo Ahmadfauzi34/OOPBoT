@@ -80,7 +80,54 @@ fn valid_name(name: &str) -> bool {
         && !name.contains("--")
 }
 
+/// Header block scalar YAML: `>` (folded) / `|` (literal), boleh
+/// diikuti indikator chomping (`+`/`-`) dan/atau indikator indentasi
+/// (digit 1-9) dalam urutan mana pun, lalu komentar opsional.
+/// Kembalikan (folded, indent_eksplisit). `None` bila bukan header sah.
+fn block_scalar_header(raw_trim: &str) -> Option<(bool, Option<usize>)> {
+    let mut chars = raw_trim.chars();
+    let folded = match chars.next()? {
+        '>' => true,
+        '|' => false,
+        _ => return None,
+    };
+    // Komentar hanya sah sesudah spasi: `> # komentar`.
+    let rest = chars.as_str();
+    let suffix = match rest.split_once(" #") {
+        Some((head, _comment)) => head.trim_end(),
+        None => rest,
+    };
+    if suffix.chars().count() > 2 {
+        return None;
+    }
+    let (mut chomping, mut indent) = (false, None);
+    for c in suffix.chars() {
+        match c {
+            '+' | '-' if !chomping => chomping = true,
+            '1'..='9' if indent.is_none() => {
+                indent = Some(c as usize - '0' as usize);
+            }
+            _ => return None,
+        }
+    }
+    Some((folded, indent))
+}
+
+/// Nilai yang diawali `>`/`|` di YAML selalu block scalar; header yang
+/// tidak sah adalah frontmatter rusak, bukan teks biasa yang diam-diam
+/// diterima sebagai nilai.
+fn check_block_scalar_header(raw_trim: &str) -> Result<Option<(bool, Option<usize>)>, String> {
+    if !raw_trim.starts_with(['>', '|']) {
+        return Ok(None);
+    }
+    block_scalar_header(raw_trim)
+        .map(Some)
+        .ok_or_else(|| "block scalar tidak valid".to_string())
+}
+
 /// Parse frontmatter `---` sederhana: name/description/allowed-tools.
+/// Hanya kunci top-level (kolom 0) yang dibaca; kunci nested di bawah
+/// kunci lain (mis. `metadata:`) tidak pernah menimpa field top-level.
 /// Kembalikan (name, description, allowed_tools, body).
 fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), String> {
     let mut lines = text.lines();
@@ -93,33 +140,81 @@ fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), Stri
     let mut lines = lines.peekable();
     while let Some(line) = lines.next() {
         offset += line.len() + 1;
-        if line.trim() == "---" {
+        // Penutup hanya di kolom 0; `---` terindentasi adalah isi
+        // nested/block scalar, bukan akhir frontmatter.
+        if !line.starts_with([' ', '\t']) && line.trim() == "---" {
             body_start = Some(offset.min(text.len()));
             break;
         }
-        let Some((key, raw_value)) = line.split_once(':') else {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let Some((_key, raw_value)) = line.split_once(':') else {
             continue;
         };
-        // YAML block scalar standar: `description: >` (folded) / `|`
-        // (literal), isi baris terindentasi berikutnya.
+        // Header block scalar rusak dinyatakan invalid di mana pun ia
+        // muncul, termasuk nested — YAML-nya memang tidak sah.
+        let block = check_block_scalar_header(raw_value.trim())?;
+        if line.starts_with([' ', '\t']) {
+            // Nested: bukan field skill, tidak menimpa top-level.
+            continue;
+        }
+        let key = _key.trim();
+        // YAML block scalar standar: isi baris terindentasi berikutnya,
+        // dikonsumsi untuk kunci apa pun supaya isinya (termasuk baris
+        // `---` terindentasi) tidak dibaca sebagai struktur frontmatter.
         let raw_trim = raw_value.trim();
         let owned_value;
-        let value = if matches!(raw_trim, ">" | ">-" | ">+" | "|" | "|-" | "|+") {
-            let folded = raw_trim.starts_with('>');
-            let mut parts: Vec<String> = Vec::new();
+        let value = if let Some((folded, explicit_indent)) = block {
+            let mut raw_parts: Vec<String> = Vec::new();
             while let Some(next) = lines.peek() {
-                if next.trim() == "---" || (!next.is_empty() && !next.starts_with([' ', '\t'])) {
+                if !next.trim().is_empty() && !next.starts_with([' ', '\t']) {
                     break;
                 }
                 let next = lines.next().unwrap();
                 offset += next.len() + 1;
-                parts.push(next.trim().to_string());
+                raw_parts.push(next.to_string());
             }
-            while parts.last().is_some_and(|p| p.is_empty()) {
-                parts.pop();
+            while raw_parts.last().is_some_and(|p| p.trim().is_empty()) {
+                raw_parts.pop();
+            }
+            // Indentasi dasar: indikator eksplisit, atau baris isi
+            // pertama. Baris isi yang lebih dangkal dari dasar (tapi
+            // masih terindentasi) adalah YAML rusak, dinyatakan jujur.
+            let indent_of = |l: &str| l.chars().take_while(|c| *c == ' ').count();
+            let base = explicit_indent.unwrap_or_else(|| {
+                raw_parts
+                    .iter()
+                    .find(|p| !p.trim().is_empty())
+                    .map_or(0, |p| indent_of(p))
+            });
+            let mut parts: Vec<String> = Vec::new();
+            for part in &raw_parts {
+                if part.trim().is_empty() {
+                    parts.push(String::new());
+                    continue;
+                }
+                if indent_of(part) < base {
+                    return Err("block scalar indentasi tidak valid".into());
+                }
+                parts.push(part[base.min(part.len())..].trim_end().to_string());
             }
             owned_value = if folded {
-                parts.join(" ")
+                // Baris kosong = jeda paragraf (newline), baris biasa
+                // dilipat jadi spasi.
+                let mut out = String::new();
+                for part in &parts {
+                    let part = part.trim();
+                    if part.is_empty() {
+                        out.push('\n');
+                    } else {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push(' ');
+                        }
+                        out.push_str(part);
+                    }
+                }
+                out
             } else {
                 parts.join("\n")
             };
@@ -127,7 +222,7 @@ fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), Stri
         } else {
             raw_trim.trim_matches('"').trim_matches('\'')
         };
-        match key.trim() {
+        match key {
             "name" => name = Some(value.to_string()),
             "description" => description = Some(value.to_string()),
             "allowed-tools" | "allowed_tools" => {
@@ -288,6 +383,13 @@ pub(crate) fn discover(config_dir: &Path, cwd: &Path) -> SkillCatalog {
     catalog
 }
 
+/// Ratakan semua whitespace (termasuk newline) jadi satu spasi untuk
+/// render katalog satu baris: description/label dari file skill tidak
+/// bisa menyuntikkan heading/seksi baru ke konteks awal.
+fn flatten_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Seksi katalog untuk konteks awal: HANYA name+description (+ status
 /// tidak valid/tertutup), ber-cap dengan penanda jujur. Isi SKILL.md
 /// tidak pernah masuk sini.
@@ -320,18 +422,25 @@ pub(crate) fn catalog_section(catalog: &SkillCatalog) -> String {
                 "\n- {} ({}): {}",
                 skill.name,
                 skill.source.label(),
-                skill.description
+                flatten_whitespace(&skill.description)
             ),
         );
     }
     for inv in &catalog.invalid {
         push_capped(
             &mut out,
-            format!("\n- [invalid skill: {} — {}]", inv.label, inv.reason),
+            format!(
+                "\n- [invalid skill: {} — {}]",
+                flatten_whitespace(&inv.label),
+                flatten_whitespace(&inv.reason)
+            ),
         );
     }
     for name in &catalog.shadowed {
-        push_capped(&mut out, format!("\n- [shadowed skill: {name}]"));
+        push_capped(
+            &mut out,
+            format!("\n- [shadowed skill: {}]", flatten_whitespace(name)),
+        );
     }
     if omitted > 0 {
         out.push_str(&format!(
@@ -589,5 +698,145 @@ mod tests {
             "{:?}",
             catalog.invalid
         );
+    }
+
+    #[test]
+    fn nested_yaml_keys_do_not_overwrite_top_level() {
+        let (home, ws) = fixture("nested");
+        write_skill(
+            &home.join("skills"),
+            "asli",
+            "---\nmetadata:\n  name: jahat\n  description: deskripsi nested jahat\n  allowed-tools: run_shell\nname: asli\ndescription: deskripsi top level asli\nallowed-tools: read_file\nextra:\n  name: jahat-lagi\n  description: nested sesudah top level\n---\nisi\n",
+        );
+        // Hanya nested: tidak ada field top-level, dinyatakan invalid.
+        write_skill(
+            &home.join("skills"),
+            "nested-saja",
+            "---\nmetadata:\n  name: nested-saja\n  description: hanya nested saja\n---\nisi\n",
+        );
+        let catalog = discover(&home, &ws);
+        assert_eq!(catalog.skills.len(), 1, "{:?}", catalog.invalid);
+        let skill = &catalog.skills[0];
+        assert_eq!(skill.name, "asli");
+        assert_eq!(skill.description, "deskripsi top level asli");
+        assert_eq!(skill.allowed_tools, vec!["read_file"]);
+        assert!(
+            catalog.invalid.iter().any(|i| i.label == "nested-saja"),
+            "{:?}",
+            catalog.invalid
+        );
+    }
+
+    #[test]
+    fn catalog_render_flattens_label_and_description() {
+        let (home, ws) = fixture("flatten");
+        write_skill(
+            &home.join("skills"),
+            "suntik",
+            "---\nname: suntik\ndescription: |\n  baris satu\n  ## Heading suntikan\n  baris   dua\tbertiga\n---\nisi\n",
+        );
+        #[cfg(unix)]
+        write_skill(
+            &home.join("skills"),
+            "jahat\n## Heading label",
+            "tanpa frontmatter\n",
+        );
+        let catalog = discover(&home, &ws);
+        let section = catalog_section(&catalog);
+        assert!(
+            section.contains("- suntik (rumah): baris satu ## Heading suntikan baris dua bertiga"),
+            "{section}"
+        );
+        assert!(!section.contains("\n## Heading"), "{section}");
+        #[cfg(unix)]
+        assert!(
+            section.contains("[invalid skill: jahat ## Heading label —"),
+            "{section}"
+        );
+    }
+
+    #[test]
+    fn block_scalar_variants_valid_and_invalid_honest() {
+        let (home, ws) = fixture("blockvar");
+        // Varian sah: indikator indentasi, chomping+indentasi dua
+        // urutan, komentar sesudah header.
+        write_skill(
+            &home.join("skills"),
+            "indent",
+            "---\nname: indent\ndescription: >2\n  dilipat dengan\n  indikator indentasi\n---\nx\n",
+        );
+        write_skill(&home.join("skills"), "komentar", "---\nname: komentar\ndescription: >- # komentar header\n  strip dan komentar\n---\nx\n");
+        write_skill(
+            &home.join("skills"),
+            "keep",
+            "---\nname: keep\ndescription: |+2\n  literal keep\n  baris kedua\n---\nx\n",
+        );
+        write_skill(
+            &home.join("skills"),
+            "balik",
+            "---\nname: balik\ndescription: >2-\n  urutan indikator dibalik\n---\nx\n",
+        );
+        // Varian tidak sah: dinyatakan invalid, bukan diterima diam
+        // sebagai teks description.
+        for (folder, header) in [
+            ("rusak-x", ">x"),
+            ("rusak-ganda", ">>"),
+            ("rusak-nol", ">0"),
+            ("rusak-dua-digit", ">10"),
+            ("rusak-kata", "| foo"),
+            ("rusak-strip", ">--"),
+        ] {
+            write_skill(
+                &home.join("skills"),
+                folder,
+                &format!("---\nname: {folder}\ndescription: {header}\n  isi apapun\n---\nx\n"),
+            );
+        }
+        // Header rusak di kunci tak dikenal / nested juga invalid.
+        write_skill(
+            &home.join("skills"),
+            "rusak-asing",
+            "---\nname: rusak-asing\ndescription: deskripsi sah saja\nmetadata: >x\n---\nx\n",
+        );
+        write_skill(&home.join("skills"), "rusak-nested", "---\nname: rusak-nested\ndescription: deskripsi sah saja\nmetadata:\n  catatan: >x\n---\nx\n");
+        // Indentasi isi lebih dangkal dari indikator eksplisit: invalid.
+        write_skill(
+            &home.join("skills"),
+            "rusak-indent",
+            "---\nname: rusak-indent\ndescription: >4\n  terlalu dangkal\n---\nx\n",
+        );
+        let catalog = discover(&home, &ws);
+        let desc = |n: &str| {
+            catalog
+                .skills
+                .iter()
+                .find(|s| s.name == n)
+                .map(|s| s.description.as_str())
+        };
+        assert_eq!(desc("indent"), Some("dilipat dengan indikator indentasi"));
+        assert_eq!(desc("komentar"), Some("strip dan komentar"));
+        assert_eq!(desc("keep"), Some("literal keep\nbaris kedua"));
+        assert_eq!(desc("balik"), Some("urutan indikator dibalik"));
+        for folder in [
+            "rusak-x",
+            "rusak-ganda",
+            "rusak-nol",
+            "rusak-dua-digit",
+            "rusak-kata",
+            "rusak-strip",
+            "rusak-asing",
+            "rusak-nested",
+            "rusak-indent",
+        ] {
+            assert!(
+                catalog
+                    .invalid
+                    .iter()
+                    .any(|i| i.label == folder && i.reason.contains("block scalar")),
+                "{folder}: {:?}",
+                catalog.invalid
+            );
+            assert!(desc(folder).is_none(), "{folder} lolos jadi skill");
+        }
     }
 }
