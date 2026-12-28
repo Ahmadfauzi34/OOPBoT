@@ -358,7 +358,10 @@ impl RpcRuntime {
                         .unwrap_or("")
                         .trim();
                     effective_prompt = if rest.is_empty() {
-                        format!("Gunakan skill {} untuk membantu saya.", skill.name)
+                        format!(
+                            "Skill {} aktif di sesi ini; ikuti instruksi badan skill-nya untuk membantu saya.",
+                            skill.name
+                        )
                     } else {
                         rest.to_string()
                     };

@@ -294,6 +294,18 @@ mod tests {
         let line = server.activate_skill(&skill, "slash").unwrap();
         assert!(line.contains("guard: skill aktif nama=hilang"), "{line}");
         assert!(server.agent.system_instruction().contains("Isi skill hilang."));
+        // Lampiran menyatakan keadaan aktif eksplisit: badan polos
+        // di bawah katalog ber-description sempit dinilai ulang
+        // model sesudah compaction (falsifier v0.5.48).
+        assert_eq!(
+            server
+                .agent
+                .system_instruction()
+                .matches(crate::common::skills::ACTIVE_SKILL_DECLARATION)
+                .count(),
+            1,
+            "deklarasi sudah-aktif wajib menyertai lampiran tepat sekali"
+        );
         // Dedup selama masih ada: tidak menggandakan isi, receipt
         // dedup yang sama dengan jalur tool (bukan diam).
         let dedup = server.activate_skill(&skill, "slash").unwrap();
