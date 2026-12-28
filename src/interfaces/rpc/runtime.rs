@@ -739,7 +739,16 @@ impl RpcRuntime {
                 .map(|skill| (skill, ()));
             match loaded {
                 Some((skill, _)) => {
-                    let heading = format!("\n\n## Skill aktif: {}\n\n", skill.name);
+                    // Deklarasi aktif ikut heading (terhitung cap):
+                    // badan polos di bawah katalog ber-description
+                    // sempit dinilai ulang model sesudah compaction
+                    // dan diabaikan walau terlampir (falsifier
+                    // v0.5.48); keadaan aktif dinyatakan eksplisit.
+                    let heading = format!(
+                        "\n\n## Skill aktif: {}\n\n{}\n\n",
+                        skill.name,
+                        skills::ACTIVE_SKILL_DECLARATION
+                    );
                     // Cadangan penanda omitted di dalam cap.
                     let reserve = 256;
                     let budget = MAX_ACTIVE_SKILL_ATTACHMENT_BYTES

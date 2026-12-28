@@ -642,7 +642,11 @@ pub(crate) fn catalog_section(catalog: &SkillCatalog) -> String {
          loaded only when you call `activate_skill`, the prompt matches \
          its description, or the user calls `/<skill-name>`. `allowed-tools` in a skill is a \
          declaration, not permission — existing tool confirmation cards \
-         still apply unchanged.",
+         still apply unchanged. A description is the trigger for \
+         activation, not a per-turn gate: a skill already active in \
+         this session (its body attached below under 'Skill aktif') \
+         stays in force without re-evaluating its description, \
+         including after context compaction.",
     );
     // Cap total: valid + invalid + shadowed semua dihitung, penanda
     // omitted ikut di dalam cap (cadangan ruang di akhir).
@@ -971,6 +975,15 @@ pub(crate) fn resources(skill: &Skill) -> Vec<String> {
     out
 }
 
+/// Deklarasi keadaan aktif yang menyertai badan skill di mana pun ia
+/// ditempel (payload tool, lampiran system tahan compaction).
+/// Tanpa ini model menilai ulang description katalog yang bersyarat
+/// sempit sebagai gerbang per-turn sesudah compaction — badan
+/// terlampir tapi diabaikan, sementara dedup mengunci aktivasi ulang
+/// (falsifier v0.5.48). Description adalah pemicu aktivasi; sesudah
+/// aktif, badan yang berlaku sampai sesi berganti.
+pub(crate) const ACTIVE_SKILL_DECLARATION: &str = "Skill ini SUDAH aktif di sesi ini: syarat pemicu pada description katalog sudah terpenuhi saat aktivasi dan tidak dinilai ulang untuk turn ini. Ikuti instruksi badan skill berikut sekarang dan selama sesi ini — termasuk sesudah compaction — sampai sesi berganti.";
+
 /// Badan terbungkus penanda nama/sumber/akar + deklarasi compatibility
 /// dan allowed-tools (deklarasi, bukan izin) + daftar resources.
 /// Payload UTUH ber-cap MAX_PAYLOAD_BYTES: deklarasi/resources di-cap
@@ -979,11 +992,12 @@ pub(crate) fn resources(skill: &Skill) -> Vec<String> {
 pub(crate) fn activation_payload(skill: &Skill) -> Option<String> {
     let root = skill.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
     let mut header = format!(
-        "<!-- oopbot:skill-aktif nama={} sumber={} akar={} -->\n## Skill aktif: {}\n",
+        "<!-- oopbot:skill-aktif nama={} sumber={} akar={} -->\n## Skill aktif: {}\n\n{}\n",
         skill.name,
         skill.source.label(),
         capped_line(&root, 1000),
-        skill.name
+        skill.name,
+        ACTIVE_SKILL_DECLARATION
     );
     if let Some(c) = &skill.compatibility {
         header.push_str(&format!(
@@ -1052,6 +1066,13 @@ mod tests {
         assert!(section.contains("Merapikan catatan"), "{section}");
         assert!(!section.contains("ISI RAHASIA"), "isi bocor: {section}");
         assert!(section.contains("not permission"), "{section}");
+        // Description = pemicu aktivasi, bukan gerbang per-turn:
+        // tanpa kalimat ini model menilai ulang description sempit
+        // sesudah compaction dan mengabaikan badan terlampir.
+        assert!(
+            section.contains("not a per-turn gate"),
+            "katalog wajib menyatakan description bukan gerbang per-turn: {section}"
+        );
         let skill = catalog
             .skills
             .iter()
@@ -1448,6 +1469,10 @@ mod tests {
         let skill = &catalog.skills[0];
         let payload = activation_payload(skill).unwrap();
         assert!(payload.contains("oopbot:skill-aktif nama=besar"), "{payload:.200}");
+        assert!(
+            payload.contains(ACTIVE_SKILL_DECLARATION),
+            "payload wajib membawa deklarasi sudah-aktif: {payload:.400}"
+        );
         assert!(payload.contains("Compatibility (deklarasi"), "{payload:.300}");
         assert!(payload.contains("BUKAN izin"), "{payload:.300}");
         assert!(payload.contains("scripts/jalan.sh"), "{payload:.400}");

@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **An activated skill now declares itself active instead of leaving the model to re-judge its catalog description after compaction:** the v0.5.48 device falsifier showed the body was in fact attached (the dedup receipt only leaves when the refresh finds the skill and re-attaches heading+body; a missing/unloadable/over-cap skill is revoked with a `skill hilang` receipt instead), but the attachment was a bare `## Skill aktif: <name>` heading plus body under a catalog whose description said "only when the exact phrase" — after compaction erased the conversational evidence of activation, the model re-evaluated that description as a per-turn gate and ignored the attached body, while dedup correctly refused re-activation, leaving no recovery. The attachment and the `activate_skill` payload now carry one shared declaration that the skill is already active in this session, its description trigger was satisfied at activation and is not re-evaluated per turn, and its body stays in force including after compaction until the session changes; the catalog states the same rule (description is the activation trigger, not a per-turn gate), and a bare `/<skill>` prompt now says the skill is active and its body is to be followed. No new brake: dedup, caps (the declaration counts inside the existing attachment/payload caps), and receipts are unchanged.
+
 ## [0.5.48] - 2026-12-28
 
 ### Fixed
