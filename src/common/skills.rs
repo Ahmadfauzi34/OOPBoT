@@ -125,6 +125,230 @@ fn check_block_scalar_header(raw_trim: &str) -> Result<Option<(bool, Option<usiz
         .ok_or_else(|| "block scalar tidak valid".to_string())
 }
 
+/// Apakah quoted scalar sudah tertutup di teks ini (escape `\"` pada
+/// double-quoted dan penggandaan `''` pada single-quoted dihormati).
+fn quoted_closed(raw: &str, quote: char) -> bool {
+    let mut chars = raw.chars();
+    chars.next(); // quote pembuka
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if quote == '"' => {
+                chars.next();
+            }
+            c if c == quote => {
+                if quote == '\'' && chars.as_str().starts_with('\'') {
+                    chars.next();
+                } else {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Parse isi quoted scalar (boleh multiline: baris-baris sudah digabung
+/// dengan `\n`). Pelipatan YAML: satu line-break jadi spasi, baris
+/// kosong jadi newline; spasi di tepi baris lanjutan dibuang.
+/// Quote tidak tertutup / escape rusak / sampah sesudah quote penutup
+/// adalah invalid jujur, bukan nilai terpotong diam-diam.
+fn parse_quoted(raw: &str, quote: char) -> Result<String, String> {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = String::new();
+    let mut i = 1; // lewati quote pembuka
+    while i < chars.len() {
+        let c = chars[i];
+        if c == quote {
+            if quote == '\'' && chars.get(i + 1) == Some(&'\'') {
+                out.push('\'');
+                i += 2;
+                continue;
+            }
+            // Sesudah quote penutup hanya spasi / komentar yang sah.
+            let rest: String = chars[i + 1..].iter().collect();
+            let rest = rest.trim();
+            if rest.is_empty() || rest.starts_with('#') {
+                return Ok(out);
+            }
+            return Err("quoted scalar diikuti isi tidak valid".into());
+        }
+        if quote == '"' && c == '\\' {
+            let Some(&esc) = chars.get(i + 1) else {
+                break;
+            };
+            i += 2;
+            match esc {
+                // Backslash di akhir baris: line-break di-escape,
+                // tidak jadi spasi; indentasi baris berikut dibuang.
+                '\n' => {
+                    while chars.get(i).is_some_and(|c| *c == ' ' || *c == '\t') {
+                        i += 1;
+                    }
+                }
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                '0' => out.push('\0'),
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                '/' => out.push('/'),
+                ' ' => out.push(' '),
+                'x' | 'u' | 'U' => {
+                    let digits = match esc {
+                        'x' => 2,
+                        'u' => 4,
+                        _ => 8,
+                    };
+                    let hex: String = chars.iter().skip(i).take(digits).collect();
+                    let code = (hex.len() == digits)
+                        .then(|| u32::from_str_radix(&hex, 16).ok())
+                        .flatten()
+                        .and_then(char::from_u32)
+                        .ok_or("escape quoted scalar tidak valid")?;
+                    out.push(code);
+                    i += digits;
+                }
+                _ => return Err("escape quoted scalar tidak valid".into()),
+            }
+            continue;
+        }
+        if c == '\n' || c == ' ' || c == '\t' {
+            // Rangkaian whitespace yang memuat line-break dilipat;
+            // spasi di tengah baris yang sama dipertahankan.
+            let start = i;
+            let mut breaks = 0usize;
+            while i < chars.len() && matches!(chars[i], ' ' | '\t' | '\n' | '\r') {
+                if chars[i] == '\n' {
+                    breaks += 1;
+                }
+                i += 1;
+            }
+            if breaks == 0 {
+                out.extend(&chars[start..i]);
+            } else if i < chars.len() && chars[i] != quote && !out.is_empty() {
+                if breaks == 1 {
+                    out.push(' ');
+                } else {
+                    out.extend(std::iter::repeat_n('\n', breaks - 1));
+                }
+            }
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    Err("quoted scalar tidak ditutup".into())
+}
+
+/// Lipat segmen plain scalar multiline: satu line-break jadi spasi,
+/// baris kosong jadi newline (aturan pelipatan YAML yang sama).
+fn fold_plain(segments: &[String]) -> String {
+    let mut out = String::new();
+    let mut blank_run = 0usize;
+    for segment in segments {
+        // Komentar plain scalar: ` #...` sampai akhir baris.
+        let segment = if segment.trim_start().starts_with('#') {
+            ""
+        } else {
+            match segment.find(" #") {
+                Some(pos) => &segment[..pos],
+                None => segment.as_str(),
+            }
+        };
+        let segment = segment.trim();
+        if segment.is_empty() {
+            if !out.is_empty() {
+                blank_run += 1;
+            }
+            continue;
+        }
+        if !out.is_empty() {
+            if blank_run == 0 {
+                out.push(' ');
+            } else {
+                out.extend(std::iter::repeat_n('\n', blank_run));
+            }
+        }
+        out.push_str(segment);
+        blank_run = 0;
+    }
+    out
+}
+
+/// Nilai skalar non-block top-level: plain / single-quoted /
+/// double-quoted, termasuk lanjutan multiline terindentasi yang sah
+/// di YAML dan dilipat, bukan dibuang diam-diam. Lanjutan adalah
+/// baris terindentasi (atau kosong di antaranya); baris kolom-0
+/// berikutnya (kunci lain / `---`) mengakhiri nilai. `allow_empty`
+/// untuk description: nilai kosong + lanjutan terindentasi adalah
+/// plain scalar multiline; untuk kunci lain nilai kosong berarti
+/// nested mapping/sequence yang bukan urusan parser ini.
+fn parse_flow_value(
+    raw_trim: &str,
+    allow_empty: bool,
+    lines: &mut std::iter::Peekable<std::str::Lines<'_>>,
+    offset: &mut usize,
+) -> Result<String, String> {
+    let quote = raw_trim.chars().next().filter(|c| *c == '"' || *c == '\'');
+    if raw_trim.is_empty() && !allow_empty {
+        return Ok(String::new());
+    }
+    let mut segments: Vec<String> = vec![raw_trim.to_string()];
+    loop {
+        // Quoted yang sudah tertutup tidak punya lanjutan sah.
+        if let Some(q) = quote {
+            if quoted_closed(&segments.join("\n"), q) {
+                break;
+            }
+        }
+        let Some(next) = lines.peek() else { break };
+        if !next.trim().is_empty() && !next.starts_with([' ', '\t']) {
+            break;
+        }
+        let next = lines.next().unwrap();
+        *offset += next.len() + 1;
+        // Baris komentar terindentasi di tengah plain scalar bukan isi.
+        if quote.is_none() && next.trim_start().starts_with('#') {
+            continue;
+        }
+        segments.push(next.to_string());
+    }
+    match quote {
+        Some(q) => {
+            let value = parse_quoted(&segments.join("\n"), q)?;
+            // Isi terindentasi sesudah quoted tertutup bukan YAML sah;
+            // nyatakan invalid, jangan abaikan diam-diam.
+            if lines
+                .peek()
+                .is_some_and(|next| !next.trim().is_empty() && next.starts_with([' ', '\t']))
+            {
+                return Err("lanjutan terindentasi sesudah quoted scalar".into());
+            }
+            Ok(value)
+        }
+        None => {
+            // Lanjutan plain yang berbentuk `kunci: nilai` adalah
+            // mapping nested / YAML rusak, bukan teks description.
+            for segment in segments.iter().skip(1) {
+                let segment = segment.trim();
+                if segment.contains(": ") || segment.ends_with(':') {
+                    return Err("lanjutan plain scalar berbentuk mapping".into());
+                }
+            }
+            if raw_trim.is_empty()
+                && segments
+                    .iter()
+                    .skip(1)
+                    .any(|s| s.trim_start().starts_with("- "))
+            {
+                return Err("description bukan skalar".into());
+            }
+            Ok(fold_plain(&segments))
+        }
+    }
+}
+
 /// Parse frontmatter `---` sederhana: name/description/allowed-tools.
 /// Hanya kunci top-level (kolom 0) yang dibaca; kunci nested di bawah
 /// kunci lain (mis. `metadata:`) tidak pernah menimpa field top-level.
@@ -164,8 +388,7 @@ fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), Stri
         // dikonsumsi untuk kunci apa pun supaya isinya (termasuk baris
         // `---` terindentasi) tidak dibaca sebagai struktur frontmatter.
         let raw_trim = raw_value.trim();
-        let owned_value;
-        let value = if let Some((folded, explicit_indent)) = block {
+        let value: String = if let Some((folded, explicit_indent)) = block {
             let mut raw_parts: Vec<String> = Vec::new();
             while let Some(next) = lines.peek() {
                 if !next.trim().is_empty() && !next.starts_with([' ', '\t']) {
@@ -199,7 +422,7 @@ fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), Stri
                 }
                 parts.push(part[base.min(part.len())..].trim_end().to_string());
             }
-            owned_value = if folded {
+            let owned_value = if folded {
                 // Baris kosong = jeda paragraf (newline), baris biasa
                 // dilipat jadi spasi.
                 let mut out = String::new();
@@ -218,13 +441,15 @@ fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), Stri
             } else {
                 parts.join("\n")
             };
-            owned_value.trim()
+            owned_value.trim().to_string()
         } else {
-            raw_trim.trim_matches('"').trim_matches('\'')
+            // Plain/quoted scalar, termasuk lanjutan multiline
+            // terindentasi yang dilipat; rusak = invalid jujur.
+            parse_flow_value(raw_trim, key == "description", &mut lines, &mut offset)?
         };
         match key {
-            "name" => name = Some(value.to_string()),
-            "description" => description = Some(value.to_string()),
+            "name" => name = Some(value),
+            "description" => description = Some(value),
             "allowed-tools" | "allowed_tools" => {
                 allowed = value
                     .trim_matches(|c| c == '[' || c == ']')
@@ -833,6 +1058,95 @@ mod tests {
                     .invalid
                     .iter()
                     .any(|i| i.label == folder && i.reason.contains("block scalar")),
+                "{folder}: {:?}",
+                catalog.invalid
+            );
+            assert!(desc(folder).is_none(), "{folder} lolos jadi skill");
+        }
+    }
+
+    #[test]
+    fn multiline_plain_and_quoted_description_folded() {
+        let (home, ws) = fixture("multiline");
+        // Plain multiline: lanjutan terindentasi dilipat jadi spasi,
+        // kunci top-level berikutnya tidak ikut tertelan.
+        write_skill(
+            &home.join("skills"),
+            "plain",
+            "---\nname: plain\ndescription: Merapikan catatan\n  harian menjadi\n  ringkasan akhir\nallowed-tools: read_file\n---\nx\n",
+        );
+        // Baris kosong di tengah plain = jeda paragraf (newline).
+        write_skill(
+            &home.join("skills"),
+            "plain-blank",
+            "---\nname: plain-blank\ndescription: paragraf satu\n\n  paragraf dua\n---\nx\n",
+        );
+        // Nilai kosong + lanjutan terindentasi = plain multiline.
+        write_skill(
+            &home.join("skills"),
+            "plain-kosong",
+            "---\nname: plain-kosong\ndescription:\n  dimulai di baris\n  berikutnya\n---\nx\n",
+        );
+        // Single-quoted multiline, '' adalah apostrof literal.
+        write_skill(
+            &home.join("skills"),
+            "single",
+            "---\nname: single\ndescription: 'Merapikan catatan\n  harian ''penting''\n  menjadi ringkasan'\n---\nx\n",
+        );
+        // Double-quoted multiline, \" adalah quote literal.
+        write_skill(
+            &home.join("skills"),
+            "double",
+            "---\nname: double\ndescription: \"Merapikan \\\"catatan\\\"\n  harian menjadi ringkasan\"\nallowed-tools: read_file\n---\nx\n",
+        );
+        // Quoted tidak tertutup: invalid jujur, bukan terpotong diam.
+        write_skill(
+            &home.join("skills"),
+            "rusak-double",
+            "---\nname: rusak-double\ndescription: \"tidak pernah ditutup\n  lanjutannya hilang\n---\nx\n",
+        );
+        write_skill(
+            &home.join("skills"),
+            "rusak-single",
+            "---\nname: rusak-single\ndescription: 'tidak pernah ditutup\n  lanjutannya hilang\n---\nx\n",
+        );
+        // Isi terindentasi sesudah quoted tertutup bukan YAML sah.
+        write_skill(
+            &home.join("skills"),
+            "rusak-sesudah",
+            "---\nname: rusak-sesudah\ndescription: \"sudah tertutup\"\n  isi yatim\n---\nx\n",
+        );
+        let catalog = discover(&home, &ws);
+        let desc = |n: &str| {
+            catalog
+                .skills
+                .iter()
+                .find(|s| s.name == n)
+                .map(|s| s.description.as_str())
+        };
+        assert_eq!(
+            desc("plain"),
+            Some("Merapikan catatan harian menjadi ringkasan akhir"),
+            "{:?}",
+            catalog.invalid
+        );
+        let plain = catalog.skills.iter().find(|s| s.name == "plain").unwrap();
+        assert_eq!(plain.allowed_tools, vec!["read_file"]);
+        assert_eq!(desc("plain-blank"), Some("paragraf satu\nparagraf dua"));
+        assert_eq!(desc("plain-kosong"), Some("dimulai di baris berikutnya"));
+        assert_eq!(
+            desc("single"),
+            Some("Merapikan catatan harian 'penting' menjadi ringkasan")
+        );
+        assert_eq!(
+            desc("double"),
+            Some("Merapikan \"catatan\" harian menjadi ringkasan")
+        );
+        let double = catalog.skills.iter().find(|s| s.name == "double").unwrap();
+        assert_eq!(double.allowed_tools, vec!["read_file"]);
+        for folder in ["rusak-double", "rusak-single", "rusak-sesudah"] {
+            assert!(
+                catalog.invalid.iter().any(|i| i.label == folder),
                 "{folder}: {:?}",
                 catalog.invalid
             );
