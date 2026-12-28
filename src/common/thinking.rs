@@ -166,6 +166,36 @@ pub fn google_thinking_config_with_receipt(
     }
 }
 
+/// Seperti `google_thinking_config_with_receipt`, dengan metadata
+/// `reasoning` model: `reasoning: false` pada model strict Google
+/// tetap mengirim config level ter-clamp intersect katalog (level
+/// terendah strict — Gemini 3 minimal, 2.5 Flash budget 0, 2.5 Pro
+/// budget minimum), bukan tanpa config yang membiarkan server
+/// memakai default thinking-nya sendiri di atas intersect katalog.
+/// Gemma/unknown tetap tanpa config. Level tak dikenal tetap
+/// ditolak + receipt di kedua sel.
+pub fn google_thinking_config_with_reasoning_receipt(
+    model: &str,
+    level: &str,
+    reasoning: bool,
+) -> (Option<Value>, Option<String>) {
+    if reasoning {
+        return google_thinking_config_with_receipt(model, level);
+    }
+    if !ORDER.contains(&level) {
+        return google_thinking_config_with_receipt(model, level);
+    }
+    let Some(strict) = google_thinking_levels(model) else {
+        return (None, None);
+    };
+    let chosen = strict[0];
+    let (cfg, _) = google_thinking_config_with_receipt(model, chosen);
+    let receipt = (cfg.is_some() && chosen != level).then(|| {
+        crate::common::guard_receipt::thinking_line(model, level, chosen, "clamp")
+    });
+    (cfg, receipt)
+}
+
 /// Level terdekat yang didukung: yang sama bila ada, kalau tidak yang
 /// tertinggi di bawah permintaan, kalau tidak ada yang terendah.
 fn clamp<'a>(requested: &str, supported: &[&'a str]) -> &'a str {
@@ -315,6 +345,59 @@ mod tests {
                 "{level}"
             );
         }
+    }
+
+    #[test]
+    fn reasoning_false_strict_google_sends_clamped_config() {
+        // Gemini 3 reasoning:false: config minimal terkirim (bukan
+        // kosong/default server), clamp dari Off/high ber-receipt.
+        for level in ["off", "high", "xhigh"] {
+            let (cfg, receipt) = google_thinking_config_with_reasoning_receipt(
+                "gemini-3.5-flash-lite",
+                level,
+                false,
+            );
+            assert_eq!(cfg.unwrap()["thinkingLevel"], "minimal", "{level}");
+            assert!(
+                receipt.unwrap().contains("hasil=minimal sebab=clamp"),
+                "{level}"
+            );
+        }
+        // Sudah minimal: config sama, tanpa receipt.
+        let (cfg, receipt) = google_thinking_config_with_reasoning_receipt(
+            "gemini-3.5-flash-lite",
+            "minimal",
+            false,
+        );
+        assert_eq!(cfg.unwrap()["thinkingLevel"], "minimal");
+        assert!(receipt.is_none());
+        // 2.5 Flash reasoning:false -> budget 0; 2.5 Pro -> minimum.
+        let (cfg, _) =
+            google_thinking_config_with_reasoning_receipt("gemini-2.5-flash", "high", false);
+        assert_eq!(cfg.unwrap(), json!({ "thinkingBudget": 0 }));
+        let (cfg, _) =
+            google_thinking_config_with_reasoning_receipt("gemini-2.5-pro", "high", false);
+        assert_eq!(cfg.unwrap()["thinkingBudget"], 128);
+        // Gemma reasoning:false tetap tanpa config; level tak dikenal
+        // tetap ditolak + receipt.
+        let (cfg, _) =
+            google_thinking_config_with_reasoning_receipt("gemma-4-31b-it", "high", false);
+        assert!(cfg.is_none());
+        let (cfg, receipt) = google_thinking_config_with_reasoning_receipt(
+            "gemini-3.5-flash-lite",
+            "turbo",
+            false,
+        );
+        assert!(cfg.is_none());
+        assert!(receipt.unwrap().contains("sebab=level-tak-dikenal"));
+        // reasoning:true tidak berubah.
+        let (cfg, receipt) = google_thinking_config_with_reasoning_receipt(
+            "gemini-3.5-flash-lite",
+            "high",
+            true,
+        );
+        assert_eq!(cfg.unwrap()["thinkingLevel"], "high");
+        assert!(receipt.is_none());
     }
 
     #[test]

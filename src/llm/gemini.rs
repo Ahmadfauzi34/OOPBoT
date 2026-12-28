@@ -40,19 +40,20 @@ impl LlmClient {
         if let Some(level) = options.thinking_level.as_deref() {
             // Satu tabel per-model (common::thinking): Gemini 3/4
             // thinkingLevel tanpa Off, 2.5 thinkingBudget, Gemma dan
-            // model tak dikenal tanpa thinkingConfig.
-            if options.reasoning {
-                let (cfg, receipt) =
-                    crate::common::thinking::google_thinking_config_with_receipt(
-                        clean_model,
-                        level,
-                    );
-                if let Some(line) = receipt {
-                    crate::common::guard_receipt::record(line);
-                }
-                if let Some(cfg) = cfg {
-                    gen_config.insert("thinkingConfig".to_string(), cfg);
-                }
+            // model tak dikenal tanpa thinkingConfig. reasoning:false
+            // pada model strict tetap mengirim config level ter-clamp
+            // intersect katalog, bukan kosong (default server).
+            let (cfg, receipt) =
+                crate::common::thinking::google_thinking_config_with_reasoning_receipt(
+                    clean_model,
+                    level,
+                    options.reasoning,
+                );
+            if let Some(line) = receipt {
+                crate::common::guard_receipt::record(line);
+            }
+            if let Some(cfg) = cfg {
+                gen_config.insert("thinkingConfig".to_string(), cfg);
             }
         }
         if !gen_config.is_empty() {

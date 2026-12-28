@@ -315,48 +315,71 @@ impl ModelInfo {
 
     /// Pastikan level thinking valid untuk model ini; bila tidak didukung, kembalikan fallback terbaik.
     pub fn clamp_thinking_level(&self, requested: &str) -> String {
-        let supported = self.available_thinking_levels();
-        if supported.iter().any(|l| l == requested) {
-            return requested.to_string();
+        let (result, receipt) = self.clamp_thinking_level_with_receipt(requested);
+        if let Some(line) = receipt {
+            crate::common::guard_receipt::record(line);
         }
-        if !self.reasoning || supported.len() <= 1 {
-            return supported
+        result
+    }
+
+    /// Seperti `clamp_thinking_level`, plus receipt untuk SETIAP
+    /// perubahan diminta→hasil di semua sel: clamp level dikenal
+    /// (Off lama→minimal, xhigh→high, high→off Gemma) maupun level
+    /// tak dikenal, termasuk sel `reasoning: false` dan supported
+    /// tunggal. Titik katalog inilah yang dilewati jalur normal
+    /// (startup/sync/set) sebelum wire, jadi receipt di wire saja
+    /// tidak pernah menyala untuk level tersimpan. Level sah yang
+    /// tidak berubah tanpa receipt; dedup berurutan guard.log
+    /// menahan pengulangan baris yang sama.
+    pub fn clamp_thinking_level_with_receipt(
+        &self,
+        requested: &str,
+    ) -> (String, Option<String>) {
+        let supported = self.available_thinking_levels();
+        let result = if supported.iter().any(|l| l == requested) {
+            requested.to_string()
+        } else if !self.reasoning || supported.len() <= 1 {
+            supported
                 .first()
                 .cloned()
-                .unwrap_or_else(|| "off".to_string());
-        }
-        // Terdekat di bawah permintaan (Off lama di model tanpa Off
-        // menjadi level terendahnya, bukan melompat ke medium);
-        // permintaan tak dikenal jatuh ke level terendah + receipt,
-        // bukan medium/Off senyap.
-        let want = CANONICAL_THINKING_LEVELS
-            .iter()
-            .position(|lvl| *lvl == requested);
-        match want {
-            Some(want) => supported
+                .unwrap_or_else(|| "off".to_string())
+        } else {
+            // Terdekat di bawah permintaan (Off lama di model tanpa
+            // Off menjadi level terendahnya, bukan melompat ke
+            // medium); permintaan tak dikenal jatuh ke terendah.
+            match CANONICAL_THINKING_LEVELS
                 .iter()
-                .rev()
-                .find(|lvl| {
-                    CANONICAL_THINKING_LEVELS
-                        .iter()
-                        .position(|o| o == *lvl)
-                        .unwrap_or(0)
-                        < want
-                })
-                .cloned()
-                .unwrap_or_else(|| supported[0].clone()),
-            None => {
-                crate::common::guard_receipt::record(
-                    crate::common::guard_receipt::thinking_line(
-                        &self.id,
-                        requested,
-                        &supported[0],
-                        "level-tak-dikenal",
-                    ),
-                );
-                supported[0].clone()
+                .position(|lvl| *lvl == requested)
+            {
+                Some(want) => supported
+                    .iter()
+                    .rev()
+                    .find(|lvl| {
+                        CANONICAL_THINKING_LEVELS
+                            .iter()
+                            .position(|o| o == *lvl)
+                            .unwrap_or(0)
+                            < want
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| supported[0].clone()),
+                None => supported[0].clone(),
             }
-        }
+        };
+        let receipt = (result != requested).then(|| {
+            let sebab = if CANONICAL_THINKING_LEVELS.contains(&requested) {
+                "clamp"
+            } else {
+                "level-tak-dikenal"
+            };
+            crate::common::guard_receipt::thinking_line(
+                &self.id,
+                requested,
+                &result,
+                sebab,
+            )
+        });
+        (result, receipt)
     }
 }
 
