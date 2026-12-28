@@ -362,7 +362,7 @@ mod tests {
                 dir.join("SKILL.md"),
                 format!(
                     "---\nname: {name}\ndescription: Skill uji cap {name}\n---\n{}\n",
-                    "x".repeat(15_000)
+                    "x".repeat(16_000)
                 ),
             )
             .unwrap();
