@@ -8,6 +8,7 @@ use super::{
 };
 use crate::agent::{AgentHarness, WorkspaceTabs};
 use crate::common::fs::read_json_file;
+use crate::common::skills;
 use crate::common::system_dir::{machine_read_path, migrate_machine_entries_best_effort};
 use crate::common::BoxError;
 use crate::config::ModelCatalog;
@@ -416,6 +417,9 @@ pub struct RpcRuntime {
     pub(super) mutable: Mutex<RpcMutableState>,
     pub(super) completed_seq_tx: tokio::sync::watch::Sender<u64>,
     pub(super) http_scan_lock: tokio::sync::Mutex<()>,
+    /// Nama skill teraktivasi sesi ini (isi SKILL.md ditempel ke
+    /// instruksi; aktivasi berulang tidak menggandakan).
+    pub(super) activated_skills: Mutex<Vec<String>>,
 }
 
 impl RpcRuntime {
@@ -622,6 +626,7 @@ impl RpcRuntime {
             mutable: Mutex::new(mutable),
             completed_seq_tx,
             http_scan_lock: tokio::sync::Mutex::new(()),
+            activated_skills: Mutex::new(Vec::new()),
         };
 
         let clamped = rt
@@ -635,6 +640,7 @@ impl RpcRuntime {
         }
         rt.sync_agent_catalog();
         rt.sync_agent_active_model();
+        rt.refresh_home_context();
         rt.agent.set_thinking_level(&clamped);
         rt.ensure_session_header();
         Ok(rt)
@@ -645,10 +651,52 @@ impl RpcRuntime {
     /// lewat `apply_loaded_session`) supaya editan user tercermin di sesi
     /// berikutnya tanpa restart proses; cap ditegakkan loader-nya.
     pub(super) fn refresh_home_context(&self) {
-        self.agent.set_system_instruction(with_home_context(
-            &self.base_system_instruction,
-            &self.config_dir,
-        ));
+        let mut instruction =
+            with_home_context(&self.base_system_instruction, &self.config_dir);
+        // Katalog skill: hanya name+description (progressive disclosure);
+        // isi skill teraktivasi ditempel sesudahnya, sekali per nama.
+        let catalog = skills::discover(&self.config_dir, &self.cwd);
+        let section = skills::catalog_section(&catalog);
+        if !section.is_empty() {
+            instruction.push_str("\n\n");
+            instruction.push_str(&section);
+        }
+        let activated = self
+            .activated_skills
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for name in &activated {
+            if let Some(skill) = catalog.skills.iter().find(|s| &s.name == name) {
+                if let Some(body) = skills::load_body(skill) {
+                    instruction.push_str(&format!(
+                        "\n\n## Skill aktif: {}\n\n{body}",
+                        skill.name
+                    ));
+                }
+            }
+        }
+        self.agent.set_system_instruction(instruction);
+    }
+
+    /// Aktivasi skill sesi ini: catat nama (dedup), muat ulang instruksi
+    /// supaya isi SKILL.md masuk, kembalikan baris receipt aktivasi.
+    /// `None` bila sudah aktif (tidak menggandakan isi/receipt).
+    pub(super) fn activate_skill(&self, skill: &skills::Skill, cara: &str) -> Option<String> {
+        {
+            let mut activated = self
+                .activated_skills
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if activated.contains(&skill.name) {
+                return None;
+            }
+            activated.push(skill.name.clone());
+        }
+        self.refresh_home_context();
+        Some(crate::common::guard_receipt::record(
+            skills::activation_line(skill, cara),
+        ))
     }
 
     pub(super) fn install_plugin_callbacks(self: &Arc<Self>) {
