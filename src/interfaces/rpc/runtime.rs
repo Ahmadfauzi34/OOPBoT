@@ -19,7 +19,7 @@ use crate::plugins::{
     ScheduleProposalResult, UiDialogAnswer, UiDialogKind, UiDialogRequest,
     DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS,
 };
-use crate::tools::{RecallGetTool, ReceiptStore, ToolRegistry};
+use crate::tools::{ActivateSkillTool, RecallGetTool, ReceiptStore, ToolRegistry};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
@@ -419,7 +419,7 @@ pub struct RpcRuntime {
     pub(super) http_scan_lock: tokio::sync::Mutex<()>,
     /// Nama skill teraktivasi sesi ini (isi SKILL.md ditempel ke
     /// instruksi; aktivasi berulang tidak menggandakan).
-    pub(super) activated_skills: Mutex<Vec<String>>,
+    pub(super) activated_skills: Arc<Mutex<Vec<String>>>,
 }
 
 impl RpcRuntime {
@@ -450,6 +450,17 @@ impl RpcRuntime {
         let receipt_store = ReceiptStore::for_home(&config_dir);
         if let Some(store) = &receipt_store {
             tools.register(Box::new(RecallGetTool::new(Arc::clone(store))));
+        }
+        // Tool aktivasi skill ber-enum katalog sesi (tahap 2); tanpa
+        // skill sah tool tidak didaftarkan. Set aktif dibagi jalur
+        // slash/heuristik supaya dedup satu titik.
+        let activated_skills: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let skill_catalog = skills::discover(&config_dir, &cwd);
+        if !skill_catalog.skills.is_empty() {
+            tools.register(Box::new(ActivateSkillTool::new(
+                skill_catalog.skills,
+                Arc::clone(&activated_skills),
+            )));
         }
         if let Some(plugin) = plugins.get_plugin("oopbot-background") {
             if let Some(bg) = plugin
@@ -626,7 +637,7 @@ impl RpcRuntime {
             mutable: Mutex::new(mutable),
             completed_seq_tx,
             http_scan_lock: tokio::sync::Mutex::new(()),
-            activated_skills: Mutex::new(Vec::new()),
+            activated_skills,
         };
 
         let clamped = rt

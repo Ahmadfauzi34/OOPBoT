@@ -22,6 +22,7 @@ pub use shell::{
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 #[async_trait]
 pub trait Tool: Send + Sync {
@@ -93,6 +94,102 @@ impl ToolRegistry {
 
     pub fn names(&self) -> Vec<&'static str> {
         self.tools.iter().map(|t| t.name()).collect()
+    }
+}
+
+/// Tool aktivasi skill standar (tahap 2): parameter `name` ber-enum
+/// katalog sesi; nama di luar katalog tidak bisa dipanggil. Aktivasi
+/// hanya memuat instruksi — tidak menjalankan apa pun dan tidak memberi
+/// izin (`allowed-tools` deklarasi saja, kartu lama tetap penegak).
+/// Dedup satu set bersama jalur slash/heuristik: aktivasi kedua
+/// mengembalikan penanda sudah-aktif, bukan badan lagi. Receipt guard
+/// tercatat di log dan ikut di hasil tool (permukaan timeline).
+pub struct ActivateSkillTool {
+    skills: Vec<crate::common::skills::Skill>,
+    activated: Arc<Mutex<Vec<String>>>,
+}
+
+impl ActivateSkillTool {
+    pub fn new(
+        skills: Vec<crate::common::skills::Skill>,
+        activated: Arc<Mutex<Vec<String>>>,
+    ) -> Self {
+        Self { skills, activated }
+    }
+}
+
+#[async_trait]
+impl Tool for ActivateSkillTool {
+    fn name(&self) -> &'static str {
+        "activate_skill"
+    }
+    fn description(&self) -> &'static str {
+        "Activate a catalog skill by name to load its full SKILL.md instructions. Activation grants no permission; existing confirmation cards still apply."
+    }
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "enum": self.skills.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+                    "description": "Skill name from the catalog"
+                }
+            },
+            "required": ["name"]
+        })
+    }
+    fn preview(&self, args: &Value) -> String {
+        format!("activate_skill {}", args["name"].as_str().unwrap_or("?"))
+    }
+    async fn execute(&self, args: &Value) -> Result<Value, String> {
+        let name = str_arg(args, "name")?;
+        let skill = self
+            .skills
+            .iter()
+            .find(|s| s.name == name)
+            .ok_or_else(|| format!("skill '{name}' tidak ada di katalog sesi"))?;
+        let already = {
+            let mut activated = self.activated.lock().unwrap_or_else(|e| e.into_inner());
+            if activated.contains(&skill.name) {
+                true
+            } else {
+                activated.push(skill.name.clone());
+                false
+            }
+        };
+        if already {
+            let line = crate::common::guard_receipt::record(
+                crate::common::skills::dedup_line(skill),
+            );
+            return Ok(json!({
+                "skill": skill.name,
+                "already_active": true,
+                "guard": line,
+                "content": format!("[skill {} sudah aktif di sesi ini; isi tidak disuntik ulang]", skill.name),
+            }));
+        }
+        let Some(content) = crate::common::skills::activation_payload(skill) else {
+            // Gagal muat: cabut tanda aktif supaya percobaan berikutnya jujur.
+            self.activated
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|n| n != &skill.name);
+            return Err(format!(
+                "skill '{}' gagal dimuat (SKILL.md hilang/rusak sejak discovery)",
+                skill.name
+            ));
+        };
+        let line = crate::common::guard_receipt::record(
+            crate::common::skills::activation_line(skill, "tool"),
+        );
+        Ok(json!({
+            "skill": skill.name,
+            "source": skill.source.label(),
+            "already_active": false,
+            "guard": line,
+            "content": content,
+        }))
     }
 }
 

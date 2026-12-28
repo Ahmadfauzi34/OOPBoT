@@ -1,4 +1,4 @@
-//! Skill standar tahap 1: discovery + progressive disclosure.
+//! Skill standar tahap 1+2: discovery, progressive disclosure, aktivasi.
 //!
 //! Dua akar: rumah `~/.oopbot/skills/<nama>/SKILL.md` dan workspace
 //! `<cwd>/.agents/skills/<nama>/SKILL.md` (workspace menang saat nama
@@ -52,6 +52,7 @@ pub(crate) struct Skill {
     pub(crate) description: String,
     /// Deklarasi saja — tidak pernah dibaca jalur izin mana pun.
     pub(crate) allowed_tools: Vec<String>,
+    pub(crate) compatibility: Option<String>,
     pub(crate) path: PathBuf,
     pub(crate) source: SkillSource,
 }
@@ -142,6 +143,7 @@ fn quoted_closed(raw: &str, quote: char) -> bool {
                     return true;
                 }
             }
+            "compatibility" => compatibility = Some(value),
             _ => {}
         }
     }
@@ -353,12 +355,12 @@ fn parse_flow_value(
 /// Hanya kunci top-level (kolom 0) yang dibaca; kunci nested di bawah
 /// kunci lain (mis. `metadata:`) tidak pernah menimpa field top-level.
 /// Kembalikan (name, description, allowed_tools, body).
-fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), String> {
+fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, Option<String>, String), String> {
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
         return Err("frontmatter tidak ada".into());
     }
-    let (mut name, mut description, mut allowed) = (None, None, Vec::new());
+    let (mut name, mut description, mut allowed, mut compatibility) = (None, None, Vec::new(), None);
     let mut body_start = None;
     let mut offset = text.lines().next().map_or(0, |l| l.len() + 1);
     let mut lines = lines.peekable();
@@ -468,7 +470,7 @@ fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, String), Stri
     let description = description
         .filter(|d| !d.trim().is_empty())
         .ok_or("description kosong")?;
-    Ok((name, description, allowed, text[body_start..].to_string()))
+    Ok((name, description, allowed, compatibility, text[body_start..].to_string()))
 }
 
 fn scan_root(root: &Path, source: SkillSource, catalog: &mut SkillCatalog) {
@@ -531,13 +533,18 @@ fn scan_root(root: &Path, source: SkillSource, catalog: &mut SkillCatalog) {
                 label: folder,
                 reason,
             }),
-            Ok((name, description, allowed_tools, _body)) => {
+            Ok((name, description, allowed_tools, compatibility, _body)) => {
                 let reason = if !valid_name(&name) {
                     Some("name tidak valid (kecil/digit/strip)")
                 } else if name != folder {
                     Some("name tidak cocok nama folder")
                 } else if description.chars().count() > MAX_DESCRIPTION_CHARS {
                     Some("description melewati 1024 karakter")
+                } else if compatibility
+                    .as_ref()
+                    .is_some_and(|c| c.chars().count() > 500 || c.trim().is_empty())
+                {
+                    Some("compatibility kosong / melewati 500 karakter")
                 } else if BUILTIN_SLASH.contains(&name.as_str()) {
                     Some("nama bentrok slash bawaan")
                 } else {
@@ -560,6 +567,7 @@ fn scan_root(root: &Path, source: SkillSource, catalog: &mut SkillCatalog) {
                             name,
                             description,
                             allowed_tools,
+                            compatibility,
                             path,
                             source,
                         };
@@ -574,6 +582,7 @@ fn scan_root(root: &Path, source: SkillSource, catalog: &mut SkillCatalog) {
                     name,
                     description,
                     allowed_tools,
+                    compatibility,
                     path,
                     source,
                 });
@@ -625,8 +634,8 @@ pub(crate) fn catalog_section(catalog: &SkillCatalog) -> String {
     let mut out = String::from(
         "## Skills (progressive disclosure)\n\n\
          Only name+description are loaded. A skill's full SKILL.md is \
-         loaded only when the prompt matches its description or the user \
-         calls `/<skill-name>`. `allowed-tools` in a skill is a \
+         loaded only when you call `activate_skill`, the prompt matches \
+         its description, or the user calls `/<skill-name>`. `allowed-tools` in a skill is a \
          declaration, not permission — existing tool confirmation cards \
          still apply unchanged.",
     );
@@ -708,12 +717,22 @@ pub(crate) fn load_body(skill: &Skill) -> Option<String> {
         .read_to_end(&mut raw)
         .ok()?;
     let text = String::from_utf8_lossy(&raw);
-    let (_n, _d, _a, body) = parse_skill(&text).ok()?;
+    let (_n, _d, _a, _c, body) = parse_skill(&text).ok()?;
     let body = body.trim();
-    if body.chars().count() > MAX_BODY_CHARS {
-        let shown: String = body.chars().take(MAX_BODY_CHARS).collect();
+    if body.len() > MAX_BODY_CHARS {
+        // Kepala+ekor berlabel byte asli + penunjuk file utuh.
+        let budget = MAX_BODY_CHARS.saturating_sub(200);
+        let head_len = (budget * 2) / 3;
+        let tail_len = budget - head_len;
+        let mut head_end = head_len.min(body.len());
+        while !body.is_char_boundary(head_end) { head_end -= 1; }
+        let mut tail_start = body.len().saturating_sub(tail_len);
+        while !body.is_char_boundary(tail_start) { tail_start += 1; }
+        let shown = head_end + (body.len() - tail_start);
         Some(format!(
-            "{shown}\n\n[truncated: showing first {MAX_BODY_CHARS} chars of SKILL.md]"
+            "{}\n[terpotong: menampilkan {} dari {} byte, tengah {} byte dibuang; file utuh: {}]\n{}",
+            &body[..head_end], shown, body.len(), body.len() - shown,
+            skill.path.display(), &body[tail_start..]
         ))
     } else {
         Some(body.to_string())
@@ -727,6 +746,73 @@ pub(crate) fn activation_line(skill: &Skill, cara: &str) -> String {
         skill.source.label(),
         cara
     )
+}
+
+pub(crate) fn dedup_line(skill: &Skill) -> String {
+    format!(
+        "guard: skill dedup nama={} sumber={} sebab=sudah-aktif",
+        skill.name,
+        skill.source.label()
+    )
+}
+
+/// Daftar resources (nama saja, tanpa isi) di akar skill, dua tingkat,
+/// symlink tidak diikuti, ber-cap tampilan berlabel.
+pub(crate) fn resources(skill: &Skill) -> Vec<String> {
+    let Some(root) = skill.path.parent() else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut walk = vec![(root.to_path_buf(), String::new(), 0usize)];
+    while let Some((dir, prefix, depth)) = walk.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            if std::fs::symlink_metadata(&path).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
+                continue;
+            }
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+            if rel == "SKILL.md" { continue; }
+            if path.is_dir() {
+                if depth < 1 { walk.push((path, rel, depth + 1)); }
+            } else if path.is_file() {
+                out.push(rel);
+            }
+        }
+    }
+    out.sort();
+    if out.len() > 100 {
+        let omitted = out.len() - 100;
+        out.truncate(100);
+        out.push(format!("[omitted by the resource-list cap: {omitted} entries]"));
+    }
+    out
+}
+
+/// Badan terbungkus penanda nama/sumber/akar + deklarasi compatibility
+/// dan allowed-tools (deklarasi, bukan izin) + daftar resources.
+pub(crate) fn activation_payload(skill: &Skill) -> Option<String> {
+    let body = load_body(skill)?;
+    let root = skill.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    let mut out = format!(
+        "<!-- oopbot:skill-aktif nama={} sumber={} akar={} -->\n## Skill aktif: {}\n",
+        skill.name, skill.source.label(), root, skill.name
+    );
+    if let Some(c) = &skill.compatibility {
+        out.push_str(&format!("\nCompatibility (deklarasi penulis, bukan jaminan): {}\n", flatten_whitespace(c)));
+    }
+    if !skill.allowed_tools.is_empty() {
+        out.push_str(&format!(
+            "\nAllowed-tools (deklarasi penulis, BUKAN izin; kartu konfirmasi tetap berlaku): {}\n",
+            skill.allowed_tools.join(", ")
+        ));
+    }
+    let res = resources(skill);
+    if !res.is_empty() {
+        out.push_str(&format!("\nResources (nama saja, isi belum dimuat): {}\n", res.join(", ")));
+    }
+    out.push_str(&format!("\n{body}\n<!-- /oopbot:skill-aktif {} -->", skill.name));
+    Some(out)
 }
 
 #[cfg(test)]
@@ -1153,4 +1239,34 @@ mod tests {
             assert!(desc(folder).is_none(), "{folder} lolos jadi skill");
         }
     }
+    #[test]
+    fn activation_payload_wraps_declarations_resources_and_byte_label() {
+        let (home, ws) = fixture("payload");
+        let big = "x".repeat(20_000);
+        write_skill(&home.join("skills"), "besar",
+            &format!("---\nname: besar\ndescription: Skill besar untuk uji payload\ncompatibility: butuh git\nallowed-tools: run_shell\n---\n{big}\n"));
+        std::fs::create_dir_all(home.join("skills/besar/scripts")).unwrap();
+        std::fs::write(home.join("skills/besar/scripts/jalan.sh"), "echo rahasia-isi").unwrap();
+        let catalog = discover(&home, &ws);
+        let skill = &catalog.skills[0];
+        let payload = activation_payload(skill).unwrap();
+        assert!(payload.contains("oopbot:skill-aktif nama=besar"), "{payload:.200}");
+        assert!(payload.contains("Compatibility (deklarasi"), "{payload:.300}");
+        assert!(payload.contains("BUKAN izin"), "{payload:.300}");
+        assert!(payload.contains("scripts/jalan.sh"), "{payload:.400}");
+        assert!(!payload.contains("rahasia-isi"));
+        assert!(payload.contains("dari 20000 byte"), "label byte");
+        assert!(payload.contains("file utuh:"));
+    }
+
+    #[test]
+    fn compatibility_oversize_is_invalid() {
+        let (home, ws) = fixture("compat");
+        write_skill(&home.join("skills"), "panjang",
+            &format!("---\nname: panjang\ndescription: Uji compatibility panjang\ncompatibility: {}\n---\nisi\n", "y".repeat(501)));
+        let catalog = discover(&home, &ws);
+        assert!(catalog.skills.is_empty());
+        assert!(catalog.invalid.iter().any(|i| i.reason.contains("compatibility")), "{:?}", catalog.invalid);
+    }
+
 }
