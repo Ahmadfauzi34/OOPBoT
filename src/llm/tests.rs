@@ -629,6 +629,87 @@ async fn gemini_generate_sanitizes_tool_schemas_in_request_body() {
     assert_eq!(sent_params["properties"]["env"]["type"], "object");
 }
 
+#[tokio::test]
+async fn gemini_reasoning_false_strict_model_sends_clamped_thinking_config() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut chunk).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..pos]);
+                let content_len = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                if buf.len() >= pos + 4 + content_len {
+                    let captured =
+                        serde_json::from_slice::<Value>(&buf[pos + 4..pos + 4 + content_len])
+                            .unwrap();
+                    let resp_body = json!({
+                        "candidates": [{
+                            "content": { "role": "model", "parts": [{ "text": "OK" }] }
+                        }]
+                    })
+                    .to_string();
+                    let http_resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        resp_body.len(),
+                        resp_body
+                    );
+                    stream.write_all(http_resp.as_bytes()).await.unwrap();
+                    return captured;
+                }
+            }
+        }
+        panic!("Incomplete HTTP request received");
+    });
+
+    let client = LlmClient::new_with_base_url(
+        "AIza-test".into(),
+        "gemini-3.5-flash-lite".into(),
+        Some(format!("http://{}/v1beta", addr)),
+    )
+    .unwrap();
+    let turn = client
+        .generate_with_options(
+            "gemini-3.5-flash-lite",
+            "sys",
+            &[user_text("hi")],
+            &[],
+            &GenerationOptions {
+                api: Some("google-generative-ai".into()),
+                thinking_level: Some("high".into()),
+                reasoning: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(turn.text, "OK");
+    let req_json = server.await.unwrap();
+    // Sampai wire: reasoning:false tidak lagi kosong — config
+    // ter-clamp intersect katalog (minimal) yang terkirim.
+    assert_eq!(
+        req_json["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+        "minimal"
+    );
+}
+
 #[test]
 fn sanitize_pairs_all_invariants_with_honest_marker() {
     let contents = vec![

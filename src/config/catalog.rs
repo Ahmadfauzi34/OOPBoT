@@ -257,7 +257,10 @@ impl ModelInfo {
     /// Daftar level thinking yang tersedia untuk model ini sesuai pengaturan aplikasi.
     pub fn available_thinking_levels(&self) -> Vec<String> {
         if !self.reasoning {
-            return vec!["off".to_string()];
+            // Metadata reasoning:false tidak membuka pintu samping:
+            // model Google tetap lewat intersect tabel ketat (Gemini 3
+            // tanpa Off walau metadata-nya salah; Gemma tetap Off).
+            return self.intersect_google_thinking(vec!["off".to_string()]);
         }
         let mut levels = vec!["off".to_string()];
         if let Some(map) = &self.thinking_level_map {
@@ -280,30 +283,103 @@ impl ModelInfo {
                     }
                 }
             }
-            return levels;
+            return self.intersect_google_thinking(levels);
         }
         for &lvl in &CANONICAL_THINKING_LEVELS[1..] {
             levels.push(lvl.to_string());
         }
-        levels
+        self.intersect_google_thinking(levels)
+    }
+
+    /// Tabel per-model Google (common::thinking, sama dengan wire)
+    /// adalah langit-langit: peta override user boleh menyempitkan,
+    /// tidak boleh melebarkan (Gemini 3 tanpa Off, Gemma hanya Off).
+    fn intersect_google_thinking(&self, levels: Vec<String>) -> Vec<String> {
+        if self.api != "google-generative-ai" {
+            return levels;
+        }
+        let Some(strict) = crate::common::thinking::google_thinking_levels(&self.id) else {
+            return levels;
+        };
+        let kept: Vec<String> = strict
+            .iter()
+            .filter(|lvl| levels.iter().any(|l| l == *lvl))
+            .map(|lvl| lvl.to_string())
+            .collect();
+        if kept.is_empty() {
+            vec![strict[0].to_string()]
+        } else {
+            kept
+        }
     }
 
     /// Pastikan level thinking valid untuk model ini; bila tidak didukung, kembalikan fallback terbaik.
     pub fn clamp_thinking_level(&self, requested: &str) -> String {
+        let (result, receipt) = self.clamp_thinking_level_with_receipt(requested);
+        if let Some(line) = receipt {
+            crate::common::guard_receipt::record(line);
+        }
+        result
+    }
+
+    /// Seperti `clamp_thinking_level`, plus receipt untuk SETIAP
+    /// perubahan diminta→hasil di semua sel: clamp level dikenal
+    /// (Off lama→minimal, xhigh→high, high→off Gemma) maupun level
+    /// tak dikenal, termasuk sel `reasoning: false` dan supported
+    /// tunggal. Titik katalog inilah yang dilewati jalur normal
+    /// (startup/sync/set) sebelum wire, jadi receipt di wire saja
+    /// tidak pernah menyala untuk level tersimpan. Level sah yang
+    /// tidak berubah tanpa receipt; dedup berurutan guard.log
+    /// menahan pengulangan baris yang sama.
+    pub fn clamp_thinking_level_with_receipt(
+        &self,
+        requested: &str,
+    ) -> (String, Option<String>) {
         let supported = self.available_thinking_levels();
-        if supported.iter().any(|l| l == requested) {
-            return requested.to_string();
-        }
-        if !self.reasoning || supported.len() <= 1 {
-            return "off".to_string();
-        }
-        if supported.iter().any(|l| l == "medium") {
-            return "medium".to_string();
-        }
-        supported
-            .get(1)
-            .cloned()
-            .unwrap_or_else(|| "off".to_string())
+        let result = if supported.iter().any(|l| l == requested) {
+            requested.to_string()
+        } else if !self.reasoning || supported.len() <= 1 {
+            supported
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "off".to_string())
+        } else {
+            // Terdekat di bawah permintaan (Off lama di model tanpa
+            // Off menjadi level terendahnya, bukan melompat ke
+            // medium); permintaan tak dikenal jatuh ke terendah.
+            match CANONICAL_THINKING_LEVELS
+                .iter()
+                .position(|lvl| *lvl == requested)
+            {
+                Some(want) => supported
+                    .iter()
+                    .rev()
+                    .find(|lvl| {
+                        CANONICAL_THINKING_LEVELS
+                            .iter()
+                            .position(|o| o == *lvl)
+                            .unwrap_or(0)
+                            < want
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| supported[0].clone()),
+                None => supported[0].clone(),
+            }
+        };
+        let receipt = (result != requested).then(|| {
+            let sebab = if CANONICAL_THINKING_LEVELS.contains(&requested) {
+                "clamp"
+            } else {
+                "level-tak-dikenal"
+            };
+            crate::common::guard_receipt::thinking_line(
+                &self.id,
+                requested,
+                &result,
+                sebab,
+            )
+        });
+        (result, receipt)
     }
 }
 

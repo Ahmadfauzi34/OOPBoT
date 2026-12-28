@@ -73,6 +73,89 @@ fn model_overrides_and_thinking_levels_work() {
 }
 
 #[test]
+fn google_thinking_levels_strict_per_model() {
+    let catalog = ModelCatalog::builtin();
+    let lite = catalog.find("gemini-3.5-flash-lite").unwrap();
+    assert_eq!(
+        lite.available_thinking_levels(),
+        vec!["minimal", "low", "medium", "high"]
+    );
+    // Off lama ter-clamp ke terendah, bukan medium.
+    assert_eq!(lite.clamp_thinking_level("off"), "minimal");
+    assert_eq!(lite.clamp_thinking_level("xhigh"), "high");
+    let gemma = catalog.find("gemma-4-31b-it").unwrap();
+    assert_eq!(gemma.available_thinking_levels(), vec!["off"]);
+    assert_eq!(gemma.clamp_thinking_level("high"), "off");
+    // reasoning:false tidak menawarkan Off untuk Gemini 3: intersect
+    // tabel ketat tetap berlaku, jatuh ke level terendah strict.
+    let mut lite_no_reasoning = lite.clone();
+    lite_no_reasoning.reasoning = false;
+    assert_eq!(
+        lite_no_reasoning.available_thinking_levels(),
+        vec!["minimal"]
+    );
+    // Level tak dikenal jatuh ke terendah, bukan medium.
+    assert_eq!(lite.clamp_thinking_level("turbo"), "minimal");
+}
+
+#[test]
+fn catalog_clamp_receipt_every_change_all_cells() {
+    let catalog = ModelCatalog::builtin();
+    let lite = catalog.find("gemini-3.5-flash-lite").unwrap();
+    let gemma = catalog.find("gemma-4-31b-it").unwrap();
+    let mut lite_no_reasoning = lite.clone();
+    lite_no_reasoning.reasoning = false;
+    // (model, diminta, hasil, sebab) — clamp dikenal dan tak dikenal
+    // di sel reasoning:true, supported tunggal (Gemma), dan
+    // reasoning:false semuanya ber-receipt di titik katalog.
+    let cases = [
+        (lite, "off", "minimal", "clamp"),
+        (lite, "xhigh", "high", "clamp"),
+        (lite, "turbo", "minimal", "level-tak-dikenal"),
+        (gemma, "high", "off", "clamp"),
+        (gemma, "turbo", "off", "level-tak-dikenal"),
+        (&lite_no_reasoning, "off", "minimal", "clamp"),
+        (&lite_no_reasoning, "high", "minimal", "clamp"),
+        (&lite_no_reasoning, "turbo", "minimal", "level-tak-dikenal"),
+    ];
+    for (model, diminta, hasil, sebab) in cases {
+        let (result, receipt) = model.clamp_thinking_level_with_receipt(diminta);
+        assert_eq!(result, hasil, "{} {diminta}", model.id);
+        assert_eq!(
+            receipt.as_deref(),
+            Some(
+                format!(
+                    "guard: thinking model={} diminta={diminta} hasil={hasil} sebab={sebab}",
+                    model.id
+                )
+                .as_str()
+            ),
+            "{} {diminta}",
+            model.id
+        );
+    }
+    // Level sah tanpa perubahan: tanpa receipt di semua sel.
+    for (model, level) in [
+        (lite, "low"),
+        (gemma, "off"),
+        (&lite_no_reasoning, "minimal"),
+    ] {
+        let (result, receipt) = model.clamp_thinking_level_with_receipt(level);
+        assert_eq!(result, level);
+        assert!(receipt.is_none(), "{} {level}", model.id);
+    }
+    // Rantai katalog→wire reasoning:false: hasil clamp katalog
+    // (minimal) menjadi thinkingConfig minimal di wire, bukan kosong.
+    let (clamped, _) = lite_no_reasoning.clamp_thinking_level_with_receipt("off");
+    let (cfg, _) = crate::common::thinking::google_thinking_config_with_reasoning_receipt(
+        &lite_no_reasoning.id,
+        &clamped,
+        false,
+    );
+    assert_eq!(cfg.unwrap()["thinkingLevel"], "minimal");
+}
+
+#[test]
 fn parses_gemini_and_openai_model_lists_with_capabilities() {
     let gemini_json = json!({
         "models": [

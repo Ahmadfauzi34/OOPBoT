@@ -38,30 +38,22 @@ impl LlmClient {
             gen_config.insert("maxOutputTokens".to_string(), json!(max_tok));
         }
         if let Some(level) = options.thinking_level.as_deref() {
-            let model_lower = clean_model.to_ascii_lowercase();
-            let supports_gemini_thinking = options.reasoning
-                || model_lower.contains("thinking")
-                || model_lower.contains("gemini-2")
-                || model_lower.contains("gemini-3")
-                || model_lower.contains("exp");
-            if supports_gemini_thinking {
-                if level == "off" {
-                    // Hanya model yang bukan fixed-thinking yang mengizinkan thinkingBudget: 0.
-                    if !model_lower.contains("pro") && !model_lower.contains("thinking-exp") {
-                        gen_config.insert(
-                            "thinkingConfig".to_string(),
-                            json!({ "thinkingBudget": 0 }),
-                        );
-                    }
-                } else if let Some(budget) = gemini_thinking_budget(level) {
-                    gen_config.insert(
-                        "thinkingConfig".to_string(),
-                        json!({
-                            "includeThoughts": true,
-                            "thinkingBudget": budget
-                        }),
-                    );
-                }
+            // Satu tabel per-model (common::thinking): Gemini 3/4
+            // thinkingLevel tanpa Off, 2.5 thinkingBudget, Gemma dan
+            // model tak dikenal tanpa thinkingConfig. reasoning:false
+            // pada model strict tetap mengirim config level ter-clamp
+            // intersect katalog, bukan kosong (default server).
+            let (cfg, receipt) =
+                crate::common::thinking::google_thinking_config_with_reasoning_receipt(
+                    clean_model,
+                    level,
+                    options.reasoning,
+                );
+            if let Some(line) = receipt {
+                crate::common::guard_receipt::record(line);
+            }
+            if let Some(cfg) = cfg {
+                gen_config.insert("thinkingConfig".to_string(), cfg);
             }
         }
         if !gen_config.is_empty() {
@@ -242,18 +234,6 @@ pub fn sanitize_gemini_schema(schema: &Value) -> Value {
     }
 
     Value::Object(out)
-}
-
-fn gemini_thinking_budget(level: &str) -> Option<u64> {
-    match level {
-        "off" => Some(0),
-        "minimal" => Some(512),
-        "low" => Some(1_024),
-        "medium" => Some(8_192),
-        "high" => Some(24_576),
-        "xhigh" => Some(32_768),
-        _ => None,
-    }
 }
 
 /// Ekstrak giliran model dari respons `generateContent`.
