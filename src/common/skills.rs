@@ -14,6 +14,8 @@ use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use super::lossy_map::lossy_with_raw_map;
+
 const MAX_CATALOG_CHARS: usize = 4_000;
 const MAX_DESCRIPTION_CHARS: usize = 1024;
 const MAX_BODY_BYTES: usize = 16_000;
@@ -769,49 +771,86 @@ pub(crate) fn load_body_capped(skill: &Skill, budget: usize) -> Option<String> {
         return Some(String::new());
     }
     let total = (body_end - body_start) as usize;
-    if total <= budget {
-        let raw = read_range(&mut file, body_start, body_end)?;
-        return Some(String::from_utf8_lossy(&raw).trim().to_string());
-    }
     // Kepala+ekor berlabel byte asli + penunjuk file utuh; label ikut
     // di dalam budget (cadangan dihitung dari label terpanjang).
+    // Anggaran tampilan dihitung dari teks LOSSY yang benar-benar masuk
+    // payload — byte invalid mengembang jadi U+FFFD 3 byte, jadi budget
+    // byte mentah saja menembus cap payload (pola #171) — sedangkan
+    // angka "menampilkan" pada label adalah byte MENTAH terwakili,
+    // dibaca dari peta offset lossy.
     let label = |shown: usize| {
         format!(
             "[terpotong: menampilkan {} dari {} byte, tengah {} byte dibuang; file utuh: {}]",
             shown,
             total,
-            total - shown,
+            total.saturating_sub(shown),
             skill.path.display()
         )
     };
-    let reserve = label(budget).len() + 2;
+    let (head_raw, tail_raw): (Vec<u8>, Vec<u8>) = if total <= budget {
+        let raw = read_range(&mut file, body_start, body_end)?;
+        let text = String::from_utf8_lossy(&raw);
+        let trimmed = text.trim();
+        if trimmed.len() <= budget {
+            return Some(trimmed.to_string());
+        }
+        // Badan mentah muat budget tapi hasil lossy-nya tidak: kandidat
+        // kepala/ekor disjoint dari buffer yang sama, dipotong peta di
+        // bawah seperti badan raksasa.
+        let split = (total * 2) / 3;
+        (raw[..split].to_vec(), raw[split..].to_vec())
+    } else {
+        let reserve = label(total.min(budget)).len() + 2;
+        let shown_budget = budget.saturating_sub(reserve);
+        let mut head_len = (shown_budget * 2) / 3;
+        let mut tail_len = shown_budget - head_len;
+        // Sejajarkan ke batas karakter UTF-8 pada byte mentah: kepala
+        // mundur dari byte lanjutan, ekor maju melewatinya.
+        let head_candidate = read_range(&mut file, body_start, body_start + head_len as u64 + 4)?;
+        while head_len > 0
+            && head_candidate
+                .get(head_len)
+                .is_some_and(|b| (0x80..0xC0).contains(b))
+        {
+            head_len -= 1;
+        }
+        let tail_start = body_end - tail_len as u64;
+        let tail_candidate = read_range(&mut file, tail_start, body_end)?;
+        let mut tail_skip = 0usize;
+        while tail_skip < tail_candidate.len() && (0x80..0xC0).contains(&tail_candidate[tail_skip])
+        {
+            tail_skip += 1;
+        }
+        tail_len -= tail_skip;
+        (
+            head_candidate[..head_len.min(head_candidate.len())].to_vec(),
+            tail_candidate[tail_skip..tail_skip + tail_len].to_vec(),
+        )
+    };
+    let reserve = label(total.min(budget)).len() + 2;
     let shown_budget = budget.saturating_sub(reserve);
-    let mut head_len = (shown_budget * 2) / 3;
-    let mut tail_len = shown_budget - head_len;
-    // Sejajarkan ke batas karakter UTF-8 pada byte mentah: kepala mundur
-    // dari byte lanjutan, ekor maju melewatinya. Yang terhitung pada
-    // label adalah byte mentah yang benar-benar terwakili.
-    let head_raw = read_range(&mut file, body_start, body_start + head_len as u64 + 4)?;
-    while head_len > 0
-        && head_raw
-            .get(head_len)
-            .is_some_and(|b| (0x80..0xC0).contains(b))
-    {
-        head_len -= 1;
-    }
-    let tail_start = body_end - tail_len as u64;
-    let tail_raw = read_range(&mut file, tail_start, body_end)?;
-    let mut tail_skip = 0usize;
-    while tail_skip < tail_raw.len() && (0x80..0xC0).contains(&tail_raw[tail_skip]) {
-        tail_skip += 1;
-    }
-    tail_len -= tail_skip;
-    let shown = head_len + tail_len;
+    let head_budget = (shown_budget * 2) / 3;
+    let tail_budget = shown_budget - head_budget;
+    let (head_text, head_map) = lossy_with_raw_map(&head_raw);
+    let (tail_text, tail_map) = lossy_with_raw_map(&tail_raw);
+    // Batas karakter terakhir yang muat anggaran lossy kepala.
+    let &(head_end, head_shown_raw) = head_map
+        .iter()
+        .take_while(|&&(off, _)| off <= head_budget)
+        .last()
+        .unwrap_or(&(0, 0));
+    // Batas karakter pertama yang membuat ekor lossy muat anggaran.
+    let tail_floor = tail_text.len().saturating_sub(tail_budget);
+    let &(tail_start, tail_raw_start) = tail_map
+        .iter()
+        .find(|&&(off, _)| off >= tail_floor)
+        .unwrap_or(&(tail_text.len(), tail_raw.len()));
+    let shown = head_shown_raw + (tail_raw.len() - tail_raw_start);
     Some(format!(
         "{}\n{}\n{}",
-        String::from_utf8_lossy(&head_raw[..head_len.min(head_raw.len())]),
+        &head_text[..head_end],
         label(shown),
-        String::from_utf8_lossy(&tail_raw[tail_skip..])
+        &tail_text[tail_start..]
     ))
 }
 
@@ -1408,6 +1447,53 @@ mod tests {
         let payload = activation_payload(&catalog.skills[0]).unwrap();
         assert!(payload.len() <= MAX_PAYLOAD_BYTES);
         assert!(payload.contains("dari 300009 byte"));
+    }
+
+    #[test]
+    fn activation_payload_binary_huge_body_cap_and_raw_label() {
+        let (home, ws) = fixture("biner-raksasa");
+        let dir = home.join("skills/biner");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut content =
+            b"---\nname: biner\ndescription: Skill biner raksasa uji cap payload\n---\n".to_vec();
+        content.extend(std::iter::repeat_n(0xFFu8, 300_000));
+        content.push(b'\n');
+        std::fs::write(dir.join("SKILL.md"), content).unwrap();
+        let catalog = discover(&home, &ws);
+        let payload = activation_payload(&catalog.skills[0]).unwrap();
+        assert!(
+            payload.len() <= MAX_PAYLOAD_BYTES,
+            "payload biner {} byte menembus cap",
+            payload.len()
+        );
+        assert!(payload.contains("dari 300000 byte"), "total mentah asli");
+        // Angka "menampilkan" = byte mentah terwakili: tiap U+FFFD di
+        // payload mewakili tepat 1 byte 0xFF, jadi keduanya sama —
+        // bukan panjang teks lossy-nya (3x lipat).
+        let shown: usize = payload
+            .split("menampilkan ")
+            .nth(1)
+            .and_then(|rest| rest.split(' ').next())
+            .and_then(|n| n.parse().ok())
+            .expect("label menampilkan");
+        assert_eq!(shown, payload.matches('\u{fffd}').count());
+        assert!(shown < MAX_PAYLOAD_BYTES / 2, "ekspansi lossy terhitung: {shown}");
+    }
+
+    #[test]
+    fn load_body_binary_small_raw_lossy_over_budget_is_capped() {
+        let (home, ws) = fixture("biner-kecil");
+        let dir = home.join("skills/binerkecil");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut content =
+            b"---\nname: binerkecil\ndescription: Skill biner kecil uji cap\n---\n".to_vec();
+        content.extend(std::iter::repeat_n(0xFFu8, 10_000));
+        content.push(b'\n');
+        std::fs::write(dir.join("SKILL.md"), content).unwrap();
+        let catalog = discover(&home, &ws);
+        let loaded = load_body(&catalog.skills[0]).unwrap();
+        assert!(loaded.len() <= MAX_BODY_BYTES, "loaded {} byte", loaded.len());
+        assert!(loaded.contains("dari 10000 byte"), "label total mentah");
     }
 
     #[test]

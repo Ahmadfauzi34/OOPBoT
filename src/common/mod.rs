@@ -12,6 +12,7 @@ pub(crate) mod arch;
 pub mod error;
 pub(crate) mod machine_home;
 pub(crate) mod guard_receipt;
+pub(crate) mod lossy_map;
 pub(crate) mod process_group;
 pub(crate) mod retry;
 pub(crate) mod skills;
