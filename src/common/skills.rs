@@ -143,7 +143,6 @@ fn quoted_closed(raw: &str, quote: char) -> bool {
                     return true;
                 }
             }
-            "compatibility" => compatibility = Some(value),
             _ => {}
         }
     }
@@ -452,6 +451,7 @@ fn parse_skill(text: &str) -> Result<(String, String, Vec<String>, Option<String
         match key {
             "name" => name = Some(value),
             "description" => description = Some(value),
+            "compatibility" => compatibility = Some(value),
             "allowed-tools" | "allowed_tools" => {
                 allowed = value
                     .trim_matches(|c| c == '[' || c == ']')
