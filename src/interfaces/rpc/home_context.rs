@@ -511,6 +511,49 @@ mod tests {
     }
 
     #[test]
+    fn pending_missing_notice_survives_session_switch_drained_once() {
+        let home = temp_home("skill-reload-pindah-hilang");
+        let dir = home.join("skills/antre-pindah");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: antre-pindah\ndescription: Skill uji antre pindah sesi\n---\nIsi antre pindah.\n",
+        )
+        .unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        server.handle_new_session_command("cmd_antre_new", None);
+        let catalog = crate::common::skills::discover(&home, &home);
+        let skill = catalog.skills[0].clone();
+        assert!(server.activate_skill(&skill, "slash").is_some());
+        assert!(server.drain_skill_notices().is_empty());
+        // Skill hilang, reload sesi SAMA mengantre receipt hilang
+        // (permukaan switch tidak men-drain). Belum ditampilkan.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let session_file = server
+            .mutable
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_file
+            .clone();
+        server.handle_switch_session_command("cmd_antre_reload", &session_file.to_string_lossy());
+        // Pindah sesi sebelum turn/compaction men-drain: pending
+        // missing tidak boleh dibuang jadi hanya-file guard.log.
+        server.handle_new_session_command("cmd_antre_pindah", None);
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains("guard: skill hilang nama=antre-pindah sebab=tidak-di-katalog"),
+            "{}",
+            notices[0]
+        );
+        // Tepat sekali: drain/refresh berikutnya kosong.
+        assert!(server.drain_skill_notices().is_empty());
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+    }
+
+    #[test]
     fn activating_other_skill_queues_revoked_skill_notice_once() {
         let home = temp_home("skill-aktivasi-lain-hilang");
         for name in ["alpha", "beta"] {

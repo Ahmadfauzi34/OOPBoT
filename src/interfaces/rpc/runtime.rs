@@ -702,7 +702,7 @@ impl RpcRuntime {
                 .unwrap_or_else(|e| e.into_inner());
             for inv in &catalog.invalid {
                 let line = skills::invalid_line(inv);
-                if reported.insert(line.clone()) {
+                if reported.insert(line.clone()) && !pending.contains(&line) {
                     pending.push(crate::common::guard_receipt::record(line));
                 }
             }
@@ -861,10 +861,14 @@ impl RpcRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        self.pending_skill_notices
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        // pending_skill_notices TIDAK dibersihkan: baris di sana
+        // receipt yang sudah tercatat (mis. skill hilang terantre
+        // saat reload sesi sama) yang belum sempat ditampilkan
+        // timeline. Membuangnya saat pindah sesi membuatnya
+        // hanya-file di guard.log. Antrean di-drain sekali oleh
+        // turn/compaction berikutnya di sesi mana pun; enqueue
+        // invalid/hilang mendedup baris identik yang masih
+        // pending, jadi reset reported di atas tidak menggandakan.
         true
     }
 
