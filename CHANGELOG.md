@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Standard skills, stage 1 (discovery + progressive disclosure):** the persistent RPC surface discovers skills from `~/.oopbot/skills/<name>/SKILL.md` and `<workspace>/.agents/skills/<name>/SKILL.md` (workspace wins a name clash, the shadowed one is declared). The initial context carries only each valid skill's name+description under a labelled cap; a skill's full SKILL.md loads only when the prompt matches its description (keyword heuristic, stated as such) or the user calls `/<skill-name>`, and each activation leaves a `guard: skill aktif …` receipt line shown on the timeline. `allowed-tools` is a declaration, not permission — existing tool confirmation cards apply unchanged. Invalid skills (broken frontmatter, name/folder mismatch, empty or oversize description, builtin-slash clash, symlinked skill) are declared invalid in the catalog and never activated silently. CLI lean does not load skills.
+
 ## [0.5.46] - 2026-12-28
 
 ### Fixed

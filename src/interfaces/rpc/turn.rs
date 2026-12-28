@@ -7,6 +7,7 @@ use super::{
 };
 use crate::agent::{ChatInput, SteerHook};
 use crate::common::retry::{classify_provider_error, retry_delay_ms};
+use crate::common::skills;
 use crate::common::time::epoch_ms;
 use crate::plugins::BgCompletionEvent;
 use crate::tools::truncate;
@@ -312,13 +313,64 @@ impl RpcRuntime {
             None => self.emit_and_persist_user_message(prompt, images),
         };
 
+        // Aktivasi skill: slash `/<nama>` eksplisit (bukan bawaan) atau
+        // prompt cocok heuristik description. Isi SKILL.md masuk lewat
+        // instruksi; receipt + notice timeline; allowed-tools tidak
+        // mengubah kartu konfirmasi apa pun.
+        let mut effective_prompt = prompt.to_string();
+        if custom_notice.is_none() {
+            let catalog = skills::discover(&self.config_dir, &self.cwd);
+            let trimmed = prompt.trim();
+            let slash_name = trimmed
+                .strip_prefix('/')
+                .and_then(|rest| rest.split_whitespace().next())
+                .filter(|name| !skills::BUILTIN_SLASH.contains(name));
+            let (matched, cara) = match slash_name
+                .and_then(|name| catalog.skills.iter().find(|s| s.name == name))
+            {
+                Some(skill) => (Some(skill.clone()), "slash"),
+                None => (
+                    catalog
+                        .skills
+                        .iter()
+                        .find(|s| skills::matches_prompt(s, prompt))
+                        .cloned(),
+                    "cocok",
+                ),
+            };
+            if let Some(skill) = matched {
+                if cara == "slash" {
+                    let rest = trimmed
+                        .strip_prefix(&format!("/{}", skill.name))
+                        .unwrap_or("")
+                        .trim();
+                    effective_prompt = if rest.is_empty() {
+                        format!("Gunakan skill {} untuk membantu saya.", skill.name)
+                    } else {
+                        rest.to_string()
+                    };
+                }
+                if let Some(line) = self.activate_skill(&skill, cara) {
+                    Self::send_line(&json!({
+                        "type": "extension_ui_request",
+                        "id": "guard-notice",
+                        "method": "notify",
+                        "notifyType": "warning",
+                        "message": line
+                    }));
+                }
+            }
+        }
+
         if custom_notice.is_none() && prompt.trim_start().starts_with('/') && images.is_empty() {
-            if let Some(reply_text) = self.handle_slash_command(prompt.trim()).await {
+            if effective_prompt == prompt {
+                if let Some(reply_text) = self.handle_slash_command(prompt.trim()).await {
                 Self::send_line(&json!({ "type": "agent_start" }));
                 self.emit_assistant_reply_with_thoughts(&reply_text, &[], started_ms, None);
                 Self::send_line(&json!({ "type": "turn_end" }));
                 Self::send_line(&json!({ "type": "agent_end" }));
                 return false;
+                }
             }
         }
 
@@ -345,7 +397,7 @@ impl RpcRuntime {
             return false;
         }
 
-        let input = ChatInput::with_images(prompt.to_string(), images.to_vec());
+        let input = ChatInput::with_images(effective_prompt.clone(), images.to_vec());
         let history_len_before = self.agent.active_history_len();
         let max_attempts = if auto_retry_enabled { 3usize } else { 1usize };
         let mut attempt = 0usize;
