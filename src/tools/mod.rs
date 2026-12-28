@@ -22,6 +22,9 @@ pub use shell::{
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use crate::common::lossy_map::lossy_with_raw_map;
 
 #[async_trait]
 pub trait Tool: Send + Sync {
@@ -96,6 +99,117 @@ impl ToolRegistry {
     }
 }
 
+/// Tool aktivasi skill standar (tahap 2): parameter `name` ber-enum
+/// katalog sesi; nama di luar katalog tidak bisa dipanggil. Aktivasi
+/// hanya memuat instruksi — tidak menjalankan apa pun dan tidak memberi
+/// izin (`allowed-tools` deklarasi saja, kartu lama tetap penegak).
+/// Dedup satu set bersama jalur slash/heuristik: aktivasi kedua
+/// mengembalikan penanda sudah-aktif, bukan badan lagi. Receipt guard
+/// tercatat di log dan ikut di hasil tool (permukaan timeline).
+pub struct ActivateSkillTool {
+    skills: Vec<crate::common::skills::Skill>,
+    activated: Arc<Mutex<Vec<String>>>,
+}
+
+impl ActivateSkillTool {
+    pub fn new(
+        skills: Vec<crate::common::skills::Skill>,
+        activated: Arc<Mutex<Vec<String>>>,
+    ) -> Self {
+        Self { skills, activated }
+    }
+}
+
+#[async_trait]
+impl Tool for ActivateSkillTool {
+    fn name(&self) -> &'static str {
+        "activate_skill"
+    }
+    fn description(&self) -> &'static str {
+        "Activate a catalog skill by name to load its full SKILL.md instructions. Activation grants no permission; existing confirmation cards still apply."
+    }
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "enum": self.skills.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+                    "description": "Skill name from the catalog"
+                }
+            },
+            "required": ["name"]
+        })
+    }
+    fn preview(&self, args: &Value) -> String {
+        format!("activate_skill {}", args["name"].as_str().unwrap_or("?"))
+    }
+    async fn execute(&self, args: &Value) -> Result<Value, String> {
+        let name = str_arg(args, "name")?;
+        let skill = self
+            .skills
+            .iter()
+            .find(|s| s.name == name)
+            .ok_or_else(|| format!("skill '{name}' tidak ada di katalog sesi"))?;
+        let already = {
+            let mut activated = self.activated.lock().unwrap_or_else(|e| e.into_inner());
+            if activated.contains(&skill.name) {
+                true
+            } else {
+                activated.push(skill.name.clone());
+                false
+            }
+        };
+        if already {
+            // Dedup jujur: skill yang hilang/gagal muat dicabut dari
+            // set + receipt hilang, bukan dijawab sudah-aktif.
+            if crate::common::skills::load_body(skill).is_none() {
+                self.activated
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|n| n != &skill.name);
+                let line = crate::common::guard_receipt::record(
+                    crate::common::skills::missing_line(&skill.name, "gagal-muat"),
+                );
+                return Err(format!(
+                    "skill '{}' hilang/gagal dimuat sejak aktivasi; tanda aktif dicabut\n{line}",
+                    skill.name
+                ));
+            }
+            let line = crate::common::guard_receipt::record(
+                crate::common::skills::dedup_line(skill),
+            );
+            return Ok(json!({
+                "skill": skill.name,
+                "already_active": true,
+                "guard": line,
+                "content": format!("[skill {} sudah aktif di sesi ini; isi tidak disuntik ulang]", skill.name),
+            }));
+        }
+        let Some(content) = crate::common::skills::activation_payload(skill) else {
+            // Gagal muat: cabut tanda aktif supaya percobaan berikutnya jujur.
+            self.activated
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|n| n != &skill.name);
+            return Err(format!(
+                "skill '{}' gagal dimuat (SKILL.md hilang/rusak sejak discovery)",
+                skill.name
+            ));
+        };
+        let line = crate::common::guard_receipt::record(
+            crate::common::skills::activation_line(skill, "tool"),
+        );
+        Ok(json!({
+            "skill": skill.name,
+            "source": skill.source.label(),
+            "already_active": false,
+            "guard": line,
+            "content": content,
+        }))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Helper bersama untuk implementasi tool
 // ---------------------------------------------------------------------------
@@ -142,47 +256,6 @@ pub fn truncate_head_tail_text(
     truncate_head_tail_bytes(head.as_bytes(), tail.as_bytes(), total_bytes, max_bytes)
 }
 
-/// Lossy-decode `bytes`, kembalikan teks plus peta batas karakter:
-/// `(offset_teks, offset_byte_mentah)` untuk tiap batas. Byte invalid
-/// menjadi satu U+FFFD (3 byte teks) yang mewakili 1..3 byte mentah,
-/// jadi panjang teks lossy TIDAK sama dengan byte mentah terwakili —
-/// label truncasi shell biner wajib memakai peta ini, bukan
-/// `String::from_utf8_lossy(..).len()`.
-fn lossy_with_raw_map(bytes: &[u8]) -> (String, Vec<(usize, usize)>) {
-    let mut text = String::new();
-    let mut map = vec![(0, 0)];
-    let mut rest = bytes;
-    let mut raw_base = 0usize;
-    loop {
-        match std::str::from_utf8(rest) {
-            Ok(valid) => {
-                for (i, ch) in valid.char_indices() {
-                    text.push(ch);
-                    map.push((text.len(), raw_base + i + ch.len_utf8()));
-                }
-                break;
-            }
-            Err(e) => {
-                let valid = &rest[..e.valid_up_to()];
-                // SAFETY: valid_up_to menjamin awalan ini UTF-8 valid.
-                let valid = unsafe { std::str::from_utf8_unchecked(valid) };
-                for (i, ch) in valid.char_indices() {
-                    text.push(ch);
-                    map.push((text.len(), raw_base + i + ch.len_utf8()));
-                }
-                let bad = e.error_len().unwrap_or(rest.len() - e.valid_up_to());
-                text.push('\u{fffd}');
-                raw_base += e.valid_up_to() + bad;
-                map.push((text.len(), raw_base));
-                rest = &rest[e.valid_up_to() + bad..];
-                if rest.is_empty() {
-                    break;
-                }
-            }
-        }
-    }
-    (text, map)
-}
 
 /// Seperti [`truncate_head_tail_text`] tapi kandidat kepala/ekor byte
 /// mentah (output shell bisa non-UTF8). Anggaran tampilan dihitung

@@ -34,6 +34,13 @@ impl RpcRuntime {
             *s = RpcUiState::from_loaded_session(loaded);
         }
         self.plugins.replay_branch(&branch_entries);
+        // Set dedup aktivasi skill milik sesi sebelumnya: sesi
+        // baru/pindah/fork/clone mulai bersih, isi skill sesi lama
+        // tidak bocor ke instruksi sesi ini dan aktivasi ulang jujur.
+        self.activated_skills
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         // Sesi baru/pindah/fork/clone: muat ulang konteks rumah dari file,
         // editan user atas .md akar ~/.oopbot tercermin tanpa restart.
         self.refresh_home_context();

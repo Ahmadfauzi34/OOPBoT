@@ -19,7 +19,7 @@ use crate::plugins::{
     ScheduleProposalResult, UiDialogAnswer, UiDialogKind, UiDialogRequest,
     DEFAULT_SCHEDULE_PROPOSAL_TIMEOUT_MS,
 };
-use crate::tools::{RecallGetTool, ReceiptStore, ToolRegistry};
+use crate::tools::{ActivateSkillTool, RecallGetTool, ReceiptStore, ToolRegistry};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
@@ -419,7 +419,7 @@ pub struct RpcRuntime {
     pub(super) http_scan_lock: tokio::sync::Mutex<()>,
     /// Nama skill teraktivasi sesi ini (isi SKILL.md ditempel ke
     /// instruksi; aktivasi berulang tidak menggandakan).
-    pub(super) activated_skills: Mutex<Vec<String>>,
+    pub(super) activated_skills: Arc<Mutex<Vec<String>>>,
 }
 
 impl RpcRuntime {
@@ -450,6 +450,17 @@ impl RpcRuntime {
         let receipt_store = ReceiptStore::for_home(&config_dir);
         if let Some(store) = &receipt_store {
             tools.register(Box::new(RecallGetTool::new(Arc::clone(store))));
+        }
+        // Tool aktivasi skill ber-enum katalog sesi (tahap 2); tanpa
+        // skill sah tool tidak didaftarkan. Set aktif dibagi jalur
+        // slash/heuristik supaya dedup satu titik.
+        let activated_skills: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let skill_catalog = skills::discover(&config_dir, &cwd);
+        if !skill_catalog.skills.is_empty() {
+            tools.register(Box::new(ActivateSkillTool::new(
+                skill_catalog.skills,
+                Arc::clone(&activated_skills),
+            )));
         }
         if let Some(plugin) = plugins.get_plugin("oopbot-background") {
             if let Some(bg) = plugin
@@ -626,7 +637,7 @@ impl RpcRuntime {
             mutable: Mutex::new(mutable),
             completed_seq_tx,
             http_scan_lock: tokio::sync::Mutex::new(()),
-            activated_skills: Mutex::new(Vec::new()),
+            activated_skills,
         };
 
         let clamped = rt
@@ -650,7 +661,10 @@ impl RpcRuntime {
     /// instruksi dasar. Dipanggil tiap sesi dimuat (baru/pindah/fork/clone
     /// lewat `apply_loaded_session`) supaya editan user tercermin di sesi
     /// berikutnya tanpa restart proses; cap ditegakkan loader-nya.
-    pub(super) fn refresh_home_context(&self) {
+    /// Kembalikan baris receipt skill teraktivasi yang hilang pada
+    /// refresh ini (sudah tercatat di guard.log; pemanggil yang punya
+    /// permukaan timeline menampilkannya).
+    pub(super) fn refresh_home_context(&self) -> Vec<String> {
         let mut instruction =
             with_home_context(&self.base_system_instruction, &self.config_dir);
         // Katalog skill: hanya name+description (progressive disclosure);
@@ -666,34 +680,131 @@ impl RpcRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        // Skill teraktivasi yang hilang dari katalog / gagal dimuat
+        // tidak diam: namanya dicabut dari set dedup (aktivasi
+        // berikutnya jujur, bukan "sudah aktif" tanpa isi) dan
+        // receipt hilang tercatat sekali — sesudah dicabut refresh
+        // berikutnya tidak mengulanginya.
+        let mut missing_lines = Vec::new();
+        // Cap TOTAL lampiran skill aktif di instruksi sistem (di luar
+        // history, tahan compaction): tanpa ini N skill teraktivasi
+        // menempel N x 16.000 byte tanpa batas. Urutan aktivasi
+        // menentukan prioritas; yang tidak muat dinyatakan berpenanda,
+        // bukan diam-diam diklaim terlampir.
+        const MAX_ACTIVE_SKILL_ATTACHMENT_BYTES: usize = 32_000;
+        let mut attachment_used = 0usize;
+        let mut omitted: Vec<String> = Vec::new();
         for name in &activated {
-            if let Some(skill) = catalog.skills.iter().find(|s| &s.name == name) {
-                if let Some(body) = skills::load_body(skill) {
-                    instruction.push_str(&format!(
-                        "\n\n## Skill aktif: {}\n\n{body}",
-                        skill.name
+            let loaded = catalog
+                .skills
+                .iter()
+                .find(|s| &s.name == name)
+                .map(|skill| (skill, ()));
+            match loaded {
+                Some((skill, _)) => {
+                    let heading = format!("\n\n## Skill aktif: {}\n\n", skill.name);
+                    // Cadangan penanda omitted di dalam cap.
+                    let reserve = 256;
+                    let budget = MAX_ACTIVE_SKILL_ATTACHMENT_BYTES
+                        .saturating_sub(attachment_used + heading.len() + reserve);
+                    if budget < 256 {
+                        omitted.push(skill.name.clone());
+                        continue;
+                    }
+                    match skills::load_body_capped(skill, budget) {
+                        Some(body) => {
+                            attachment_used += heading.len() + body.len();
+                            instruction.push_str(&heading);
+                            instruction.push_str(&body);
+                        }
+                        None => {
+                            self.activated_skills
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .retain(|n| n != name);
+                            missing_lines.push(crate::common::guard_receipt::record(
+                                skills::missing_line(name, "gagal-muat"),
+                            ));
+                        }
+                    }
+                }
+                other => {
+                    let sebab = if other.is_none() {
+                        "tidak-di-katalog"
+                    } else {
+                        "gagal-muat"
+                    };
+                    self.activated_skills
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .retain(|n| n != name);
+                    missing_lines.push(crate::common::guard_receipt::record(
+                        skills::missing_line(name, sebab),
                     ));
                 }
             }
         }
+        if !omitted.is_empty() {
+            // Penanda sendiri di dalam cadangan 256 byte cap: daftar
+            // nama dipotong berlabel hitungan bila tidak muat.
+            let mut marker = format!(
+                "\n\n[skill aktif tidak ditempel ke instruksi karena cap total {} byte lampiran skill:",
+                MAX_ACTIVE_SKILL_ATTACHMENT_BYTES
+            );
+            let mut shown = 0usize;
+            for name in &omitted {
+                if marker.len() + name.len() + 24 > 256 {
+                    break;
+                }
+                marker.push(' ');
+                marker.push_str(name);
+                shown += 1;
+            }
+            if shown < omitted.len() {
+                marker.push_str(&format!(" +{} lagi", omitted.len() - shown));
+            }
+            marker.push(']');
+            instruction.push_str(&marker);
+        }
         self.agent.set_system_instruction(instruction);
+        missing_lines
     }
 
     /// Aktivasi skill sesi ini: catat nama (dedup), muat ulang instruksi
     /// supaya isi SKILL.md masuk, kembalikan baris receipt aktivasi.
-    /// `None` bila sudah aktif (tidak menggandakan isi/receipt).
+    /// Sudah aktif: baris receipt dedup yang sama dengan jalur tool
+    /// (isi tidak digandakan), bukan diam.
     pub(super) fn activate_skill(&self, skill: &skills::Skill, cara: &str) -> Option<String> {
-        {
+        let already = {
             let mut activated = self
                 .activated_skills
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             if activated.contains(&skill.name) {
-                return None;
+                true
+            } else {
+                activated.push(skill.name.clone());
+                false
             }
-            activated.push(skill.name.clone());
+        };
+        // Refresh menegakkan kejujuran dedup: skill yang hilang dicabut
+        // + receipt hilang; jangan klaim aktif/dedup di atas isi kosong.
+        let missing = self.refresh_home_context();
+        let still_active = self
+            .activated_skills
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&skill.name);
+        if !still_active {
+            return missing
+                .into_iter()
+                .find(|line| line.contains(&format!("nama={} ", skill.name)));
         }
-        self.refresh_home_context();
+        if already {
+            return Some(crate::common::guard_receipt::record(
+                skills::dedup_line(skill),
+            ));
+        }
         Some(crate::common::guard_receipt::record(
             skills::activation_line(skill, cara),
         ))

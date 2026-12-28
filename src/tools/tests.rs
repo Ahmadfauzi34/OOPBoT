@@ -1082,3 +1082,38 @@ async fn edit_file_accepts_snake_case_and_string_aliases_and_rejects_conflicts()
         .unwrap_err();
     assert!(conflict.contains("ambigu"), "err: {conflict}");
 }
+
+#[tokio::test]
+async fn activate_skill_tool_enum_dedup_and_receipt() {
+    let dir = std::env::temp_dir().join(format!("oopbot-activate-tool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = dir.join(".oopbot");
+    let ws = dir.join("ws");
+    std::fs::create_dir_all(home.join("skills/rapi")).unwrap();
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        home.join("skills/rapi/SKILL.md"),
+        "---\nname: rapi\ndescription: Merapikan catatan menjadi ringkasan\nallowed-tools: run_shell\n---\nLangkah rapi satu.\n",
+    )
+    .unwrap();
+    let catalog = crate::common::skills::discover(&home, &ws);
+    assert_eq!(catalog.skills.len(), 1, "{:?}", catalog.invalid);
+    let activated = Arc::new(Mutex::new(Vec::new()));
+    let tool = ActivateSkillTool::new(catalog.skills, Arc::clone(&activated));
+    // Enum katalog: hanya nama sah.
+    assert_eq!(tool.parameters()["properties"]["name"]["enum"], json!(["rapi"]));
+    assert!(!tool.requires_confirmation());
+    // Nama luar katalog ditolak jujur.
+    assert!(tool.execute(&json!({"name": "tidak-ada"})).await.is_err());
+    let first = tool.execute(&json!({"name": "rapi"})).await.unwrap();
+    assert_eq!(first["already_active"], false);
+    assert!(first["content"].as_str().unwrap().contains("Langkah rapi satu."));
+    assert!(first["guard"].as_str().unwrap().contains("guard: skill aktif nama=rapi"));
+    assert!(first["guard"].as_str().unwrap().contains("cara=tool"));
+    // Kedua: dedup, badan tidak disuntik ulang, receipt dedup.
+    let second = tool.execute(&json!({"name": "rapi"})).await.unwrap();
+    assert_eq!(second["already_active"], true);
+    assert!(!second["content"].as_str().unwrap().contains("Langkah rapi satu."));
+    assert!(second["guard"].as_str().unwrap().contains("guard: skill dedup nama=rapi"));
+    assert_eq!(activated.lock().unwrap().len(), 1);
+}
