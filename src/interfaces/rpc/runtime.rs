@@ -672,10 +672,13 @@ impl RpcRuntime {
     /// instruksi dasar. Dipanggil tiap sesi dimuat (baru/pindah/fork/clone
     /// lewat `apply_loaded_session`) supaya editan user tercermin di sesi
     /// berikutnya tanpa restart proses; cap ditegakkan loader-nya.
-    /// Kembalikan baris receipt skill teraktivasi yang hilang pada
-    /// refresh ini (sudah tercatat di guard.log; pemanggil yang punya
-    /// permukaan timeline menampilkannya).
-    pub(super) fn refresh_home_context(&self) -> Vec<String> {
+    /// Baris receipt skill teraktivasi yang hilang pada refresh ini
+    /// (sudah tercatat di guard.log) diantre ke pending notices —
+    /// bukan dikembalikan untuk dibuang pemanggil tanpa timeline
+    /// (reload sesi sama, aktivasi skill lain: sel hanya-file).
+    /// Pemanggil yang punya permukaan timeline men-drain antrean
+    /// sekali; baris identik yang belum tampil tidak digandakan.
+    pub(super) fn refresh_home_context(&self) {
         let mut instruction =
             with_home_context(&self.base_system_instruction, &self.config_dir);
         // Katalog skill: hanya name+description (progressive disclosure);
@@ -813,7 +816,17 @@ impl RpcRuntime {
             instruction.push_str(&marker);
         }
         self.agent.set_system_instruction(instruction);
-        missing_lines
+        if !missing_lines.is_empty() {
+            let mut pending = self
+                .pending_skill_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for line in missing_lines {
+                if !pending.contains(&line) {
+                    pending.push(line);
+                }
+            }
+        }
     }
 
     /// Ambil notice skill terantre untuk ditampilkan di timeline
@@ -873,17 +886,27 @@ impl RpcRuntime {
             }
         };
         // Refresh menegakkan kejujuran dedup: skill yang hilang dicabut
-        // + receipt hilang; jangan klaim aktif/dedup di atas isi kosong.
-        let missing = self.refresh_home_context();
+        // + receipt hilang terantre; jangan klaim aktif/dedup di atas
+        // isi kosong. Baris skill ini diambil dari antrean untuk
+        // ditampilkan pemanggil sekarang; baris skill LAIN yang ikut
+        // tercabut refresh ini tetap terantre untuk turn/compaction
+        // berikutnya, bukan dibuang hanya-file.
+        self.refresh_home_context();
         let still_active = self
             .activated_skills
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains(&skill.name);
         if !still_active {
-            return missing
-                .into_iter()
-                .find(|line| line.contains(&format!("nama={} ", skill.name)));
+            let needle = format!("nama={} ", skill.name);
+            let mut pending = self
+                .pending_skill_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            return pending
+                .iter()
+                .position(|line| line.contains(&needle))
+                .map(|idx| pending.remove(idx));
         }
         if already {
             return Some(crate::common::guard_receipt::record(

@@ -203,11 +203,8 @@ impl RpcRuntime {
         // ulang badan skill aktif sekarang juga dan tampilkan
         // receipt-nya (hilang/cap/invalid) di timeline, supaya
         // badan tidak hilang diam sementara dedup mengklaim aktif.
-        for line in self
-            .refresh_home_context()
-            .into_iter()
-            .chain(self.drain_skill_notices())
-        {
+        self.refresh_home_context();
+        for line in self.drain_skill_notices() {
             Self::send_line(&json!({
                 "type": "extension_ui_request",
                 "id": "guard-notice",

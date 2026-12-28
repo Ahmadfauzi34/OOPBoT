@@ -309,7 +309,8 @@ mod tests {
         // Skill hilang: refresh mencabut nama dedup + receipt hilang
         // sekali, isi keluar dari instruksi.
         std::fs::remove_dir_all(&skill_dir).unwrap();
-        let missing = server.refresh_home_context();
+        server.refresh_home_context();
+        let missing = server.drain_skill_notices();
         assert_eq!(missing.len(), 1, "{missing:?}");
         assert!(
             missing[0].contains("guard: skill hilang nama=hilang sebab=tidak-di-katalog"),
@@ -317,7 +318,8 @@ mod tests {
             missing[0]
         );
         assert!(!server.agent.system_instruction().contains("Isi skill hilang."));
-        assert!(server.refresh_home_context().is_empty(), "receipt hilang tidak berulang");
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty(), "receipt hilang tidak berulang");
 
         // Dedup sudah dicabut: skill yang kembali bisa diaktifkan lagi.
         std::fs::create_dir_all(&skill_dir).unwrap();
@@ -463,5 +465,100 @@ mod tests {
             line.contains("guard: skill hilang nama=tiga sebab=cap-lampiran"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn same_session_reload_missing_skill_notice_queued_once() {
+        let home = temp_home("skill-reload-hilang");
+        let dir = home.join("skills/muat-ulang");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: muat-ulang\ndescription: Skill uji reload hilang\n---\nIsi muat ulang.\n",
+        )
+        .unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        // Sesi nyata berfile, lalu aktivasi di sesi itu.
+        server.handle_new_session_command("cmd_reload_new", None);
+        let catalog = crate::common::skills::discover(&home, &home);
+        let skill = catalog.skills[0].clone();
+        assert!(server.activate_skill(&skill, "slash").is_some());
+        assert!(server.drain_skill_notices().is_empty());
+        // Skill dihapus, app memuat ulang sesi yang SAMA: refresh di
+        // apply_loaded_session mencabut dedup — receipt hilang wajib
+        // terantre untuk timeline, bukan hanya guard.log.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let session_file = server
+            .mutable
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_file
+            .clone();
+        server.handle_switch_session_command("cmd_reload_same", &session_file.to_string_lossy());
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains("guard: skill hilang nama=muat-ulang sebab=tidak-di-katalog"),
+            "{}",
+            notices[0]
+        );
+        assert!(!server.agent.system_instruction().contains("Isi muat ulang."));
+        // Tanpa duplikat: drain/refresh berikutnya kosong.
+        assert!(server.drain_skill_notices().is_empty());
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
+    }
+
+    #[test]
+    fn activating_other_skill_queues_revoked_skill_notice_once() {
+        let home = temp_home("skill-aktivasi-lain-hilang");
+        for name in ["alpha", "beta"] {
+            let dir = home.join(format!("skills/{name}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!(
+                    "---\nname: {name}\ndescription: Skill uji {name}\n---\nIsi {name}.\n"
+                ),
+            )
+            .unwrap();
+        }
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let catalog = crate::common::skills::discover(&home, &home);
+        let alpha = catalog
+            .skills
+            .iter()
+            .find(|s| s.name == "alpha")
+            .unwrap()
+            .clone();
+        let beta = catalog
+            .skills
+            .iter()
+            .find(|s| s.name == "beta")
+            .unwrap()
+            .clone();
+        assert!(server.activate_skill(&alpha, "slash").is_some());
+        assert!(server.drain_skill_notices().is_empty());
+        // Alpha hilang; aktivasi beta memicu refresh yang mencabut
+        // alpha. Return aktivasi hanya baris beta — baris hilang
+        // alpha wajib terantre, bukan dibuang hanya-file.
+        std::fs::remove_dir_all(home.join("skills/alpha")).unwrap();
+        let line = server.activate_skill(&beta, "slash").unwrap();
+        assert!(line.contains("guard: skill aktif nama=beta"), "{line}");
+        let notices = server.drain_skill_notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains("guard: skill hilang nama=alpha sebab=tidak-di-katalog"),
+            "{}",
+            notices[0]
+        );
+        assert!(server.agent.system_instruction().contains("Isi beta."));
+        assert!(!server.agent.system_instruction().contains("Isi alpha."));
+        // Tanpa duplikat di drain/refresh berikutnya.
+        assert!(server.drain_skill_notices().is_empty());
+        server.refresh_home_context();
+        assert!(server.drain_skill_notices().is_empty());
     }
 }
