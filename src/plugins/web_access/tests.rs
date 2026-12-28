@@ -791,3 +791,61 @@ async fn fetch_page_private_literal_denied_before_connect_with_receipt() {
         assert!(err.contains("guard: ssrf tool=fetch_page"), "{url}: {err}");
     }
 }
+
+#[test]
+fn fetch_page_post_preview_shows_body_and_content_type() {
+    let fp = FetchPageTool::new(reqwest::Client::new());
+    let preview = fp.preview(&json!({
+        "url": "https://example.com/submit",
+        "method": "POST",
+        "content_type": "application/json",
+        "body": "{\"rahasia\":\"terlihat\"}"
+    }));
+    assert!(preview.contains("fetch_page POST: https://example.com/submit"), "{preview}");
+    assert!(preview.contains("Content-Type: application/json"), "{preview}");
+    assert!(preview.contains("{\"rahasia\":\"terlihat\"}"), "{preview}");
+    // Body panjang terpotong berlabel byte, bukan diam-diam.
+    let long = "x".repeat(5_000);
+    let preview = fp.preview(&json!({
+        "url": "https://example.com/submit", "method": "POST", "body": long
+    }));
+    assert!(preview.contains("Body (5000 byte)"), "{preview}");
+    assert!(preview.contains("terpotong"), "{preview}");
+    assert!(preview.len() < 3_000, "{}", preview.len());
+}
+
+#[tokio::test]
+async fn fetch_page_post_redirect_307_cross_host_stops_without_sending_body() {
+    // Server tujuan: mencatat apakah body pernah sampai.
+    let (target_base, target_handle) = spawn_mock_http(|method, _target, body| {
+        (200, "text/plain", format!("{method}:{body}"))
+    })
+    .await;
+    let target_port = target_base.rsplit(':').next().unwrap().to_string();
+    // Server asal membalas 307 ke host lain (localhost vs 127.0.0.1).
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let origin = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://localhost:{target_port}/tujuan\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+        }
+    });
+    let fp = FetchPageTool::new_allowing_private_for_tests(reqwest::Client::new());
+    let err = fp
+        .execute(&json!({
+            "url": format!("http://{addr}/submit"),
+            "method": "POST",
+            "body": "jangan-teruskan"
+        }))
+        .await
+        .unwrap_err();
+    assert!(err.contains("Redirect 307 POST ke host lain dihentikan"), "{err}");
+    assert!(err.contains("tanpa persetujuan baru"), "{err}");
+    origin.abort();
+    target_handle.abort();
+}

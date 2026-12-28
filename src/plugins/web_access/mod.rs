@@ -252,7 +252,22 @@ impl Tool for FetchPageTool {
     fn preview(&self, args: &Value) -> String {
         let url = args["url"].as_str().unwrap_or("");
         if self.requires_confirmation_for_args(args) {
-            format!("fetch_page POST: {}", url)
+            // Kartu adalah satu-satunya gerbang POST: isi yang akan
+            // dikirim harus terlihat, bukan hanya URL-nya.
+            let content_type = args["content_type"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("text/plain; charset=utf-8");
+            let body = args["body"].as_str().unwrap_or("");
+            let shown = if body.is_empty() {
+                "(kosong)".to_string()
+            } else {
+                truncate_tool_result_text(body, 2_000)
+            };
+            format!(
+                "fetch_page POST: {url}\nContent-Type: {content_type}\nBody ({} byte):\n{shown}",
+                body.len()
+            )
         } else {
             format!("fetch_page: {}", url)
         }
@@ -356,6 +371,25 @@ impl Tool for FetchPageTool {
                 ssrf::validate_redirect(&current, &next, &location).map_err(|sebab| {
                     deny_ssrf(next.host_str().unwrap_or("-"), sebab)
                 })?;
+            }
+            // 307/308 mempertahankan method+body: body yang disetujui
+            // untuk host ini tidak diteruskan ke host lain tanpa kartu
+            // baru. Berhenti jujur; agen memanggil POST langsung ke
+            // tujuan agar user menyetujui isi untuk host itu.
+            if post
+                && matches!(status.as_u16(), 307 | 308)
+                && !current
+                    .host_str()
+                    .unwrap_or("")
+                    .eq_ignore_ascii_case(next.host_str().unwrap_or(""))
+            {
+                return Err(format!(
+                    "Redirect {} POST ke host lain dihentikan: body yang disetujui untuk {} tidak diteruskan ke {} tanpa persetujuan baru. Panggil fetch_page POST langsung ke {} agar kartu persetujuan baru tampil.",
+                    status.as_u16(),
+                    current.host_str().unwrap_or("-"),
+                    next.host_str().unwrap_or("-"),
+                    next
+                ));
             }
             hops.push(current.to_string());
             // 303 selalu GET; 301/302 dari POST menjadi GET (perilaku
