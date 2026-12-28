@@ -844,7 +844,84 @@ async fn fetch_page_post_redirect_307_cross_host_stops_without_sending_body() {
         }))
         .await
         .unwrap_err();
-    assert!(err.contains("Redirect 307 POST ke host lain dihentikan"), "{err}");
+    assert!(err.contains("Redirect 307 POST ke origin lain dihentikan"), "{err}");
+    assert!(err.contains("tanpa persetujuan baru"), "{err}");
+    origin.abort();
+    target_handle.abort();
+}
+
+/// Server asal satu tembakan: membalas status redirect + Location apa
+/// adanya, untuk tes aturan origin POST.
+async fn spawn_redirect_origin(
+    status_line: &'static str,
+    location: String,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+        }
+    });
+    (addr, handle)
+}
+
+#[tokio::test]
+async fn fetch_page_post_redirect_300_cross_host_stops_without_sending_body() {
+    // 300 bukan 307/308, tapi loop mempertahankan POST+body untuknya:
+    // aturan origin yang sama harus menghentikannya lintas host.
+    let (target_base, target_handle) =
+        spawn_mock_http(|method, _target, body| (200, "text/plain", format!("{method}:{body}")))
+            .await;
+    let target_port = target_base.rsplit(':').next().unwrap().to_string();
+    let (addr, origin) = spawn_redirect_origin(
+        "300 Multiple Choices",
+        format!("http://localhost:{target_port}/tujuan"),
+    )
+    .await;
+    let fp = FetchPageTool::new_allowing_private_for_tests(reqwest::Client::new());
+    let err = fp
+        .execute(&json!({
+            "url": format!("http://{addr}/submit"),
+            "method": "POST",
+            "body": "jangan-teruskan"
+        }))
+        .await
+        .unwrap_err();
+    assert!(err.contains("Redirect 300 POST ke origin lain dihentikan"), "{err}");
+    assert!(err.contains("tanpa persetujuan baru"), "{err}");
+    origin.abort();
+    target_handle.abort();
+}
+
+#[tokio::test]
+async fn fetch_page_post_redirect_307_different_port_stops_without_sending_body() {
+    // Host sama, port beda = origin beda: body tidak diteruskan.
+    let (target_base, target_handle) =
+        spawn_mock_http(|method, _target, body| (200, "text/plain", format!("{method}:{body}")))
+            .await;
+    let target_port = target_base.rsplit(':').next().unwrap().to_string();
+    let (addr, origin) = spawn_redirect_origin(
+        "307 Temporary Redirect",
+        format!("http://127.0.0.1:{target_port}/tujuan"),
+    )
+    .await;
+    assert_ne!(addr.port().to_string(), target_port);
+    let fp = FetchPageTool::new_allowing_private_for_tests(reqwest::Client::new());
+    let err = fp
+        .execute(&json!({
+            "url": format!("http://{addr}/submit"),
+            "method": "POST",
+            "body": "jangan-teruskan"
+        }))
+        .await
+        .unwrap_err();
+    assert!(err.contains("Redirect 307 POST ke origin lain dihentikan"), "{err}");
     assert!(err.contains("tanpa persetujuan baru"), "{err}");
     origin.abort();
     target_handle.abort();

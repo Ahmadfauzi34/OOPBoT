@@ -193,6 +193,29 @@ impl FetchPageTool {
     }
 }
 
+/// Origin = skema + host + port efektif. Persetujuan POST diberikan
+/// untuk satu origin; beda salah satunya berarti penerima lain.
+fn effective_port(url: &reqwest::Url) -> Option<u16> {
+    url.port().or(match url.scheme() {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
+    })
+}
+
+fn same_origin(a: &reqwest::Url, b: &reqwest::Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str().unwrap_or("").eq_ignore_ascii_case(b.host_str().unwrap_or(""))
+        && effective_port(a) == effective_port(b)
+}
+
+fn origin_label(url: &reqwest::Url) -> String {
+    match effective_port(url) {
+        Some(port) => format!("{}://{}:{}", url.scheme(), url.host_str().unwrap_or("-"), port),
+        None => format!("{}://{}", url.scheme(), url.host_str().unwrap_or("-")),
+    }
+}
+
 fn deny_ssrf(host: &str, sebab: &str) -> String {
     let line = crate::common::guard_receipt::record(crate::common::guard_receipt::ssrf_line(
         "fetch_page",
@@ -378,29 +401,28 @@ impl Tool for FetchPageTool {
                     deny_ssrf(next.host_str().unwrap_or("-"), sebab)
                 })?;
             }
-            // 307/308 mempertahankan method+body: body yang disetujui
-            // untuk host ini tidak diteruskan ke host lain tanpa kartu
-            // baru. Berhenti jujur; agen memanggil POST langsung ke
-            // tujuan agar user menyetujui isi untuk host itu.
-            if post
-                && matches!(status.as_u16(), 307 | 308)
-                && !current
-                    .host_str()
-                    .unwrap_or("")
-                    .eq_ignore_ascii_case(next.host_str().unwrap_or(""))
-            {
+            // Satu aturan untuk semua status: hanya 303 (selalu GET)
+            // dan 301/302 dari POST (menjadi GET, perilaku browser)
+            // yang membuang body. Status redirect lain apa pun —
+            // 300/304/305/307/308 dan seterusnya — mempertahankan
+            // method+body di loop ini, jadi body yang disetujui
+            // untuk origin ini tidak diteruskan ke origin lain
+            // (beda skema, host, atau port) tanpa kartu baru.
+            // Berhenti jujur; agen memanggil POST langsung ke tujuan
+            // agar user menyetujui isi untuk origin itu.
+            let downgrade_to_get =
+                status.as_u16() == 303 || (post && matches!(status.as_u16(), 301 | 302));
+            if post && !downgrade_to_get && !same_origin(&current, &next) {
                 return Err(format!(
-                    "Redirect {} POST ke host lain dihentikan: body yang disetujui untuk {} tidak diteruskan ke {} tanpa persetujuan baru. Panggil fetch_page POST langsung ke {} agar kartu persetujuan baru tampil.",
+                    "Redirect {} POST ke origin lain dihentikan: body yang disetujui untuk {} tidak diteruskan ke {} tanpa persetujuan baru. Panggil fetch_page POST langsung ke {} agar kartu persetujuan baru tampil.",
                     status.as_u16(),
-                    current.host_str().unwrap_or("-"),
-                    next.host_str().unwrap_or("-"),
+                    origin_label(&current),
+                    origin_label(&next),
                     next
                 ));
             }
             hops.push(current.to_string());
-            // 303 selalu GET; 301/302 dari POST menjadi GET (perilaku
-            // browser); 307/308 mempertahankan method+body.
-            if status.as_u16() == 303 || (post && matches!(status.as_u16(), 301 | 302)) {
+            if downgrade_to_get {
                 post = false;
                 body = None;
             }
