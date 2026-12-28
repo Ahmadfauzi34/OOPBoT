@@ -73,6 +73,22 @@ fn model_overrides_and_thinking_levels_work() {
 }
 
 #[test]
+fn google_thinking_levels_strict_per_model() {
+    let catalog = ModelCatalog::builtin();
+    let lite = catalog.find("gemini-3.5-flash-lite").unwrap();
+    assert_eq!(
+        lite.available_thinking_levels(),
+        vec!["minimal", "low", "medium", "high"]
+    );
+    // Off lama ter-clamp ke terendah, bukan medium.
+    assert_eq!(lite.clamp_thinking_level("off"), "minimal");
+    assert_eq!(lite.clamp_thinking_level("xhigh"), "high");
+    let gemma = catalog.find("gemma-4-31b-it").unwrap();
+    assert_eq!(gemma.available_thinking_levels(), vec!["off"]);
+    assert_eq!(gemma.clamp_thinking_level("high"), "off");
+}
+
+#[test]
 fn parses_gemini_and_openai_model_lists_with_capabilities() {
     let gemini_json = json!({
         "models": [

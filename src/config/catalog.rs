@@ -280,12 +280,34 @@ impl ModelInfo {
                     }
                 }
             }
-            return levels;
+            return self.intersect_google_thinking(levels);
         }
         for &lvl in &CANONICAL_THINKING_LEVELS[1..] {
             levels.push(lvl.to_string());
         }
-        levels
+        self.intersect_google_thinking(levels)
+    }
+
+    /// Tabel per-model Google (common::thinking, sama dengan wire)
+    /// adalah langit-langit: peta override user boleh menyempitkan,
+    /// tidak boleh melebarkan (Gemini 3 tanpa Off, Gemma hanya Off).
+    fn intersect_google_thinking(&self, levels: Vec<String>) -> Vec<String> {
+        if self.api != "google-generative-ai" {
+            return levels;
+        }
+        let Some(strict) = crate::common::thinking::google_thinking_levels(&self.id) else {
+            return levels;
+        };
+        let kept: Vec<String> = strict
+            .iter()
+            .filter(|lvl| levels.iter().any(|l| l == *lvl))
+            .map(|lvl| lvl.to_string())
+            .collect();
+        if kept.is_empty() {
+            vec![strict[0].to_string()]
+        } else {
+            kept
+        }
     }
 
     /// Pastikan level thinking valid untuk model ini; bila tidak didukung, kembalikan fallback terbaik.
@@ -295,15 +317,33 @@ impl ModelInfo {
             return requested.to_string();
         }
         if !self.reasoning || supported.len() <= 1 {
-            return "off".to_string();
+            return supported
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "off".to_string());
         }
-        if supported.iter().any(|l| l == "medium") {
-            return "medium".to_string();
+        // Terdekat di bawah permintaan (Off lama di model tanpa Off
+        // menjadi level terendahnya, bukan melompat ke medium);
+        // permintaan tak dikenal jatuh ke medium bila ada.
+        let want = CANONICAL_THINKING_LEVELS
+            .iter()
+            .position(|lvl| *lvl == requested);
+        match want {
+            Some(want) => supported
+                .iter()
+                .rev()
+                .find(|lvl| {
+                    CANONICAL_THINKING_LEVELS
+                        .iter()
+                        .position(|o| o == *lvl)
+                        .unwrap_or(0)
+                        < want
+                })
+                .cloned()
+                .unwrap_or_else(|| supported[0].clone()),
+            None if supported.iter().any(|l| l == "medium") => "medium".to_string(),
+            None => supported[0].clone(),
         }
-        supported
-            .get(1)
-            .cloned()
-            .unwrap_or_else(|| "off".to_string())
     }
 }
 

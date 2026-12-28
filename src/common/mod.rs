@@ -17,6 +17,7 @@ pub(crate) mod process_group;
 pub(crate) mod retry;
 pub(crate) mod skills;
 pub(crate) mod system_dir;
+pub(crate) mod thinking;
 pub(crate) mod fs;
 pub(crate) mod time;
 
