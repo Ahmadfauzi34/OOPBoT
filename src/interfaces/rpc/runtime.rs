@@ -686,18 +686,47 @@ impl RpcRuntime {
         // receipt hilang tercatat sekali — sesudah dicabut refresh
         // berikutnya tidak mengulanginya.
         let mut missing_lines = Vec::new();
+        // Cap TOTAL lampiran skill aktif di instruksi sistem (di luar
+        // history, tahan compaction): tanpa ini N skill teraktivasi
+        // menempel N x 16.000 byte tanpa batas. Urutan aktivasi
+        // menentukan prioritas; yang tidak muat dinyatakan berpenanda,
+        // bukan diam-diam diklaim terlampir.
+        const MAX_ACTIVE_SKILL_ATTACHMENT_BYTES: usize = 32_000;
+        let mut attachment_used = 0usize;
+        let mut omitted: Vec<String> = Vec::new();
         for name in &activated {
             let loaded = catalog
                 .skills
                 .iter()
                 .find(|s| &s.name == name)
-                .map(|skill| (skill, skills::load_body(skill)));
+                .map(|skill| (skill, ()));
             match loaded {
-                Some((skill, Some(body))) => {
-                    instruction.push_str(&format!(
-                        "\n\n## Skill aktif: {}\n\n{body}",
-                        skill.name
-                    ));
+                Some((skill, _)) => {
+                    let heading = format!("\n\n## Skill aktif: {}\n\n", skill.name);
+                    // Cadangan penanda omitted di dalam cap.
+                    let reserve = 256;
+                    let budget = MAX_ACTIVE_SKILL_ATTACHMENT_BYTES
+                        .saturating_sub(attachment_used + heading.len() + reserve);
+                    if budget < 256 {
+                        omitted.push(skill.name.clone());
+                        continue;
+                    }
+                    match skills::load_body_capped(skill, budget) {
+                        Some(body) => {
+                            attachment_used += heading.len() + body.len();
+                            instruction.push_str(&heading);
+                            instruction.push_str(&body);
+                        }
+                        None => {
+                            self.activated_skills
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .retain(|n| n != name);
+                            missing_lines.push(crate::common::guard_receipt::record(
+                                skills::missing_line(name, "gagal-muat"),
+                            ));
+                        }
+                    }
                 }
                 other => {
                     let sebab = if other.is_none() {
@@ -715,13 +744,36 @@ impl RpcRuntime {
                 }
             }
         }
+        if !omitted.is_empty() {
+            // Penanda sendiri di dalam cadangan 256 byte cap: daftar
+            // nama dipotong berlabel hitungan bila tidak muat.
+            let mut marker = format!(
+                "\n\n[skill aktif tidak ditempel ke instruksi karena cap total {} byte lampiran skill:",
+                MAX_ACTIVE_SKILL_ATTACHMENT_BYTES
+            );
+            let mut shown = 0usize;
+            for name in &omitted {
+                if marker.len() + name.len() + 24 > 256 {
+                    break;
+                }
+                marker.push(' ');
+                marker.push_str(name);
+                shown += 1;
+            }
+            if shown < omitted.len() {
+                marker.push_str(&format!(" +{} lagi", omitted.len() - shown));
+            }
+            marker.push(']');
+            instruction.push_str(&marker);
+        }
         self.agent.set_system_instruction(instruction);
         missing_lines
     }
 
     /// Aktivasi skill sesi ini: catat nama (dedup), muat ulang instruksi
     /// supaya isi SKILL.md masuk, kembalikan baris receipt aktivasi.
-    /// `None` bila sudah aktif (tidak menggandakan isi/receipt).
+    /// Sudah aktif: baris receipt dedup yang sama dengan jalur tool
+    /// (isi tidak digandakan), bukan diam.
     pub(super) fn activate_skill(&self, skill: &skills::Skill, cara: &str) -> Option<String> {
         let already = {
             let mut activated = self
@@ -749,7 +801,9 @@ impl RpcRuntime {
                 .find(|line| line.contains(&format!("nama={} ", skill.name)));
         }
         if already {
-            return None;
+            return Some(crate::common::guard_receipt::record(
+                skills::dedup_line(skill),
+            ));
         }
         Some(crate::common::guard_receipt::record(
             skills::activation_line(skill, cara),

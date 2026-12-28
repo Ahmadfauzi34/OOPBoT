@@ -294,8 +294,17 @@ mod tests {
         let line = server.activate_skill(&skill, "slash").unwrap();
         assert!(line.contains("guard: skill aktif nama=hilang"), "{line}");
         assert!(server.agent.system_instruction().contains("Isi skill hilang."));
-        // Dedup selama masih ada: tidak menggandakan.
-        assert!(server.activate_skill(&skill, "slash").is_none());
+        // Dedup selama masih ada: tidak menggandakan isi, receipt
+        // dedup yang sama dengan jalur tool (bukan diam).
+        let dedup = server.activate_skill(&skill, "slash").unwrap();
+        assert!(
+            dedup.contains("guard: skill dedup nama=hilang sumber=rumah sebab=sudah-aktif"),
+            "{dedup}"
+        );
+        assert_eq!(
+            server.agent.system_instruction().matches("Isi skill hilang.").count(),
+            1
+        );
 
         // Skill hilang: refresh mencabut nama dedup + receipt hilang
         // sekali, isi keluar dari instruksi.
@@ -316,5 +325,62 @@ mod tests {
         let line = server.activate_skill(&skill, "slash").unwrap();
         assert!(line.contains("guard: skill aktif nama=hilang"), "{line}");
         assert!(server.agent.system_instruction().contains("Isi skill hilang."));
+    }
+
+    #[test]
+    fn session_switch_clears_activated_skill_dedup() {
+        let home = temp_home("skill-pindah-sesi");
+        let skill_dir = home.join("skills/pindah");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: pindah\ndescription: Skill uji pindah sesi\n---\nIsi skill pindah.\n",
+        )
+        .unwrap();
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let catalog = crate::common::skills::discover(&home, &home);
+        let skill = catalog.skills[0].clone();
+        assert!(server.activate_skill(&skill, "slash").is_some());
+        assert!(server.agent.system_instruction().contains("Isi skill pindah."));
+        // Sesi baru lewat apply_loaded_session: set dedup bersih, isi
+        // sesi lama tidak bocor, aktivasi ulang bukan dedup.
+        server.handle_new_session_command("cmd_skill_new", None);
+        assert!(!server.agent.system_instruction().contains("Isi skill pindah."));
+        let line = server.activate_skill(&skill, "slash").unwrap();
+        assert!(line.contains("guard: skill aktif nama=pindah"), "{line}");
+        assert!(server.agent.system_instruction().contains("Isi skill pindah."));
+    }
+
+    #[test]
+    fn active_skill_system_attachment_total_capped() {
+        let home = temp_home("skill-cap-total");
+        for name in ["satu", "dua", "tiga"] {
+            let dir = home.join(format!("skills/{name}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!(
+                    "---\nname: {name}\ndescription: Skill uji cap {name}\n---\n{}\n",
+                    "x".repeat(15_000)
+                ),
+            )
+            .unwrap();
+        }
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let catalog = crate::common::skills::discover(&home, &home);
+        assert_eq!(catalog.skills.len(), 3);
+        for skill in &catalog.skills {
+            assert!(server.activate_skill(skill, "slash").is_some());
+        }
+        let sys = server.agent.system_instruction();
+        // Lampiran skill <=32.000 byte; basis+katalog+rumah di atasnya
+        // jauh di bawah sisa 15.000 badan ketiga yang tak terlampir utuh.
+        assert!(sys.len() < 40_000, "instruksi {} byte", sys.len());
+        assert!(
+            sys.contains("cap total 32000 byte lampiran skill"),
+            "penanda omitted cap wajib ada"
+        );
     }
 }
