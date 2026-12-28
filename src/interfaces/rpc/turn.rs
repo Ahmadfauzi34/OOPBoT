@@ -321,7 +321,15 @@ impl RpcRuntime {
         // Skill yang diaktifkan tool turn sebelumnya masuk system
         // instruction di sini: di luar history, jadi compaction
         // history tidak bisa membuangnya.
-        self.refresh_home_context();
+        for line in self.refresh_home_context() {
+            Self::send_line(&json!({
+                "type": "extension_ui_request",
+                "id": "guard-notice",
+                "method": "notify",
+                "notifyType": "warning",
+                "message": line
+            }));
+        }
         if custom_notice.is_none() {
             let catalog = skills::discover(&self.config_dir, &self.cwd);
             let trimmed = prompt.trim();

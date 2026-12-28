@@ -11,12 +11,15 @@
 //! Permukaan: RPC persistent saja; CLI lean tidak memanggil ini.
 
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const MAX_CATALOG_CHARS: usize = 4_000;
 const MAX_DESCRIPTION_CHARS: usize = 1024;
-const MAX_BODY_CHARS: usize = 16_000;
+const MAX_BODY_BYTES: usize = 16_000;
+/// Cap payload aktivasi utuh (penanda + deklarasi + resources + badan +
+/// label truncasi), bukan badan saja: wrapper tidak boleh menembus cap.
+const MAX_PAYLOAD_BYTES: usize = 16_000;
 const MAX_READ_BYTES: u64 = 256 * 1024;
 /// Slash bawaan RPC: skill senama dinyatakan bentrok, tidak menimpa.
 pub(crate) const BUILTIN_SLASH: &[&str] = &[
@@ -707,36 +710,109 @@ pub(crate) fn matches_prompt(skill: &Skill, prompt: &str) -> bool {
         >= 2
 }
 
-/// Muat isi SKILL.md saat aktivasi, ber-cap berpenanda. `None` bila
-/// file hilang/rusak sejak discovery — aktivasi gagal jujur.
-pub(crate) fn load_body(skill: &Skill) -> Option<String> {
+/// Baca rentang byte mentah [start, end) dari file skill.
+fn read_range(file: &mut std::fs::File, start: u64, end: u64) -> Option<Vec<u8>> {
+    file.seek(SeekFrom::Start(start)).ok()?;
     let mut raw = Vec::new();
-    std::fs::File::open(&skill.path)
-        .ok()?
-        .take(MAX_READ_BYTES)
+    file.take(end.saturating_sub(start))
         .read_to_end(&mut raw)
         .ok()?;
+    Some(raw)
+}
+
+/// Byte whitespace di ekor rentang [start, end): dipindai mundur per
+/// potongan supaya file raksasa tidak dimuat utuh hanya untuk trim.
+fn trailing_ws_bytes(file: &mut std::fs::File, start: u64, end: u64) -> Option<u64> {
+    let mut total = 0u64;
+    let mut cursor = end;
+    while cursor > start {
+        let chunk_start = cursor.saturating_sub(8192).max(start);
+        let raw = read_range(file, chunk_start, cursor)?;
+        let text = String::from_utf8_lossy(&raw);
+        let trimmed = text.trim_end();
+        if trimmed.is_empty() {
+            total += cursor - chunk_start;
+            cursor = chunk_start;
+        } else {
+            total += (text.len() - trimmed.len()) as u64;
+            break;
+        }
+    }
+    Some(total)
+}
+
+/// Muat isi SKILL.md saat aktivasi, ber-cap berpenanda. `None` bila
+/// file hilang/rusak sejak discovery — aktivasi gagal jujur. Total pada
+/// label adalah byte badan asli dari ukuran file (seek kepala+ekor),
+/// bukan berhenti di batas baca frontmatter: file >256KiB tetap
+/// berlabel ukuran sebenarnya dan ekornya ekor file sungguhan.
+pub(crate) fn load_body(skill: &Skill) -> Option<String> {
+    load_body_capped(skill, MAX_BODY_BYTES)
+}
+
+pub(crate) fn load_body_capped(skill: &Skill, budget: usize) -> Option<String> {
+    let mut file = std::fs::File::open(&skill.path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    let mut raw = Vec::new();
+    (&mut file).take(MAX_READ_BYTES).read_to_end(&mut raw).ok()?;
     let text = String::from_utf8_lossy(&raw);
     let (_n, _d, _a, _c, body) = parse_skill(&text).ok()?;
-    let body = body.trim();
-    if body.len() > MAX_BODY_CHARS {
-        // Kepala+ekor berlabel byte asli + penunjuk file utuh.
-        let budget = MAX_BODY_CHARS.saturating_sub(200);
-        let head_len = (budget * 2) / 3;
-        let tail_len = budget - head_len;
-        let mut head_end = head_len.min(body.len());
-        while !body.is_char_boundary(head_end) { head_end -= 1; }
-        let mut tail_start = body.len().saturating_sub(tail_len);
-        while !body.is_char_boundary(tail_start) { tail_start += 1; }
-        let shown = head_end + (body.len() - tail_start);
-        Some(format!(
-            "{}\n[terpotong: menampilkan {} dari {} byte, tengah {} byte dibuang; file utuh: {}]\n{}",
-            &body[..head_end], shown, body.len(), body.len() - shown,
-            skill.path.display(), &body[tail_start..]
-        ))
-    } else {
-        Some(body.to_string())
+    // Offset badan di file: frontmatter yang terparse ada di awal file.
+    let body_offset = (text.len() - body.len()) as u64;
+    let leading_ws = (body.len() - body.trim_start().len()) as u64;
+    let body_start = body_offset + leading_ws;
+    if body_start >= file_len {
+        return Some(String::new());
     }
+    let body_end = file_len - trailing_ws_bytes(&mut file, body_start, file_len)?;
+    if body_end <= body_start {
+        return Some(String::new());
+    }
+    let total = (body_end - body_start) as usize;
+    if total <= budget {
+        let raw = read_range(&mut file, body_start, body_end)?;
+        return Some(String::from_utf8_lossy(&raw).trim().to_string());
+    }
+    // Kepala+ekor berlabel byte asli + penunjuk file utuh; label ikut
+    // di dalam budget (cadangan dihitung dari label terpanjang).
+    let label = |shown: usize| {
+        format!(
+            "[terpotong: menampilkan {} dari {} byte, tengah {} byte dibuang; file utuh: {}]",
+            shown,
+            total,
+            total - shown,
+            skill.path.display()
+        )
+    };
+    let reserve = label(budget).len() + 2;
+    let shown_budget = budget.saturating_sub(reserve);
+    let mut head_len = (shown_budget * 2) / 3;
+    let mut tail_len = shown_budget - head_len;
+    // Sejajarkan ke batas karakter UTF-8 pada byte mentah: kepala mundur
+    // dari byte lanjutan, ekor maju melewatinya. Yang terhitung pada
+    // label adalah byte mentah yang benar-benar terwakili.
+    let head_raw = read_range(&mut file, body_start, body_start + head_len as u64 + 4)?;
+    while head_len > 0
+        && head_raw
+            .get(head_len)
+            .is_some_and(|b| (0x80..0xC0).contains(b))
+    {
+        head_len -= 1;
+    }
+    let tail_start = body_end - tail_len as u64;
+    let tail_raw = read_range(&mut file, tail_start, body_end)?;
+    let mut tail_skip = 0usize;
+    while tail_skip < tail_raw.len() && (0x80..0xC0).contains(&tail_raw[tail_skip]) {
+        tail_skip += 1;
+    }
+    tail_len -= tail_skip;
+    let shown = head_len + tail_len;
+    Some(format!(
+        "{}\n{}\n{}",
+        String::from_utf8_lossy(&head_raw[..head_len.min(head_raw.len())]),
+        label(shown),
+        String::from_utf8_lossy(&tail_raw[tail_skip..])
+    ))
 }
 
 pub(crate) fn activation_line(skill: &Skill, cara: &str) -> String {
@@ -754,6 +830,32 @@ pub(crate) fn dedup_line(skill: &Skill) -> String {
         skill.name,
         skill.source.label()
     )
+}
+
+/// Skill teraktivasi hilang dari katalog / gagal dimuat: receipt
+/// jujur dan namanya dicabut dari set dedup (lihat pemanggil), supaya
+/// aktivasi berikutnya tidak dijawab "sudah aktif" padahal isinya
+/// tidak ada di instruksi.
+pub(crate) fn missing_line(name: &str, sebab: &str) -> String {
+    format!(
+        "guard: skill hilang nama={} sebab={}",
+        flatten_whitespace(name),
+        sebab
+    )
+}
+
+/// Ratakan + cap satu baris deklarasi/daftar pada payload, berlabel
+/// bila terpotong, supaya wrapper tidak menembus cap payload.
+fn capped_line(text: &str, cap: usize) -> String {
+    let flat = flatten_whitespace(text);
+    if flat.len() <= cap {
+        return flat;
+    }
+    let mut end = cap.saturating_sub(40);
+    while end > 0 && !flat.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{} [terpotong: {} byte deklarasi dibuang]", &flat[..end], flat.len() - end)
 }
 
 /// Daftar resources (nama saja, tanpa isi) di akar skill, dua tingkat,
@@ -791,28 +893,43 @@ pub(crate) fn resources(skill: &Skill) -> Vec<String> {
 
 /// Badan terbungkus penanda nama/sumber/akar + deklarasi compatibility
 /// dan allowed-tools (deklarasi, bukan izin) + daftar resources.
+/// Payload UTUH ber-cap MAX_PAYLOAD_BYTES: deklarasi/resources di-cap
+/// berlabel lebih dulu, sisa budget untuk badan (label truncasi badan
+/// ikut di dalam budget-nya).
 pub(crate) fn activation_payload(skill: &Skill) -> Option<String> {
-    let body = load_body(skill)?;
     let root = skill.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
-    let mut out = format!(
+    let mut header = format!(
         "<!-- oopbot:skill-aktif nama={} sumber={} akar={} -->\n## Skill aktif: {}\n",
-        skill.name, skill.source.label(), root, skill.name
+        skill.name,
+        skill.source.label(),
+        capped_line(&root, 1000),
+        skill.name
     );
     if let Some(c) = &skill.compatibility {
-        out.push_str(&format!("\nCompatibility (deklarasi penulis, bukan jaminan): {}\n", flatten_whitespace(c)));
+        header.push_str(&format!(
+            "\nCompatibility (deklarasi penulis, bukan jaminan): {}\n",
+            capped_line(c, 600)
+        ));
     }
     if !skill.allowed_tools.is_empty() {
-        out.push_str(&format!(
+        header.push_str(&format!(
             "\nAllowed-tools (deklarasi penulis, BUKAN izin; kartu konfirmasi tetap berlaku): {}\n",
-            skill.allowed_tools.join(", ")
+            capped_line(&skill.allowed_tools.join(", "), 600)
         ));
     }
     let res = resources(skill);
     if !res.is_empty() {
-        out.push_str(&format!("\nResources (nama saja, isi belum dimuat): {}\n", res.join(", ")));
+        header.push_str(&format!(
+            "\nResources (nama saja, isi belum dimuat): {}\n",
+            capped_line(&res.join(", "), 1000)
+        ));
     }
-    out.push_str(&format!("\n{body}\n<!-- /oopbot:skill-aktif {} -->", skill.name));
-    Some(out)
+    let footer = format!("\n<!-- /oopbot:skill-aktif {} -->", skill.name);
+    let body_budget = MAX_PAYLOAD_BYTES
+        .saturating_sub(header.len() + footer.len() + 1)
+        .max(1000);
+    let body = load_body_capped(skill, body_budget)?;
+    Some(format!("{header}\n{body}{footer}"))
 }
 
 #[cfg(test)]
@@ -1257,6 +1374,40 @@ mod tests {
         assert!(!payload.contains("rahasia-isi"));
         assert!(payload.contains("dari 20000 byte"), "label byte");
         assert!(payload.contains("file utuh:"));
+    }
+
+    #[test]
+    fn activation_payload_total_cap_includes_wrapper() {
+        let (home, ws) = fixture("payload-cap");
+        let tools = (0..3000).map(|i| format!("tool{i}")).collect::<Vec<_>>().join(" ");
+        write_skill(&home.join("skills"), "gemuk",
+            &format!("---\nname: gemuk\ndescription: Skill gemuk uji cap payload\ncompatibility: {}\nallowed-tools: {tools}\n---\n{}\n",
+                "c".repeat(500), "x".repeat(20_000)));
+        for i in 0..100 {
+            std::fs::write(home.join(format!("skills/gemuk/resource-{i:03}-{}.txt", "r".repeat(60))), "isi").unwrap();
+        }
+        let catalog = discover(&home, &ws);
+        let payload = activation_payload(&catalog.skills[0]).unwrap();
+        assert!(payload.len() <= MAX_PAYLOAD_BYTES, "payload {} byte menembus cap", payload.len());
+        assert!(payload.contains("dari 20000 byte"), "label total badan asli");
+        assert!(payload.contains("byte deklarasi dibuang"), "deklarasi terpotong berlabel");
+    }
+
+    #[test]
+    fn load_body_over_256kib_labels_true_size_and_real_tail() {
+        let (home, ws) = fixture("raksasa");
+        let body = format!("AWAL{}AKHIR", "x".repeat(300_000));
+        write_skill(&home.join("skills"), "raksasa",
+            &format!("---\nname: raksasa\ndescription: Skill raksasa uji label byte\n---\n{body}\n"));
+        let catalog = discover(&home, &ws);
+        let loaded = load_body(&catalog.skills[0]).unwrap();
+        assert!(loaded.len() <= MAX_BODY_BYTES, "loaded {} byte", loaded.len());
+        assert!(loaded.contains("dari 300009 byte"), "total asli >256KiB: {:.200}", loaded);
+        assert!(loaded.starts_with("AWAL"), "kepala asli");
+        assert!(loaded.ends_with("AKHIR"), "ekor file sungguhan, bukan tengah");
+        let payload = activation_payload(&catalog.skills[0]).unwrap();
+        assert!(payload.len() <= MAX_PAYLOAD_BYTES);
+        assert!(payload.contains("dari 300009 byte"));
     }
 
     #[test]

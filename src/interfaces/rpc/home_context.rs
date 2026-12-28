@@ -273,4 +273,48 @@ mod tests {
             server.agent.tool_names()
         );
     }
+
+    #[test]
+    fn activated_skill_missing_receipt_and_dedup_revoked() {
+        let home = temp_home("skill-hilang");
+        let skill_dir = home.join("skills/hilang");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        let write = |dir: &std::path::Path| {
+            std::fs::write(
+                dir.join("SKILL.md"),
+                "---\nname: hilang\ndescription: Skill uji hilang dari katalog\n---\nIsi skill hilang.\n",
+            )
+            .unwrap()
+        };
+        write(&skill_dir);
+        let server =
+            super::super::RpcServer::new_in_dir(home.clone(), None, None, Vec::new()).unwrap();
+        let catalog = crate::common::skills::discover(&home, &home);
+        let skill = catalog.skills[0].clone();
+        let line = server.activate_skill(&skill, "slash").unwrap();
+        assert!(line.contains("guard: skill aktif nama=hilang"), "{line}");
+        assert!(server.agent.system_instruction().contains("Isi skill hilang."));
+        // Dedup selama masih ada: tidak menggandakan.
+        assert!(server.activate_skill(&skill, "slash").is_none());
+
+        // Skill hilang: refresh mencabut nama dedup + receipt hilang
+        // sekali, isi keluar dari instruksi.
+        std::fs::remove_dir_all(&skill_dir).unwrap();
+        let missing = server.refresh_home_context();
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert!(
+            missing[0].contains("guard: skill hilang nama=hilang sebab=tidak-di-katalog"),
+            "{}",
+            missing[0]
+        );
+        assert!(!server.agent.system_instruction().contains("Isi skill hilang."));
+        assert!(server.refresh_home_context().is_empty(), "receipt hilang tidak berulang");
+
+        // Dedup sudah dicabut: skill yang kembali bisa diaktifkan lagi.
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        write(&skill_dir);
+        let line = server.activate_skill(&skill, "slash").unwrap();
+        assert!(line.contains("guard: skill aktif nama=hilang"), "{line}");
+        assert!(server.agent.system_instruction().contains("Isi skill hilang."));
+    }
 }

@@ -661,7 +661,10 @@ impl RpcRuntime {
     /// instruksi dasar. Dipanggil tiap sesi dimuat (baru/pindah/fork/clone
     /// lewat `apply_loaded_session`) supaya editan user tercermin di sesi
     /// berikutnya tanpa restart proses; cap ditegakkan loader-nya.
-    pub(super) fn refresh_home_context(&self) {
+    /// Kembalikan baris receipt skill teraktivasi yang hilang pada
+    /// refresh ini (sudah tercatat di guard.log; pemanggil yang punya
+    /// permukaan timeline menampilkannya).
+    pub(super) fn refresh_home_context(&self) -> Vec<String> {
         let mut instruction =
             with_home_context(&self.base_system_instruction, &self.config_dir);
         // Katalog skill: hanya name+description (progressive disclosure);
@@ -677,34 +680,77 @@ impl RpcRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        // Skill teraktivasi yang hilang dari katalog / gagal dimuat
+        // tidak diam: namanya dicabut dari set dedup (aktivasi
+        // berikutnya jujur, bukan "sudah aktif" tanpa isi) dan
+        // receipt hilang tercatat sekali — sesudah dicabut refresh
+        // berikutnya tidak mengulanginya.
+        let mut missing_lines = Vec::new();
         for name in &activated {
-            if let Some(skill) = catalog.skills.iter().find(|s| &s.name == name) {
-                if let Some(body) = skills::load_body(skill) {
+            let loaded = catalog
+                .skills
+                .iter()
+                .find(|s| &s.name == name)
+                .map(|skill| (skill, skills::load_body(skill)));
+            match loaded {
+                Some((skill, Some(body))) => {
                     instruction.push_str(&format!(
                         "\n\n## Skill aktif: {}\n\n{body}",
                         skill.name
                     ));
                 }
+                other => {
+                    let sebab = if other.is_none() {
+                        "tidak-di-katalog"
+                    } else {
+                        "gagal-muat"
+                    };
+                    self.activated_skills
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .retain(|n| n != name);
+                    missing_lines.push(crate::common::guard_receipt::record(
+                        skills::missing_line(name, sebab),
+                    ));
+                }
             }
         }
         self.agent.set_system_instruction(instruction);
+        missing_lines
     }
 
     /// Aktivasi skill sesi ini: catat nama (dedup), muat ulang instruksi
     /// supaya isi SKILL.md masuk, kembalikan baris receipt aktivasi.
     /// `None` bila sudah aktif (tidak menggandakan isi/receipt).
     pub(super) fn activate_skill(&self, skill: &skills::Skill, cara: &str) -> Option<String> {
-        {
+        let already = {
             let mut activated = self
                 .activated_skills
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             if activated.contains(&skill.name) {
-                return None;
+                true
+            } else {
+                activated.push(skill.name.clone());
+                false
             }
-            activated.push(skill.name.clone());
+        };
+        // Refresh menegakkan kejujuran dedup: skill yang hilang dicabut
+        // + receipt hilang; jangan klaim aktif/dedup di atas isi kosong.
+        let missing = self.refresh_home_context();
+        let still_active = self
+            .activated_skills
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&skill.name);
+        if !still_active {
+            return missing
+                .into_iter()
+                .find(|line| line.contains(&format!("nama={} ", skill.name)));
         }
-        self.refresh_home_context();
+        if already {
+            return None;
+        }
         Some(crate::common::guard_receipt::record(
             skills::activation_line(skill, cara),
         ))

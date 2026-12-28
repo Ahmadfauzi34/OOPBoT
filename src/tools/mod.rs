@@ -159,6 +159,21 @@ impl Tool for ActivateSkillTool {
             }
         };
         if already {
+            // Dedup jujur: skill yang hilang/gagal muat dicabut dari
+            // set + receipt hilang, bukan dijawab sudah-aktif.
+            if crate::common::skills::load_body(skill).is_none() {
+                self.activated
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|n| n != &skill.name);
+                let line = crate::common::guard_receipt::record(
+                    crate::common::skills::missing_line(&skill.name, "gagal-muat"),
+                );
+                return Err(format!(
+                    "skill '{}' hilang/gagal dimuat sejak aktivasi; tanda aktif dicabut\n{line}",
+                    skill.name
+                ));
+            }
             let line = crate::common::guard_receipt::record(
                 crate::common::skills::dedup_line(skill),
             );
