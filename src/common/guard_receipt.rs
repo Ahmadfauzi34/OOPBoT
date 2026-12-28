@@ -43,6 +43,15 @@ pub(crate) fn sanitize_line(buang: usize, sebab: &str) -> String {
     format!("guard: sanitize buang={} sebab={}", buang, clean(sebab))
 }
 
+pub(crate) fn ssrf_line(tool: &str, host: &str, sebab: &str) -> String {
+    format!(
+        "guard: ssrf tool={} host={} sebab={}",
+        clean(tool),
+        clean(host),
+        clean(sebab)
+    )
+}
+
 fn log_path() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("OOPBOT_CONFIG_DIR") {
         if !dir.is_empty() {
