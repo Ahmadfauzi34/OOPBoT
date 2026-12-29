@@ -585,18 +585,24 @@ pub(crate) fn cleanup_legacy_credential_copies(config_dir: &Path) -> std::io::Re
         config_dir.join("models.json"),
     ];
     paths.dedup();
-    for models_path in paths {
+    for (index, models_path) in paths.into_iter().enumerate() {
         if !models_path.is_file() {
             continue;
         }
-        if let Some(dest) = quarantine_corrupt_json(&models_path)? {
+        // Hanya salinan root legacy yang dikarantina di cleanup;
+        // berkas otoritatif korup ditinggal untuk ritual tulis/
+        // backup staged yang menyebutnya (sumber backup tidak
+        // disentuh backup).
+        if index > 0 {
+            if let Some(dest) = quarantine_corrupt_json(&models_path)? {
             crate::common::guard_receipt::record(format!(
                 "guard: config korup berkas=models.json karantina={}",
                 dest.file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("conflicts")
             ));
-            continue;
+                continue;
+            }
         }
         let mut models_json = read_json_file(&models_path);
         if !models_json.is_object() {
