@@ -3249,8 +3249,12 @@ fn staging_sweep_name_shapes_characterization() {
     let dead = [
         backups.join(".staging-2147483647-9"),
         backups.join(".x.tar.gz.partial-2147483647"),
-        root_dir.join(".oopbot.old-1-2147483647-3"),
+        backups.join(".oopbot.restore-1-2147483647-3"),
+        backups.join(".oopbot.old-1-2147483647-3"),
         root_dir.join(".staging-2147483647-1"),
+        root_dir.join(".x.tar.gz.partial-2147483647"),
+        root_dir.join(".oopbot.restore-1-2147483647-3"),
+        root_dir.join(".oopbot.old-1-2147483647-3"),
     ];
     for p in &dead {
         std::fs::create_dir_all(p).unwrap();
