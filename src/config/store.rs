@@ -300,6 +300,21 @@ pub(crate) fn migrate_legacy_models_keys(
     if legacy.is_empty() {
         return Ok(());
     }
+    // Bukti scan legacy ikut pindah sebagai sidik di auth sebelum
+    // strip membuang scannedApiKey; tanpa ini cleanup start
+    // memicu auto-scan ulang yang tidak perlu.
+    let scanned: Vec<(String, String)> = providers
+        .iter()
+        .filter(|(id, _)| Some(id.as_str()) != exclude)
+        .filter_map(|(id, entry)| {
+            let key = entry.get("scannedApiKey")?.as_str()?.trim();
+            if key.is_empty() || key == "no-api-key" {
+                None
+            } else {
+                Some((id.clone(), key.to_string()))
+            }
+        })
+        .collect();
     quarantine_corrupt_config(config_dir, "auth.json")?;
     let mut auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
     if !auth_json.is_object() {
@@ -326,7 +341,20 @@ pub(crate) fn migrate_legacy_models_keys(
             migrated.push(id);
         }
     }
-    if migrated.is_empty() {
+    let mut fingerprint_added = false;
+    for (id, scanned_key) in scanned {
+        let auth_key = extract_auth_credentials(&auth_json, &id).map(|(k, _)| k);
+        if auth_key.as_deref() == Some(scanned_key.as_str())
+            && auth_json[&id]["scannedKeyFingerprint"].is_null()
+        {
+            if !auth_json[&id].is_object() {
+                auth_json[&id] = json!({ "type": "api_key", "apiKey": scanned_key });
+            }
+            auth_json[&id]["scannedKeyFingerprint"] = json!(key_fingerprint(&scanned_key));
+            fingerprint_added = true;
+        }
+    }
+    if migrated.is_empty() && !fingerprint_added {
         return Ok(());
     }
     write_json_atomic(
