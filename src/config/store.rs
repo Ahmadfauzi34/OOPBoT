@@ -370,67 +370,101 @@ fn legacy_provider_key(entry: &Value) -> Option<(String, &'static str)> {
     if let Some(found) = extract_auth_credentials(&wrapper, "p") {
         return Some(found);
     }
-    // Bentuk strip-saja (formal #60): pola strip lebih luas dari
-    // pembaca auth, jadi `api_key`/`bearer`/wadah `credentials`
-    // dan sufiks eksplisit harus dimigrasi sebelum strip, bukan
-    // hilang senyap saat cleanup.
-    fn find_named(obj: &serde_json::Map<String, Value>) -> Option<String> {
-        const NAMES: &[&str] = &[
-            "apikey",
-            "bearer",
-            "secretkey",
-            "accesskeyid",
-            "awssecretaccesskey",
-            "encryptionkey",
-            "signingkey",
-            "sessionkey",
-            "passphrase",
-        ];
-        for (k, v) in obj {
-            let normalized: String = k
-                .chars()
-                .filter(|c| *c != '_' && *c != '-')
-                .flat_map(|c| c.to_lowercase())
-                .collect();
-            if NAMES.contains(&normalized.as_str()) {
-                if let Some(s) = v.as_str() {
-                    let s = s.trim();
-                    if !s.is_empty() && s != "no-api-key" {
-                        return Some(s.to_string());
-                    }
-                }
-            }
+    // Bentuk strip-saja (formal #60, diperluas re-audit delta5):
+    // migrasi menilai pola yang sama dengan strip — sufiks
+    // eksplisit (`mySecretKey`/`myPassphrase`/`accessKey`), wadah
+    // array (`credentials:[{apiKey}]`, `credentials:["k"]`) dan
+    // bersarang dalam (`credentials.deep.apiKey`) — bukan daftar
+    // nama persis yang lebih sempit, supaya kunci tidak hilang
+    // senyap saat strip. BFS terbatas kedalaman: kandidat
+    // terdangkal menang, nama apiKey/access/bearer didahulukan
+    // dalam satu lapis; sidik scan tidak pernah jadi kunci.
+    fn candidate_rank(normalized: &str) -> u8 {
+        if normalized.ends_with("apikey") {
+            0
+        } else if normalized.ends_with("accesskey")
+            || normalized.ends_with("accesskeyid")
+            || normalized == "access"
+            || normalized.ends_with("accesstoken")
+            || normalized == "bearer"
+        {
+            1
+        } else if normalized.ends_with("secretkey")
+            || normalized.ends_with("passphrase")
+            || normalized.ends_with("privatekey")
+            || normalized.ends_with("encryptionkey")
+            || normalized.ends_with("signingkey")
+            || normalized.ends_with("sessionkey")
+        {
+            2
+        } else if normalized == "scannedapikey" {
+            9
+        } else {
+            5
         }
-        None
     }
-    if let Some(obj) = entry.as_object() {
-        if let Some(key) = find_named(obj) {
-            return Some((key, "api_key"));
+    fn normalize(name: &str) -> String {
+        name.chars()
+            .filter(|c| *c != '_' && *c != '-')
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    }
+    fn usable(text: &str) -> Option<String> {
+        let text = text.trim();
+        if text.is_empty() || text == "no-api-key" {
+            None
+        } else {
+            Some(text.to_string())
         }
-        for container in ["credentials", "auth", "oauth"] {
-            if let Some(inner) = obj.get(container) {
-                if let Some(s) = inner.as_str() {
-                    let s = s.trim();
-                    if !s.is_empty() && s != "no-api-key" {
-                        return Some((s.to_string(), "api_key"));
-                    }
-                }
-                if let Some(inner_obj) = inner.as_object() {
-                    if let Some(key) = find_named(inner_obj) {
-                        return Some((key, "api_key"));
-                    }
-                    // Wadah credentials bisa bersarang satu lagi
-                    // di bawah auth/oauth.
-                    for nested in ["credentials", "auth"] {
-                        if let Some(deep) = inner_obj.get(nested).and_then(|v| v.as_object()) {
-                            if let Some(key) = find_named(deep) {
-                                return Some((key, "api_key"));
+    }
+    // (nilai, kedalaman, parent-credential-untuk-array)
+    let mut queue: Vec<(&Value, usize, bool)> = vec![(entry, 0, false)];
+    let mut head = 0;
+    while head < queue.len() {
+        let depth = queue[head].1;
+        // Semua simpul lapis ini dinilai dulu sebelum turun.
+        let mut layer: Vec<(u8, String)> = Vec::new();
+        let mut next: Vec<(&Value, usize, bool)> = Vec::new();
+        while head < queue.len() && queue[head].1 == depth {
+            let (value, _, parent_credential) = queue[head];
+            head += 1;
+            match value {
+                Value::Object(obj) => {
+                    for (k, v) in obj {
+                        let normalized = normalize(k);
+                        if normalized == "scannedkeyfingerprint" {
+                            continue;
+                        }
+                        if is_credential_field(k) {
+                            if let Some(text) = v.as_str().and_then(usable) {
+                                layer.push((candidate_rank(&normalized), text));
                             }
+                        }
+                        if depth < 16 && (v.is_object() || v.is_array()) {
+                            next.push((v, depth + 1, is_credential_field(k)));
                         }
                     }
                 }
+                Value::Array(items) => {
+                    for item in items {
+                        if parent_credential {
+                            if let Some(text) = item.as_str().and_then(usable) {
+                                layer.push((5, text));
+                            }
+                        }
+                        if depth < 16 && (item.is_object() || item.is_array()) {
+                            next.push((item, depth + 1, parent_credential));
+                        }
+                    }
+                }
+                _ => {}
             }
         }
+        if !layer.is_empty() {
+            layer.sort_by_key(|(rank, _)| *rank);
+            return Some((layer.remove(0).1, "api_key"));
+        }
+        queue.extend(next);
     }
     let scanned = entry.get("scannedApiKey")?.as_str()?.trim();
     if scanned.is_empty() || scanned == "no-api-key" {
@@ -781,7 +815,11 @@ fn with_env_mirror_synced<T>(
     provider_id: &str,
     old_key: Option<&str>,
     new_key: Option<&str>,
-    step: impl FnOnce() -> std::io::Result<T>,
+    // Err((committed, e)): committed=true berarti auth otoritatif
+    // sudah tertulis — cermin .env yang sudah sinkron TIDAK
+    // di-rollback ke kunci lama (re-audit delta5 M3: auth/cermin
+    // berpisah dan retry provider kustom tidak menyembuhkannya).
+    step: impl FnOnce() -> Result<T, (bool, std::io::Error)>,
 ) -> std::io::Result<T> {
     let snapshot = env_mirror_snapshot(config_dir);
     if let Err(e) = sync_env_mirror(config_dir, provider_id, old_key, new_key) {
@@ -790,7 +828,8 @@ fn with_env_mirror_synced<T>(
     }
     match step() {
         Ok(v) => Ok(v),
-        Err(e) => {
+        Err((true, e)) => Err(e),
+        Err((false, e)) => {
             env_mirror_restore(&snapshot);
             Err(e)
         }
@@ -873,7 +912,7 @@ fn legacy_provider_old_key(config_dir: &Path, provider_id: &str) -> Option<Strin
 /// Buang salinan kredensial satu provider dari models root+system
 /// dan auth root basi. Dipakai logout/remove/rotasi supaya kunci
 /// lama tidak bangkit dari salinan mana pun.
-fn purge_provider_copies(config_dir: &Path, provider_id: &str) -> std::io::Result<()> {
+fn purge_provider_model_copies(config_dir: &Path, provider_id: &str) -> std::io::Result<()> {
     for models_path in [
         config_dir.join("models.json"),
         config_dir.join("system/models.json"),
@@ -901,6 +940,12 @@ fn purge_provider_copies(config_dir: &Path, provider_id: &str) -> std::io::Resul
             write_json_atomic(&models_path, &models_json, Some(0o600))?;
         }
     }
+    Ok(())
+}
+
+/// Buang entri provider dari auth root basi sesudah auth
+/// system tertulis (system menang; root tidak boleh bangkit).
+fn purge_provider_root_auth(config_dir: &Path, provider_id: &str) -> std::io::Result<()> {
     let root_auth = config_dir.join("auth.json");
     let system_auth = config_dir.join("system/auth.json");
     if root_auth.is_file() && system_auth.is_file() {
@@ -961,12 +1006,19 @@ pub(crate) fn save_auth_key(
             old_key.as_deref(),
             Some(key),
             || {
+                // Purge models dulu, baru auth, terakhir auth
+                // root: gagal sebelum auth tertulis me-rollback
+                // cermin; gagal sesudahnya tidak (committed).
+                purge_provider_model_copies(config_dir, provider_id)
+                    .map_err(|e| (false, e))?;
                 write_json_atomic(
                     &machine_write_path(config_dir, "auth.json"),
                     &auth_json,
                     Some(0o600),
-                )?;
-                purge_provider_copies(config_dir, provider_id)
+                )
+                .map_err(|e| (false, e))?;
+                purge_provider_root_auth(config_dir, provider_id)
+                    .map_err(|e| (true, e))
             },
         )?;
     }
@@ -1005,12 +1057,15 @@ pub(crate) fn remove_auth_key(config_dir: &Path, provider_id: &str) -> std::io::
         obj.remove(provider_id);
     }
     with_env_mirror_synced(config_dir, provider_id, old_key.as_deref(), None, || {
+        // Urutan sama dengan save_auth_key (re-audit delta5 M3).
+        purge_provider_model_copies(config_dir, provider_id).map_err(|e| (false, e))?;
         write_json_atomic(
             &machine_write_path(config_dir, "auth.json"),
             &auth_json,
             Some(0o600),
-        )?;
-        purge_provider_copies(config_dir, provider_id)
+        )
+        .map_err(|e| (false, e))?;
+        purge_provider_root_auth(config_dir, provider_id).map_err(|e| (true, e))
     })
 }
 

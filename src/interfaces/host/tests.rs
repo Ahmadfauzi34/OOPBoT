@@ -2974,6 +2974,21 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
         "apiKey = \"toml-secret\"\n",
     )
     .unwrap();
+    // Format config non-JSON lain + txt di system/ (delta5 M2).
+    for (name, secret) in [
+        ("system/settings.properties", "properties-secret"),
+        ("system/settings.cfg", "cfg-secret"),
+        ("system/settings.xml", "xml-secret"),
+        ("system/notes.txt", "notes-txt-secret"),
+        ("settings.properties", "root-properties-secret"),
+    ] {
+        std::fs::write(
+            config_dir.join(name),
+            format!("apiKey={}\n", secret),
+        )
+        .unwrap();
+    }
+    std::fs::write(config_dir.join("system/keep.md"), "# keep\n").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(
         config_dir.join("system/auth.json"),
@@ -3028,6 +3043,11 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
         "plain-token-secret",
         "oauth-json-secret",
         "toml-secret",
+        "properties-secret",
+        "cfg-secret",
+        "xml-secret",
+        "notes-txt-secret",
+        "root-properties-secret",
     ] {
         assert!(!dump.contains(secret), "{} in {}", secret, dump);
     }
@@ -3056,10 +3076,18 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
     );
     assert_eq!(
         created["data"]["nonJsonConfigExcluded"],
-        json!(["system/settings.toml"]),
+        json!([
+            "settings.properties",
+            "system/notes.txt",
+            "system/settings.cfg",
+            "system/settings.properties",
+            "system/settings.toml",
+            "system/settings.xml"
+        ]),
         "{}",
         created
     );
+    assert!(listing.contains("system/keep.md"), "{}", listing);
     let _ = std::fs::remove_dir_all(&root_dir);
 }
 
@@ -3102,6 +3130,11 @@ fn credential_stage1_restore_purges_conflicts_links_and_preserves_legacy_only() 
     std::fs::write(
         stage.join("config/system/settings.json"),
         r#"{"webSearch":{"tavilyApiKey":"tavily-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stage.join("config/system/settings.properties"),
+        "apiKey=restore-properties-secret\n",
     )
     .unwrap();
     std::fs::write(
@@ -3148,6 +3181,7 @@ fn credential_stage1_restore_purges_conflicts_links_and_preserves_legacy_only() 
     assert!(!config_dir.join("system/hard.json").exists());
     let settings_raw = std::fs::read_to_string(config_dir.join("system/settings.json")).unwrap();
     assert!(!settings_raw.contains("tavily-secret"), "{}", settings_raw);
+    assert!(!config_dir.join("system/settings.properties").exists());
     // Legacy-only live key survived in auth.json.
     let auth = read_json_file(&config_dir.join("system/auth.json"));
     assert_eq!(

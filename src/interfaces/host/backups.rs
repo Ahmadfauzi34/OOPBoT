@@ -1271,9 +1271,12 @@ fn remove_any(path: &Path) -> Result<(), String> {
 /// Bersihkan semua JSON config staged (root + system/**):
 /// field kredensial pola-nama + URL tertanam dibuang; JSON
 /// korup/non-objek di area config dihapus dan disebut.
-/// Config non-JSON dikenal (toml/yaml/yml/ini/conf) di area
-/// mesin tidak bisa di-strip, jadi dikecualikan dan disebut
-/// terpisah — bukan disalin verbatim (formal #60).
+/// Config non-JSON tidak bisa di-strip: format config lazim
+/// (toml/yaml/yml/ini/conf/properties/cfg/xml) dikecualikan di
+/// mana pun di luar area pengguna, dan di dalam `system/`
+/// default-nya terbalik — semua non-JSON selain `.md`
+/// dikecualikan dan disebut, bukan disalin verbatim
+/// (formal #60, re-audit delta5: properties/cfg/xml/txt).
 /// Kegagalan tulis/hapus = Err, pemanggil berhenti.
 fn strip_staged_tree(
     staged_config: &Path,
@@ -1316,9 +1319,19 @@ fn strip_staged_tree(
                 if strip_staged_credentials(&path)? {
                     corrupt.push(child_rel.to_string_lossy().to_string());
                 }
-            } else if [".toml", ".yaml", ".yml", ".ini", ".conf"]
-                .iter()
-                .any(|ext| lower.ends_with(ext))
+            } else if [
+                ".toml",
+                ".yaml",
+                ".yml",
+                ".ini",
+                ".conf",
+                ".properties",
+                ".cfg",
+                ".xml",
+            ]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+                || (child_rel.starts_with("system") && !lower.ends_with(".md"))
             {
                 std::fs::remove_file(&path)
                     .map_err(|e| format!("{}: {}", path.display(), e))?;

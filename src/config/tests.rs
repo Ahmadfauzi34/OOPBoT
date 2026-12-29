@@ -581,7 +581,14 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
             "k":{"api_key":"apikey-legacy"},
             "l":{"bearer":"bearer-legacy"},
             "m":{"credentials":{"apiKey":"credentials-legacy"}},
-            "n":{"secretKey":"secretkey-legacy"}
+            "n":{"secretKey":"secretkey-legacy"},
+            "o":{"mySecretKey":"mysecret-legacy"},
+            "p":{"myPassphrase":"mypassphrase-legacy"},
+            "q":{"accessKey":"accesskey-legacy"},
+            "r":{"credentials":[{"apiKey":"credentials-array-legacy"}]},
+            "s":{"credentials":{"deep":{"apiKey":"credentials-deep-legacy"}}},
+            "t":{"credentials":["credentials-string-legacy"]},
+            "u":{"monkey":"monkey-keep","keyboard":"keyboard-keep"}
         }}"#,
     )
     .unwrap();
@@ -623,6 +630,14 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
     assert_eq!(auth["l"]["apiKey"], "bearer-legacy");
     assert_eq!(auth["m"]["apiKey"], "credentials-legacy");
     assert_eq!(auth["n"]["apiKey"], "secretkey-legacy");
+    // Sufiks/array/deep: migrasi sepola strip (re-audit delta5 M1).
+    assert_eq!(auth["o"]["apiKey"], "mysecret-legacy");
+    assert_eq!(auth["p"]["apiKey"], "mypassphrase-legacy");
+    assert_eq!(auth["q"]["apiKey"], "accesskey-legacy");
+    assert_eq!(auth["r"]["apiKey"], "credentials-array-legacy");
+    assert_eq!(auth["s"]["apiKey"], "credentials-deep-legacy");
+    assert_eq!(auth["t"]["apiKey"], "credentials-string-legacy");
+    assert!(auth["u"]["apiKey"].is_null());
     let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
     for secret in [
         "oauth-legacy",
@@ -637,9 +652,16 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
         "bearer-legacy",
         "credentials-legacy",
         "secretkey-legacy",
+        "mysecret-legacy",
+        "mypassphrase-legacy",
+        "accesskey-legacy",
+        "credentials-array-legacy",
+        "credentials-deep-legacy",
+        "credentials-string-legacy",
     ] {
         assert!(!models_raw.contains(secret), "{}", models_raw);
     }
+    assert!(models_raw.contains("monkey-keep"), "{}", models_raw);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -820,5 +842,71 @@ fn credential_stage1_root_models_cleanup_and_env_sync_failure() {
         extract_auth_credentials(&auth, "google"),
         Some(("before-secret".to_string(), "api_key"))
     );
+
+    // Purge gagal (re-audit delta5 M3): sebelum auth tertulis
+    // cermin rollback + auth utuh; sesudah auth tertulis cermin
+    // TIDAK rollback ke kunci lama. Provider kustom: retry
+    // membaca old_key dari auth, jadi cermin lama permanen bila
+    // rollback keliru. Root mengabaikan chmod: lewati sel ini.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let is_root = std::fs::read_to_string("/proc/self/status")
+            .map(|t| t.lines().any(|l| l.starts_with("Uid:\t0\t")))
+            .unwrap_or(false);
+        if !is_root {
+            let _ = std::fs::remove_dir_all(dir.join("system/.env"));
+            std::fs::write(
+                dir.join("system/auth.json"),
+                r#"{"custom":{"apiKey":"old-custom"}}"#,
+            )
+            .unwrap();
+            std::fs::write(dir.join("system/.env"), "OOPBOT_API_KEY=old-custom\n").unwrap();
+            std::fs::write(
+                dir.join("models.json"),
+                r#"{"providers":{"custom":{"apiKey":"old-custom"}}}"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let purge_fail = store::save_auth_key(&dir, "custom", "new-custom", None);
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(purge_fail.is_err());
+            let auth = read_json_file(&dir.join("system/auth.json"));
+            assert_eq!(
+                extract_auth_credentials(&auth, "custom"),
+                Some(("old-custom".to_string(), "api_key"))
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.join("system/.env")).unwrap(),
+                "OOPBOT_API_KEY=old-custom\n"
+            );
+            // Purge models lolos, auth tertulis, purge auth root
+            // gagal (dir akar readonly): error keras, tapi auth
+            // dan cermin sama-sama kunci baru.
+            std::fs::remove_file(dir.join("models.json")).unwrap();
+            std::fs::write(
+                dir.join("auth.json"),
+                r#"{"custom":{"apiKey":"old-custom"}}"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let post_commit_fail = store::save_auth_key(&dir, "custom", "new-custom", None);
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(post_commit_fail.is_err());
+            let auth = read_json_file(&dir.join("system/auth.json"));
+            assert_eq!(
+                extract_auth_credentials(&auth, "custom"),
+                Some(("new-custom".to_string(), "api_key"))
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.join("system/.env")).unwrap(),
+                "OOPBOT_API_KEY=new-custom\n"
+            );
+            // Retry menyembuhkan sisa root.
+            store::save_auth_key(&dir, "custom", "new-custom", None).unwrap();
+            let root_auth = read_json_file(&dir.join("auth.json"));
+            assert_eq!(extract_auth_credentials(&root_auth, "custom"), None);
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
