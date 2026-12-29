@@ -48,7 +48,13 @@ pub(crate) fn retry_delay_ms(attempt: usize, class: &RetryClass) -> u64 {
         .min(MAX_RETRY_DELAY_MS)
 }
 
-/// Status HTTP berdiri sendiri (3 digit, bukan bagian angka lebih panjang).
+/// Status HTTP berdiri sendiri (3 digit, bukan bagian angka lebih
+/// panjang). Angka sesudah `:`/`/`/`=`/`?`/`&` adalah port/path/query
+/// URL (`http://localhost:400/v1/...?api=401`), bukan status —
+/// membacanya sebagai
+/// status membunuh retry jaringan untuk baseUrl kustom berport
+/// 400/401/503. Status asli dari transport selalu didahului spasi
+/// (`Gemini 503 Service Unavailable: ...`).
 fn status_code(low: &str) -> Option<u16> {
     let bytes = low.as_bytes();
     let mut i = 0;
@@ -56,7 +62,9 @@ fn status_code(low: &str) -> Option<u16> {
         if bytes[i].is_ascii_digit()
             && bytes[i + 1].is_ascii_digit()
             && bytes[i + 2].is_ascii_digit()
-            && (i == 0 || !bytes[i - 1].is_ascii_digit())
+            && (i == 0
+                || (!bytes[i - 1].is_ascii_digit()
+                    && !matches!(bytes[i - 1], b':' | b'/' | b'=' | b'?' | b'&')))
             && (i + 3 == bytes.len() || !bytes[i + 3].is_ascii_digit())
         {
             if let Ok(code) = low[i..i + 3].parse::<u16>() {
@@ -119,8 +127,9 @@ pub(crate) fn classify_provider_error(err: &str) -> RetryClass {
                 retry_after_ms: parse_retry_after_ms(&low),
             }
         }
-        Some(_) => return RetryClass::NonRetryable { label: "request" },
-        None => {}
+        // Status tak dikenal bukan vonis: jatuh ke cek pesan di bawah
+        // (mis. 418 berpesan rate-limit tetap retryable).
+        Some(_) | None => {}
     }
     if low.contains("unauthorized")
         || low.contains("invalid api key")
@@ -220,6 +229,39 @@ mod tests {
             assert_eq!(retry_delay_ms(1, &c), 500);
             assert_eq!(retry_delay_ms(2, &c), 1000);
         }
+    }
+
+    #[test]
+    fn localhost_port_is_not_a_status_code() {
+        // Port baseUrl kustom bukan status HTTP: 400/401/403/503 sebagai
+        // port tidak boleh membunuh atau salah-label retry jaringan.
+        for port in [400, 401, 403, 503, 11434] {
+            let e = format!(
+                "error sending request for url (http://localhost:{port}/v1/chat/completions)"
+            );
+            let c = classify_provider_error(&e);
+            assert!(c.is_retryable(), "{e}");
+            assert_eq!(c.label(), "network", "{e}");
+        }
+        // Angka path URL juga bukan status.
+        let c = classify_provider_error(
+            "error sending request for url (http://127.0.0.1:11434/v1/503/chat)",
+        );
+        assert_eq!(c.label(), "network");
+        // Query URL bukan status: ?api=401 / ?x=503 tidak mengubah kelas.
+        for q in ["?api=401", "?x=503", "?a=1&b=403"] {
+            let e = format!(
+                "error sending request for url (http://localhost:11434/v1/chat{q})"
+            );
+            let c = classify_provider_error(&e);
+            assert_eq!(c.label(), "network", "{e}");
+        }
+        // Status asli (didahului spasi) tetap terbaca persis.
+        assert_eq!(classify_provider_error("Gemini 503 Service Unavailable").label(), "provider-transient");
+        assert!(!classify_provider_error("Gemini 401 Unauthorized").is_retryable());
+        // Status tak dikenal jatuh ke cek pesan, bukan vonis request.
+        assert!(classify_provider_error("Provider 418: rate limit exceeded").is_retryable());
+        assert!(!classify_provider_error("Provider 501 Not Implemented").is_retryable());
     }
 
     #[test]

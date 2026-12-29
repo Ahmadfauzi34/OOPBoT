@@ -10,26 +10,37 @@ use std::time::Duration;
 /// Jeda baku sesudah SIGTERM sebelum SIGKILL grup.
 pub(crate) const SIGTERM_GRACE: Duration = Duration::from_millis(500);
 
-/// Kirim sinyal ke seluruh grup proses `pgid`. `force_kill` memilih
-/// SIGKILL, selain itu SIGTERM. Mengembalikan true bila sinyal terkirim
-/// (grup masih ada).
-pub(crate) fn signal_process_group(pgid: u32, force_kill: bool) -> bool {
+/// Sinyal pertama terminasi grup: SIGTERM untuk jalur umum, SIGHUP
+/// untuk tutup terminal PTY (shell interaktif mengabaikan SIGTERM,
+/// SIGHUP adalah sinyal tutup terminal yang ia hormati).
+#[derive(Clone, Copy)]
+enum GroupSignal {
+    Term,
+    Hup,
+    Kill,
+}
+
+fn signal_process_group_with(pgid: u32, sig: GroupSignal) -> bool {
     if pgid == 0 {
         return false;
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        let sig = if force_kill {
-            libc::SIGKILL
-        } else {
-            libc::SIGTERM
+        let sig = match sig {
+            GroupSignal::Term => libc::SIGTERM,
+            GroupSignal::Hup => libc::SIGHUP,
+            GroupSignal::Kill => libc::SIGKILL,
         };
         // SAFETY: killpg dengan pgid anak yang kita spawn sendiri.
         unsafe { libc::killpg(pgid as libc::pid_t, sig) == 0 }
     }
     #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
     {
-        let sig_name = if force_kill { "KILL" } else { "TERM" };
+        let sig_name = match sig {
+            GroupSignal::Term => "TERM",
+            GroupSignal::Hup => "HUP",
+            GroupSignal::Kill => "KILL",
+        };
         std::process::Command::new("kill")
             .args(["-s", sig_name, "--", &format!("-{pgid}")])
             .stdin(std::process::Stdio::null())
@@ -41,9 +52,23 @@ pub(crate) fn signal_process_group(pgid: u32, force_kill: bool) -> bool {
     }
     #[cfg(not(unix))]
     {
-        let _ = force_kill;
+        let _ = sig;
         false
     }
+}
+
+/// Kirim sinyal ke seluruh grup proses `pgid`. `force_kill` memilih
+/// SIGKILL, selain itu SIGTERM. Mengembalikan true bila sinyal terkirim
+/// (grup masih ada).
+pub(crate) fn signal_process_group(pgid: u32, force_kill: bool) -> bool {
+    signal_process_group_with(
+        pgid,
+        if force_kill {
+            GroupSignal::Kill
+        } else {
+            GroupSignal::Term
+        },
+    )
 }
 
 /// Apakah masih ada anggota grup proses `pgid`.
@@ -109,13 +134,35 @@ pub(crate) async fn terminate_child(
     res
 }
 
-/// Versi sinkron untuk jalur std (git bounded, PTY).
+/// Versi sinkron untuk jalur std (git bounded).
 pub(crate) fn terminate_std_child(
     child: &mut std::process::Child,
     grace: Duration,
 ) -> std::io::Result<std::process::ExitStatus> {
+    terminate_std_child_with(child, grace, GroupSignal::Term)
+}
+
+/// Tutup terminal PTY: sinyal pertama SIGHUP, bukan SIGTERM. Shell
+/// interaktif mengabaikan SIGTERM, jadi grace sesudahnya tidak membeli
+/// apa-apa dan tiap tutup membayar grace penuh sebelum SIGKILL;
+/// SIGHUP adalah sinyal tutup terminal yang shell hormati, jadi grace
+/// yang sama kini benar-benar jendela cleanup dan tutup yang normal
+/// selesai jauh sebelum deadline. Sapuan SIGKILL sesudah deadline
+/// tidak berubah.
+pub(crate) fn terminate_std_child_hup(
+    child: &mut std::process::Child,
+    grace: Duration,
+) -> std::io::Result<std::process::ExitStatus> {
+    terminate_std_child_with(child, grace, GroupSignal::Hup)
+}
+
+fn terminate_std_child_with(
+    child: &mut std::process::Child,
+    grace: Duration,
+    first: GroupSignal,
+) -> std::io::Result<std::process::ExitStatus> {
     let pid = child.id();
-    signal_process_group(pid, false);
+    signal_process_group_with(pid, first);
     let deadline = std::time::Instant::now() + grace;
     loop {
         match child.try_wait()? {
@@ -289,6 +336,40 @@ mod tests {
             "cleanup cucu terpotong SIGKILL sebelum selesai"
         );
         assert!(start.elapsed() >= Duration::from_millis(250));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Shell interaktif PTY mengabaikan SIGTERM tapi hormat SIGHUP:
+    /// terminasi HUP selesai jauh sebelum grace habis, bukan membayar
+    /// grace penuh seperti jalur TERM pada proses yang sama.
+    #[test]
+    fn terminate_std_hup_exits_before_grace_when_term_ignored() {
+        use std::os::unix::process::CommandExt;
+        let dir = slow_cleanup_dir("hup");
+        let marker = dir.join("hup.done");
+        let script = format!(
+            "trap '' TERM; trap 'touch {}; exit 0' HUP; \
+             while true; do sleep 0.05; done",
+            marker.display()
+        );
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let start = std::time::Instant::now();
+        terminate_std_child_hup(&mut child, Duration::from_secs(5)).unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "HUP membayar grace: {:?}",
+            start.elapsed()
+        );
+        assert!(marker.exists(), "trap HUP tidak jalan");
         let _ = std::fs::remove_dir_all(dir);
     }
 

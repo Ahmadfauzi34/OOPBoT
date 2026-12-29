@@ -53,6 +53,21 @@ pub(crate) fn thinking_line(model: &str, diminta: &str, hasil: &str, sebab: &str
     )
 }
 
+pub(crate) fn pipe_line(tool: &str, batas_secs: u64, pid: Option<u32>) -> String {
+    // pid None (pemimpin sudah ter-reap) berarti grup TIDAK dibunuh —
+    // receipt menyatakannya, bukan mengklaim grup dihentikan.
+    let pid = match pid {
+        Some(pid) => pid.to_string(),
+        None => "none-grup-tidak-dibunuh".to_string(),
+    };
+    format!(
+        "guard: pipe tool={} batas={}s sebab=pipa-tidak-tutup pid={}",
+        clean(tool),
+        batas_secs,
+        pid
+    )
+}
+
 pub(crate) fn ssrf_line(tool: &str, host: &str, sebab: &str) -> String {
     format!(
         "guard: ssrf tool={} host={} sebab={}",
@@ -111,6 +126,10 @@ mod tests {
     fn lines_have_one_shape_and_no_raw_content() {
         assert_eq!(timeout_line("run_shell", 60), "guard: timeout tool=run_shell batas=60s");
         assert_eq!(
+            pipe_line("run_shell", 2, Some(42)),
+            "guard: pipe tool=run_shell batas=2s sebab=pipa-tidak-tutup pid=42"
+        );
+        assert_eq!(
             truncate_line("read_file", 100_000, 1_000_000),
             "guard: truncate tool=read_file 100000/1000000 byte"
         );
@@ -119,6 +138,10 @@ mod tests {
         assert_eq!(
             thinking_line("gemini-3.5-flash-lite", "off", "minimal", "clamp"),
             "guard: thinking model=gemini-3.5-flash-lite diminta=off hasil=minimal sebab=clamp"
+        );
+        assert_eq!(
+            pipe_line("run_shell", 2, None),
+            "guard: pipe tool=run_shell batas=2s sebab=pipa-tidak-tutup pid=none-grup-tidak-dibunuh"
         );
         // Nama berisi spasi/= tidak bisa menyuntikkan field kedua.
         assert_eq!(timeout_line("a b=c", 1), "guard: timeout tool=a-b-c batas=1s");

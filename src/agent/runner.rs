@@ -141,10 +141,12 @@ impl AgentHarness {
     /// Satu titik hasil tool masuk konteks (event, timeline, dan model
     /// melihat bentuk yang sama): receipt beralamat bila store
     /// terpasang; selain itu — CLI lean tanpa store, atau tulis blob
-    /// receipt gagal sehingga hasil utuh kembali — truncasi
-    /// kepala+ekor berlabel byte asli pada batas yang sama dengan cap
-    /// field terbesar yang sudah ada. `recall_get` dikecualikan:
-    /// potongannya sudah ber-cap engine dan isinya harus persis.
+    /// receipt gagal sehingga hasil utuh kembali — hasil objek
+    /// disusutkan pada field string terpanjangnya (kepala+ekor
+    /// berlabel byte asli, struktur utuh) sampai serialisasinya muat
+    /// cap konteks, wrapper teks hanya cadangan. `recall_get`
+    /// dikecualikan: potongannya sudah ber-cap engine dan isinya harus
+    /// persis.
     fn receiptify(&self, tool_name: &str, result: Value) -> Value {
         let result = match self.receipt_store() {
             Some(store) => store.maybe_receipt(&self.active_session_id(), tool_name, result),
@@ -164,7 +166,9 @@ impl AgentHarness {
                         serialized.len(),
                     ),
                 );
-                let budget = MAX_TOOL_RESULT_CONTEXT_BYTES - guard.len() - 1;
+                // Cadangan anggaran memuat baris guard + overhead field
+                // JSON-nya, supaya hasil akhir tetap di dalam cap.
+                let budget = MAX_TOOL_RESULT_CONTEXT_BYTES - guard.len() - 16;
                 let mut wrapped = truncate_tool_result_for_context(result, budget);
                 if let Some(text) = wrapped
                     .get_mut("text")
@@ -172,6 +176,19 @@ impl AgentHarness {
                     .map(str::to_string)
                 {
                     wrapped["text"] = json!(format!("{text}\n{guard}"));
+                } else if let Some(obj) = wrapped.as_object_mut() {
+                    // Bentuk terstruktur (field disusutkan, bukan
+                    // wrapper): baris guard yang sama tampil sebagai
+                    // field `guard`, bukan hanya di file log.
+                    match obj.get_mut("guard") {
+                        Some(Value::String(existing)) => {
+                            existing.push('\n');
+                            existing.push_str(&guard);
+                        }
+                        _ => {
+                            obj.insert("guard".to_string(), json!(guard));
+                        }
+                    }
                 }
                 return wrapped;
             }
