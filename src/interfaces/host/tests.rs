@@ -2684,3 +2684,83 @@ fn credential_stage1_backup_excludes_corrupt_and_token_fields() {
 
     let _ = std::fs::remove_dir_all(&root_dir);
 }
+
+#[test]
+fn credential_stage1_backup_restore_non_object_staged_is_corrupt() {
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root_dir =
+        std::env::temp_dir().join(format!("oopbot_cred_bkp_nonobj_{}_{}", epoch_ms(), seq));
+    let config_dir = root_dir.join("agent");
+    std::fs::create_dir_all(config_dir.join("system")).unwrap();
+    // Valid JSON, but not an object: a bare key inside an array /
+    // string is invisible to credential-field stripping, and the
+    // config readers treat non-object config as corrupt. It must
+    // be excluded from the backup like invalid JSON, not archived.
+    std::fs::write(config_dir.join("system/models.json"), r#"["array-secret"]"#).unwrap();
+    std::fs::write(config_dir.join("system/settings.json"), r#""string-secret""#).unwrap();
+
+    let created = handle_backup_create(&config_dir, &mut |_, _, _| {});
+    assert_eq!(created["ok"], true, "{}", created);
+    assert_eq!(
+        created["data"]["corruptConfigExcluded"],
+        json!(["system/models.json", "system/settings.json"])
+    );
+    let bkp_name = created["data"]["backup"]["name"].as_str().unwrap().to_string();
+    let archive = backups_dir(&config_dir).join(&bkp_name);
+    let listing = std::process::Command::new("tar")
+        .arg("-tzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let listing = String::from_utf8_lossy(&listing.stdout).to_string();
+    assert!(!listing.contains("models.json"), "{}", listing);
+    assert!(!listing.contains("settings.json"), "{}", listing);
+    // Source files are untouched by backup creation.
+    assert!(config_dir.join("system/models.json").exists());
+    assert!(config_dir.join("system/settings.json").exists());
+
+    // Restore of a backup whose staged models/settings are
+    // non-object JSON: skipped and named, never landed as-is.
+    let old_stage = root_dir.join("old-stage");
+    std::fs::create_dir_all(old_stage.join("config/system")).unwrap();
+    std::fs::write(
+        old_stage.join("manifest.json"),
+        r#"{"format":"oopbot-config-backup","version":1,"createdAt":"2026-01-01T00:00:00Z","oopbotVersion":"0.5.49"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/models.json"),
+        r#""restore-string-secret""#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/settings.json"),
+        r#"[{"token":"restore-array-secret"}]"#,
+    )
+    .unwrap();
+    let old_archive = backups_dir(&config_dir).join("oopbot-config-nonobject.tar.gz");
+    let tar = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&old_archive)
+        .arg("-C")
+        .arg(&old_stage)
+        .arg("manifest.json")
+        .arg("config")
+        .output()
+        .unwrap();
+    assert!(tar.status.success());
+    let restored = handle_backup_restore(
+        &config_dir,
+        &json!({ "name": "oopbot-config-nonobject.tar.gz" }),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(restored["ok"], true, "{}", restored);
+    assert_eq!(
+        restored["data"]["corruptConfigSkipped"],
+        json!(["system/models.json", "system/settings.json"])
+    );
+    assert!(!config_dir.join("system/models.json").exists());
+    assert!(!config_dir.join("system/settings.json").exists());
+
+    let _ = std::fs::remove_dir_all(&root_dir);
+}

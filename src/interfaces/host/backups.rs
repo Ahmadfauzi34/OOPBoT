@@ -738,11 +738,14 @@ pub(super) fn handle_backup_restore(
 }
 
 /// Bersihkan field kredensial duplikat dari salinan staged
-/// models/settings. Staged non-kosong yang tidak valid JSON
-/// (termasuk non-UTF-8) tidak bisa dibersihkan: berkasnya
-/// dihapus dari staged dan `true` dikembalikan supaya pemanggil
-/// menyebutnya di hasil — config korup adalah keadaan yang bisa
-/// memuat kunci, jadi tidak pernah diarsipkan/mendarat apa adanya.
+/// models/settings. Staged non-kosong yang korup — tidak valid
+/// JSON (termasuk non-UTF-8) atau JSON valid yang bukan objek
+/// (array/skalar bisa memuat kunci telanjang yang strip field
+/// tidak sentuh, dan pembaca config memperlakukannya sebagai
+/// korup) — tidak bisa dibersihkan: berkasnya dihapus dari
+/// staged dan `true` dikembalikan supaya pemanggil menyebutnya
+/// di hasil — config korup adalah keadaan yang bisa memuat
+/// kunci, jadi tidak pernah diarsipkan/mendarat apa adanya.
 fn strip_staged_credentials(path: &Path) -> bool {
     let Ok(content) = std::fs::read(path) else {
         return false;
@@ -754,6 +757,10 @@ fn strip_staged_credentials(path: &Path) -> bool {
         let _ = std::fs::remove_file(path);
         return true;
     };
+    if !value.is_object() {
+        let _ = std::fs::remove_file(path);
+        return true;
+    }
     let before = value.clone();
     crate::config::store::strip_credential_fields(&mut value);
     if value != before {
