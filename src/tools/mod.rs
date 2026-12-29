@@ -311,63 +311,81 @@ pub fn truncate_tool_result_text(s: &str, max_bytes: usize) -> String {
     truncate_head_tail_text(s, s, s.len(), max_bytes)
 }
 
-/// Field string terpanjang di dalam nilai (rekursif objek/array).
-fn longest_string_mut(value: &mut Value) -> Option<&mut String> {
+/// Kumpulkan semua field string di dalam nilai (rekursif objek/array).
+fn collect_strings_mut<'a>(value: &'a mut Value, out: &mut Vec<&'a mut String>) {
     match value {
-        Value::String(s) => Some(s),
-        Value::Array(items) => items
-            .iter_mut()
-            .filter_map(longest_string_mut)
-            .max_by_key(|s| s.len()),
-        Value::Object(map) => map
-            .values_mut()
-            .filter_map(longest_string_mut)
-            .max_by_key(|s| s.len()),
-        _ => None,
+        Value::String(s) => out.push(s),
+        Value::Array(items) => {
+            for item in items {
+                collect_strings_mut(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values_mut() {
+                collect_strings_mut(item, out);
+            }
+        }
+        _ => {}
     }
 }
 
 /// Susutkan hasil objek sampai serialisasinya muat `max_bytes` dengan
-/// memotong field string terpanjangnya saja (kepala+ekor berlabel byte
-/// asli field itu), berulang sampai muat. Struktur dan field lain
-/// utuh; `truncated: false` yang sudah ada dibalik jujur jadi `true`.
-/// Mengembalikan None bila tidak ada field string yang bisa menyerap
-/// kelebihan itu (bulk non-string / banyak field kecil) — pemanggil
-/// jatuh ke wrapper teks.
+/// memotong field string terpanjangnya (kepala+ekor berlabel byte asli
+/// field itu), sampai 16 field per iterasi supaya distribusi banyak
+/// field sedang (mis. 100 x 200 byte) tidak kehabisan fuel. Struktur
+/// dan field lain utuh; `truncated` disisipkan/dibalik jujur jadi
+/// `true` walau field-nya belum ada (panjang sisipannya ikut dihitung
+/// terhadap cap). Mengembalikan None bila tidak ada field string yang
+/// bisa menyerap kelebihan itu — pemanggil jatuh ke wrapper teks.
 fn shrink_object_fields_to_fit(result: &Value, max_bytes: usize) -> Option<Value> {
     if !result.is_object() {
         return None;
     }
     let mut shrunk = result.clone();
+    let mut changed = false;
     for _ in 0..64 {
         let serialized_len = serde_json::to_string(&shrunk).ok()?.len();
         if serialized_len <= max_bytes {
-            if let Some(flag) = shrunk.get_mut("truncated") {
-                if flag.as_bool() == Some(false) {
-                    *flag = json!(true);
-                }
+            if !changed {
+                return Some(shrunk);
             }
-            // Membalik flag tidak mengubah panjang (false->true lebih
-            // pendek), jadi hasil tetap muat.
-            return Some(shrunk);
+            // Flag jujur: sisipkan bila belum ada, balik false -> true.
+            // Sisipan menambah panjang; bila itu menembus cap, lanjut
+            // menyusutkan dengan flag sudah terpasang.
+            let flag_ok = shrunk.get("truncated").and_then(Value::as_bool) == Some(true);
+            if flag_ok {
+                return Some(shrunk);
+            }
+            if let Some(map) = shrunk.as_object_mut() {
+                map.insert("truncated".to_string(), json!(true));
+            }
+            if serde_json::to_string(&shrunk).ok()?.len() <= max_bytes {
+                return Some(shrunk);
+            }
+            continue;
         }
         let excess = serialized_len - max_bytes;
-        let longest = longest_string_mut(&mut shrunk)?;
-        // Field yang sudah seukuran label tidak bisa menyerap lagi.
-        if longest.len() <= 160 {
+        let mut fields = Vec::new();
+        collect_strings_mut(&mut shrunk, &mut fields);
+        fields.retain(|s| s.len() > 160);
+        if fields.is_empty() {
             return None;
         }
-        // Menghapus `excess` byte mentah menurunkan serialisasi
-        // setidaknya sebanyak itu (escaping hanya menambah), label
-        // truncasi di dalam anggaran field. Bila kelebihan lebih besar
-        // dari field ini, field jadi stub berlabel dan putaran
-        // berikutnya menyusutkan field terpanjang berikutnya.
-        let target = longest
-            .len()
-            .saturating_sub(excess + 128)
-            .max(160)
-            .min(longest.len() - 1);
-        *longest = truncate_tool_result_text(&longest.clone(), target);
+        fields.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        fields.truncate(16);
+        let per_field = excess / fields.len() + 128;
+        for field in fields {
+            // Menghapus `per_field` byte mentah menurunkan serialisasi
+            // setidaknya sebanyak itu (escaping hanya menambah), label
+            // truncasi di dalam anggaran field.
+            let target = field
+                .len()
+                .saturating_sub(per_field)
+                .max(160)
+                .min(field.len() - 1);
+            *field = truncate_tool_result_text(&field.clone(), target);
+        }
+        changed = true;
     }
     None
 }

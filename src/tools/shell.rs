@@ -348,8 +348,14 @@ impl Tool for RunShell {
                     if let Some(p) = pid {
                         crate::common::process_group::signal_process_group(p, true);
                     }
+                    // Satu deadline drain bersama untuk semua reader
+                    // (task reader berjalan paralel), bukan 200ms
+                    // sekuensial per reader: batas join persis
+                    // grace + 200ms berapa pun reader tertunda.
+                    let drain_deadline =
+                        tokio::time::Instant::now() + Duration::from_millis(200);
                     for mut r in pending {
-                        if tokio::time::timeout(Duration::from_millis(200), &mut r)
+                        if tokio::time::timeout_at(drain_deadline, &mut r)
                             .await
                             .is_err()
                         {
@@ -364,6 +370,7 @@ impl Tool for RunShell {
                         crate::common::guard_receipt::pipe_line(
                             "run_shell",
                             PIPE_JOIN_GRACE.as_secs(),
+                            pid,
                         ),
                     );
                     if !stderr.is_empty() && !stderr.ends_with('\n') {

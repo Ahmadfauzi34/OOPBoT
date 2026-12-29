@@ -49,8 +49,9 @@ pub(crate) fn retry_delay_ms(attempt: usize, class: &RetryClass) -> u64 {
 }
 
 /// Status HTTP berdiri sendiri (3 digit, bukan bagian angka lebih
-/// panjang). Angka sesudah `:`/`/` adalah port/path URL
-/// (`http://localhost:400/v1/...`), bukan status — membacanya sebagai
+/// panjang). Angka sesudah `:`/`/`/`=`/`?`/`&` adalah port/path/query
+/// URL (`http://localhost:400/v1/...?api=401`), bukan status —
+/// membacanya sebagai
 /// status membunuh retry jaringan untuk baseUrl kustom berport
 /// 400/401/503. Status asli dari transport selalu didahului spasi
 /// (`Gemini 503 Service Unavailable: ...`).
@@ -63,8 +64,7 @@ fn status_code(low: &str) -> Option<u16> {
             && bytes[i + 2].is_ascii_digit()
             && (i == 0
                 || (!bytes[i - 1].is_ascii_digit()
-                    && bytes[i - 1] != b':'
-                    && bytes[i - 1] != b'/'))
+                    && !matches!(bytes[i - 1], b':' | b'/' | b'=' | b'?' | b'&')))
             && (i + 3 == bytes.len() || !bytes[i + 3].is_ascii_digit())
         {
             if let Ok(code) = low[i..i + 3].parse::<u16>() {
@@ -248,6 +248,14 @@ mod tests {
             "error sending request for url (http://127.0.0.1:11434/v1/503/chat)",
         );
         assert_eq!(c.label(), "network");
+        // Query URL bukan status: ?api=401 / ?x=503 tidak mengubah kelas.
+        for q in ["?api=401", "?x=503", "?a=1&b=403"] {
+            let e = format!(
+                "error sending request for url (http://localhost:11434/v1/chat{q})"
+            );
+            let c = classify_provider_error(&e);
+            assert_eq!(c.label(), "network", "{e}");
+        }
         // Status asli (didahului spasi) tetap terbaca persis.
         assert_eq!(classify_provider_error("Gemini 503 Service Unavailable").label(), "provider-transient");
         assert!(!classify_provider_error("Gemini 401 Unauthorized").is_retryable());
