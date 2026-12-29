@@ -51,11 +51,11 @@ fn process_alive(pid: u32) -> bool {
     }
 }
 
-pub(super) fn sweep_stale_backup_staging(config_dir: &Path) {
+pub(in crate::interfaces::host) fn sweep_stale_backup_staging(config_dir: &Path) {
     sweep_stale_backup_staging_older_than(config_dir, std::time::Duration::from_secs(3600));
 }
 
-pub(super) fn sweep_stale_backup_staging_older_than(
+pub(in crate::interfaces::host) fn sweep_stale_backup_staging_older_than(
     config_dir: &Path,
     max_age: std::time::Duration,
 ) {
