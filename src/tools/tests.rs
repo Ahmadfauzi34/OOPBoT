@@ -106,18 +106,18 @@ fn whole_field_under_its_cap_is_not_wrapped_by_escaping_overhead() {
 #[test]
 fn shrink_inserts_truncated_flag_and_handles_many_medium_fields() {
     // Formal #58: objek tanpa `truncated` yang disusutkan mendapat
-    // flag jujur; 100 field x 200 byte tidak kehabisan fuel.
+    // flag jujur; 200 field x 1000 byte tidak kehabisan fuel.
     let mut map = serde_json::Map::new();
-    for i in 0..100 {
-        map.insert(format!("f{i}"), json!("y".repeat(200)));
+    for i in 0..200 {
+        map.insert(format!("f{i}"), json!("y".repeat(1_000)));
     }
     let result = Value::Object(map);
-    let out = truncate_tool_result_for_context(result, 10_000);
+    let out = truncate_tool_result_for_context(result, 100_000);
     assert_eq!(out["truncated"], json!(true), "flag harus disisipkan: {out:.120}");
     assert!(out.get("text").is_none(), "tidak boleh jadi wrapper");
-    assert!(out.get("f0").is_some() && out.get("f99").is_some(), "struktur utuh");
+    assert!(out.get("f0").is_some() && out.get("f199").is_some(), "struktur utuh");
     assert!(
-        serde_json::to_string(&out).unwrap().len() <= 10_000,
+        serde_json::to_string(&out).unwrap().len() <= 100_000,
         "hasil akhir melewati cap konteks"
     );
 }
