@@ -491,6 +491,11 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
         "brave-secret",
         "serper-secret",
         "query-secret",
+        "frag-secret",
+        "plural-secret",
+        "passwd-secret",
+        "pwd-secret",
+        "cookie-secret",
         "user:pass",
     ] {
         assert!(!raw.contains(secret), "{} in {}", secret, raw);
@@ -517,13 +522,15 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
             "a":{"auth":{"access":"oauth-legacy"}},
             "b":{"token":"token-legacy"},
             "c":{"scannedApiKey":"scanned-only"},
-            "d":{"apiKey":"must-not-overwrite"}
+            "d":{"apiKey":"must-not-overwrite"},
+            "e":{"apiKey":"type-only-legacy"},
+            "f":{"apiKey":"note-only-legacy"}
         }}"#,
     )
     .unwrap();
     std::fs::write(
         dir.join("system/auth.json"),
-        r#"{"d":{"type":"oauth","refreshToken":"refresh-only"}}"#,
+        r#"{"d":{"type":"oauth","refreshToken":"refresh-only"},"e":{"type":"api_key"},"f":{"note":"hi"}}"#,
     )
     .unwrap();
     store::cleanup_legacy_credential_copies(&dir).unwrap();
@@ -543,6 +550,9 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
     // OAuth refresh-only entry is never overwritten by migration.
     assert_eq!(auth["d"]["refreshToken"], "refresh-only");
     assert!(auth["d"]["apiKey"].is_null());
+    // Entri type-only/note-only tanpa kredensial tidak menghalangi migrasi.
+    assert_eq!(auth["e"]["apiKey"], "type-only-legacy");
+    assert_eq!(auth["f"]["apiKey"], "note-only-legacy");
     let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
     for secret in [
         "oauth-legacy",
@@ -664,5 +674,18 @@ fn credential_stage1_logout_purges_legacy_and_env_mirror() {
     assert!(!std::fs::read_to_string(dir.join("system/.env"))
         .unwrap()
         .contains("rotated"));
+    // Purge atas models korup: karantina, bukan ditimpa {}.
+    std::fs::write(dir.join("models.json"), "{corrupt-other-key").unwrap();
+    store::save_auth_key(&dir, "google", "again", None).unwrap();
+    assert!(!dir.join("models.json").exists());
+    let conflicts: Vec<_> = std::fs::read_dir(dir.join("conflicts"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(conflicts[0].path()).unwrap(),
+        "{corrupt-other-key"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

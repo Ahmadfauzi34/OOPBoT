@@ -43,6 +43,11 @@ fn is_credential_file_name(name: &str) -> bool {
         )
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
+        // Varian lazim: .env.local/.env.production, secret*.json,
+        // salinan .bak config (bukan .json, tak ter-strip).
+        || lower.starts_with(".env.")
+        || lower.starts_with("secret")
+        || lower.ends_with(".bak")
 }
 
 pub(super) fn backups_dir(config_dir: &Path) -> PathBuf {

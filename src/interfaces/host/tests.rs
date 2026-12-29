@@ -2929,6 +2929,17 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
         r#"{"google":{"apiKey":"active-secret"}}"#,
     )
     .unwrap();
+    std::fs::write(config_dir.join(".env.local"), "KEY=env-local-secret\n").unwrap();
+    std::fs::write(
+        config_dir.join("secret.json"),
+        r#"{"k":"secret-file-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/models.json.bak"),
+        r#"{"apiKey":"bak-secret"}"#,
+    )
+    .unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(
         config_dir.join("system/auth.json"),
@@ -2970,9 +2981,15 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
         "query-secret",
         "user:pass",
         "active-secret",
+        "env-local-secret",
+        "secret-file-secret",
+        "bak-secret",
     ] {
         assert!(!dump.contains(secret), "{} in {}", secret, dump);
     }
+    assert!(!listing.contains(".env.local"), "{}", listing);
+    assert!(!listing.contains("secret.json"), "{}", listing);
+    assert!(!listing.contains("models.json.bak"), "{}", listing);
     let _ = std::fs::remove_dir_all(&root_dir);
 }
 

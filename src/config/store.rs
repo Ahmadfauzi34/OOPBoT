@@ -56,11 +56,31 @@ fn is_credential_field(name: &str) -> bool {
         || n.ends_with("credential")
         || n.ends_with("credentials")
         || n.ends_with("privatekey")
+        // Bentuk jamak + nama lazim lain: apiKeys/tokens/secrets,
+        // passwd/pwd, cookie/session (termasuk sessionCookie).
+        || n.ends_with("apikeys")
+        || n.ends_with("tokens")
+        || n.ends_with("secrets")
+        || n.ends_with("passwords")
+        || n.ends_with("privatekeys")
+        || matches!(n.as_str(), "passwd" | "pwd" | "cookie" | "session")
+        || n.ends_with("passwd")
+        || n.ends_with("cookie")
 }
 
 /// URL config bisa membawa kredensial tertanam
 /// (`https://user:pass@host/?api_key=…`): buang userinfo dan
 /// parameter query sensitif, sisanya dipertahankan.
+fn sanitize_param_pairs(raw: &str) -> String {
+    raw.split('&')
+        .filter(|pair| {
+            let key = pair.split('=').next().unwrap_or("");
+            !is_credential_field(key)
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
 fn sanitize_url_string(raw: &str) -> String {
     let Some(scheme_end) = raw.find("://") else {
         return raw.to_string();
@@ -78,25 +98,34 @@ fn sanitize_url_string(raw: &str) -> String {
                 Some((q, f)) => (q, Some(f)),
                 None => (query, None),
             };
-            let kept: Vec<&str> = query
-                .split('&')
-                .filter(|pair| {
-                    let key = pair.split('=').next().unwrap_or("");
-                    !is_credential_field(key)
-                })
-                .collect();
+            let kept = sanitize_param_pairs(query);
             let mut out = path.to_string();
             if !kept.is_empty() {
                 out.push('?');
-                out.push_str(&kept.join("&"));
+                out.push_str(&kept);
             }
             if let Some(f) = fragment {
-                out.push('#');
-                out.push_str(f);
+                // Fragment bisa membawa token OAuth
+                // (#access_token=…): nilai sama seperti query.
+                let kept_frag = sanitize_param_pairs(f);
+                if !kept_frag.is_empty() {
+                    out.push('#');
+                    out.push_str(&kept_frag);
+                }
             }
             out
         }
-        None => tail.to_string(),
+        None => match tail.split_once('#') {
+            Some((path, fragment)) => {
+                let kept_frag = sanitize_param_pairs(fragment);
+                if kept_frag.is_empty() {
+                    path.to_string()
+                } else {
+                    format!("{}#{}", path, kept_frag)
+                }
+            }
+            None => tail.to_string(),
+        },
     };
     format!("{}{}{}", scheme, authority, tail)
 }
@@ -323,10 +352,23 @@ pub(crate) fn migrate_legacy_models_keys(
     let mut migrated: Vec<String> = Vec::new();
     for (id, key, kind) in legacy {
         let existing = auth_json.get(&id).cloned();
+        // Hanya entri berkredensial/refresh nyata yang menghalangi
+        // migrasi: entri type-only/note-only tanpa kunci tidak boleh
+        // membuat kunci legacy hilang saat strip.
         let has_entry = existing.as_ref().is_some_and(|e| {
             e.as_str().is_some_and(|s| !s.trim().is_empty())
-                || e.as_object()
-                    .is_some_and(|o| o.keys().any(|k| k != "scannedKeyFingerprint"))
+                || e.as_object().is_some_and(|o| {
+                    o.iter().any(|(k, v)| {
+                        k != "scannedKeyFingerprint"
+                            && is_credential_field(k)
+                            && match v {
+                                Value::String(s) => !s.trim().is_empty(),
+                                Value::Array(a) => !a.is_empty(),
+                                Value::Object(inner) => !inner.is_empty(),
+                                _ => false,
+                            }
+                    })
+                })
         });
         if !has_entry {
             let mut entry = existing
@@ -602,6 +644,17 @@ fn purge_provider_copies(config_dir: &Path, provider_id: &str) -> std::io::Resul
         if !models_path.is_file() {
             continue;
         }
+        // Models korup wajib karantina dulu, bukan dibaca {}
+        // lalu ditimpa (kunci provider lain hilang senyap).
+        if let Some(dest) = quarantine_corrupt_json(&models_path)? {
+            crate::common::guard_receipt::record(format!(
+                "guard: config korup berkas=models.json karantina={}",
+                dest.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("conflicts")
+            ));
+            continue;
+        }
         let mut models_json = read_json_file(&models_path);
         let before = models_json.clone();
         if let Some(entry) = models_json["providers"].get_mut(provider_id) {
@@ -614,11 +667,20 @@ fn purge_provider_copies(config_dir: &Path, provider_id: &str) -> std::io::Resul
     let root_auth = config_dir.join("auth.json");
     let system_auth = config_dir.join("system/auth.json");
     if root_auth.is_file() && system_auth.is_file() {
+        if let Some(dest) = quarantine_corrupt_json(&root_auth)? {
+            crate::common::guard_receipt::record(format!(
+                "guard: config korup berkas=auth.json karantina={}",
+                dest.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("conflicts")
+            ));
+        } else {
         let mut root_json = read_json_file(&root_auth);
         if let Some(obj) = root_json.as_object_mut() {
             if obj.remove(provider_id).is_some() {
                 write_json_atomic(&root_auth, &root_json, Some(0o600))?;
             }
+        }
         }
     }
     Ok(())
