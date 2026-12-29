@@ -2589,3 +2589,98 @@ fn credential_stage1_backup_without_keys_and_old_backup_restore_skips_keys() {
 
     let _ = std::fs::remove_dir_all(&root_dir);
 }
+
+#[test]
+fn credential_stage1_backup_excludes_corrupt_and_token_fields() {
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root_dir =
+        std::env::temp_dir().join(format!("oopbot_cred_bkp_corrupt_{}_{}", epoch_ms(), seq));
+    let config_dir = root_dir.join("agent");
+    std::fs::create_dir_all(config_dir.join("system")).unwrap();
+    // Corrupt models carrying a key + settings with token-named fields.
+    std::fs::write(
+        config_dir.join("system/models.json"),
+        r#"{"providers":{"google":{"apiKey":"corrupt-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/settings.json"),
+        r#"{"defaultProvider":"google","token":"token-secret","nested":{"accessToken":"access-secret"}}"#,
+    )
+    .unwrap();
+
+    let created = handle_backup_create(&config_dir, &mut |_, _, _| {});
+    assert_eq!(created["ok"], true, "{}", created);
+    assert_eq!(
+        created["data"]["corruptConfigExcluded"],
+        json!(["system/models.json"])
+    );
+    let bkp_name = created["data"]["backup"]["name"].as_str().unwrap().to_string();
+    let archive = backups_dir(&config_dir).join(&bkp_name);
+    let listing = std::process::Command::new("tar")
+        .arg("-tzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let listing = String::from_utf8_lossy(&listing.stdout).to_string();
+    assert!(!listing.contains("models.json"), "{}", listing);
+    let settings_out = std::process::Command::new("tar")
+        .arg("-xOzf")
+        .arg(&archive)
+        .arg("config/system/settings.json")
+        .output()
+        .unwrap();
+    let settings_text = String::from_utf8_lossy(&settings_out.stdout).to_string();
+    assert!(!settings_text.contains("token-secret"), "{}", settings_text);
+    assert!(!settings_text.contains("access-secret"), "{}", settings_text);
+    assert!(settings_text.contains("google"), "{}", settings_text);
+    // Source corrupt file is untouched by backup creation.
+    assert!(config_dir.join("system/models.json").exists());
+
+    // Restore of a backup whose staged models is corrupt: skipped
+    // and named, never landed as-is.
+    let old_stage = root_dir.join("old-stage");
+    std::fs::create_dir_all(old_stage.join("config/system")).unwrap();
+    std::fs::write(
+        old_stage.join("manifest.json"),
+        r#"{"format":"oopbot-config-backup","version":1,"createdAt":"2026-01-01T00:00:00Z","oopbotVersion":"0.5.49"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/models.json"),
+        r#"{"providers":{"google":{"apiKey":"restore-corrupt-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/settings.json"),
+        r#"{"defaultProvider":"openrouter","token":"restore-token-secret"}"#,
+    )
+    .unwrap();
+    let old_archive = backups_dir(&config_dir).join("oopbot-config-corrupt.tar.gz");
+    let tar = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&old_archive)
+        .arg("-C")
+        .arg(&old_stage)
+        .arg("manifest.json")
+        .arg("config")
+        .output()
+        .unwrap();
+    assert!(tar.status.success());
+    let restored = handle_backup_restore(
+        &config_dir,
+        &json!({ "name": "oopbot-config-corrupt.tar.gz" }),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(restored["ok"], true, "{}", restored);
+    assert_eq!(
+        restored["data"]["corruptConfigSkipped"],
+        json!(["system/models.json"])
+    );
+    assert!(!config_dir.join("system/models.json").exists());
+    let settings_raw = std::fs::read_to_string(config_dir.join("system/settings.json")).unwrap();
+    assert!(!settings_raw.contains("restore-token-secret"), "{}", settings_raw);
+    assert!(settings_raw.contains("openrouter"), "{}", settings_raw);
+
+    let _ = std::fs::remove_dir_all(&root_dir);
+}

@@ -16,15 +16,34 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Buang field kredensial duplikat (`apiKey`/`scannedApiKey`) secara
-/// rekursif. auth.json (0o600) satu-satunya sumber kunci provider;
-/// models.json tidak lagi menyimpan salinannya. Pengecualian:
-/// penanda keyless `no-api-key` bukan kredensial dan dipertahankan.
+/// Nama field yang pembaca auth sendiri kenali sebagai kredensial
+/// (lihat `extract_auth_credentials`) plus nama rahasia umum. Daftar
+/// ini batas strip-nya: field bernama di luar daftar tidak dinilai.
+const CREDENTIAL_FIELD_NAMES: &[&str] = &[
+    "apiKey",
+    "scannedApiKey",
+    "token",
+    "accessToken",
+    "access_token",
+    "access",
+    "key",
+    "refreshToken",
+    "refresh_token",
+    "secret",
+    "clientSecret",
+    "password",
+    "authorization",
+];
+
+/// Buang field kredensial duplikat secara rekursif. auth.json
+/// (0o600) satu-satunya sumber kunci provider; models/settings
+/// tidak lagi menyimpan salinannya. Pengecualian: penanda keyless
+/// `no-api-key` bukan kredensial dan dipertahankan.
 pub(crate) fn strip_credential_fields(value: &mut Value) {
     match value {
         Value::Object(obj) => {
             obj.retain(|k, v| {
-                !((k == "apiKey" || k == "scannedApiKey")
+                !(CREDENTIAL_FIELD_NAMES.contains(&k.as_str())
                     && v.as_str() != Some("no-api-key"))
             });
             for v in obj.values_mut() {
@@ -70,6 +89,67 @@ pub(crate) fn quarantine_corrupt_config(config_dir: &Path, name: &str) {
             ));
         }
     }
+}
+
+/// Migrasi kunci legacy yang hanya ada di `providers.<id>.apiKey`
+/// models.json ke auth.json (0o600) sebelum strip membuangnya —
+/// tulis models tak terkait tidak boleh menghapus kredensial yang
+/// sedang dipakai (fallback baca mengandalkannya) tanpa jejak.
+/// Provider yang auth-nya sudah berisi tidak disentuh (auth menang);
+/// `exclude` adalah provider yang entrinya sengaja diganti/dihapus
+/// pemanggil (save/remove/local-sync), kuncinya tidak dihidupkan
+/// lagi. Receipt guard per migrasi, tanpa nilai kunci. Gagal tulis
+/// auth = Err, pemanggil wajib berhenti sebelum strip/tulis models.
+pub(crate) fn migrate_legacy_models_keys(
+    config_dir: &Path,
+    models_json: &Value,
+    exclude: Option<&str>,
+) -> std::io::Result<()> {
+    let Some(providers) = models_json.get("providers").and_then(|p| p.as_object()) else {
+        return Ok(());
+    };
+    let legacy: Vec<(String, String)> = providers
+        .iter()
+        .filter(|(id, _)| Some(id.as_str()) != exclude)
+        .filter_map(|(id, entry)| {
+            let key = entry.get("apiKey")?.as_str()?.trim();
+            if key.is_empty() || key == "no-api-key" {
+                None
+            } else {
+                Some((id.clone(), key.to_string()))
+            }
+        })
+        .collect();
+    if legacy.is_empty() {
+        return Ok(());
+    }
+    quarantine_corrupt_config(config_dir, "auth.json");
+    let mut auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
+    if !auth_json.is_object() {
+        auth_json = json!({});
+    }
+    let mut migrated: Vec<String> = Vec::new();
+    for (id, key) in legacy {
+        if extract_auth_credentials(&auth_json, &id).is_none() {
+            auth_json[&id] = json!({ "type": "api_key", "apiKey": key });
+            migrated.push(id);
+        }
+    }
+    if migrated.is_empty() {
+        return Ok(());
+    }
+    write_json_atomic(
+        &machine_write_path(config_dir, "auth.json"),
+        &auth_json,
+        Some(0o600),
+    )?;
+    for id in migrated {
+        crate::common::guard_receipt::record(format!(
+            "guard: kredensial legacy provider={} migrasi=models->auth",
+            id
+        ));
+    }
+    Ok(())
 }
 
 /// Ekstrak kredensial (`(token, "oauth" | "api_key")`) dari `auth.json` untuk provider tertentu.
@@ -198,8 +278,9 @@ pub(crate) fn save_auth_key(
             models_json["providers"][provider_id] = json!({});
         }
         models_json["providers"][provider_id]["baseUrl"] = json!(url);
-        // Kunci hanya di auth.json; salinan legacy di models.json
-        // dibersihkan pada tulis ini juga.
+        // Kunci hanya di auth.json; salinan legacy provider lain
+        // dimigrasi dulu, baru dibersihkan pada tulis ini juga.
+        migrate_legacy_models_keys(config_dir, &models_json, Some(provider_id))?;
         strip_credential_fields(&mut models_json);
         write_json_atomic(&models_path, &models_json, Some(0o600))?;
     }
@@ -274,6 +355,7 @@ pub(crate) fn save_scanned_models(
         models_json["providers"][provider_id]["scannedKeyFingerprint"] =
             json!(key_fingerprint(api_key));
     }
+    migrate_legacy_models_keys(config_dir, &models_json, None)?;
     strip_credential_fields(&mut models_json);
     write_json_atomic(&models_path, &models_json, Some(0o600))
 }
@@ -309,6 +391,7 @@ pub(crate) fn save_model_override(
     for (k, v) in patch_obj {
         models_json["providers"][provider_id]["modelOverrides"][model_id][k] = v.clone();
     }
+    migrate_legacy_models_keys(config_dir, &models_json, None)?;
     strip_credential_fields(&mut models_json);
     write_json_atomic(&models_path, &models_json, Some(0o600))
 }

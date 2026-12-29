@@ -420,14 +420,19 @@ pub(super) fn handle_backup_create(
 
     // Salinan staged models/settings dibersihkan field kredensial
     // duplikatnya sebelum diarsipkan (kunci hanya di auth.json,
-    // yang sudah dikecualikan di atas).
+    // yang sudah dikecualikan di atas). Staged korup tidak bisa
+    // dibersihkan — dikecualikan dari arsip dan disebut di hasil,
+    // bukan diarsipkan apa adanya membawa kunci yang mungkin ada.
+    let mut corrupt_config_excluded: Vec<String> = Vec::new();
     for rel in [
         "config/models.json",
         "config/settings.json",
         "config/system/models.json",
         "config/system/settings.json",
     ] {
-        strip_staged_credentials(&staging.join(rel));
+        if strip_staged_credentials(&staging.join(rel)) {
+            corrupt_config_excluded.push(rel.trim_start_matches("config/").to_string());
+        }
     }
 
     let tar_out = std::process::Command::new("tar")
@@ -487,7 +492,7 @@ pub(super) fn handle_backup_create(
     json!({
         "type": "oopbot_result",
         "ok": true,
-        "data": { "backup": info }
+        "data": { "backup": info, "corruptConfigExcluded": corrupt_config_excluded }
     })
 }
 
@@ -627,13 +632,16 @@ pub(super) fn handle_backup_restore(
             credentials_skipped.push(rel.to_string());
         }
     }
+    let mut corrupt_config_skipped: Vec<String> = Vec::new();
     for rel in [
         "models.json",
         "settings.json",
         "system/models.json",
         "system/settings.json",
     ] {
-        strip_staged_credentials(&staged_config.join(rel));
+        if strip_staged_credentials(&staged_config.join(rel)) {
+            corrupt_config_skipped.push(rel.to_string());
+        }
     }
     progress_cb("Restoring configuration", "backup_progress_restored", entries.len().saturating_sub(1));
 
@@ -722,25 +730,36 @@ pub(super) fn handle_backup_restore(
     json!({
         "type": "oopbot_result",
         "ok": true,
-        "data": { "credentialsSkipped": credentials_skipped }
+        "data": {
+            "credentialsSkipped": credentials_skipped,
+            "corruptConfigSkipped": corrupt_config_skipped
+        }
     })
 }
 
 /// Bersihkan field kredensial duplikat dari salinan staged
-/// models/settings (JSON tidak valid dibiarkan apa adanya —
-/// restore/create tidak mengarang isi baru).
-fn strip_staged_credentials(path: &Path) {
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return;
+/// models/settings. Staged non-kosong yang tidak valid JSON
+/// (termasuk non-UTF-8) tidak bisa dibersihkan: berkasnya
+/// dihapus dari staged dan `true` dikembalikan supaya pemanggil
+/// menyebutnya di hasil — config korup adalah keadaan yang bisa
+/// memuat kunci, jadi tidak pernah diarsipkan/mendarat apa adanya.
+fn strip_staged_credentials(path: &Path) -> bool {
+    let Ok(content) = std::fs::read(path) else {
+        return false;
     };
-    let Ok(mut value) = serde_json::from_str::<Value>(&content) else {
-        return;
+    if content.iter().all(|b| b.is_ascii_whitespace()) {
+        return false;
+    }
+    let Ok(mut value) = serde_json::from_slice::<Value>(&content) else {
+        let _ = std::fs::remove_file(path);
+        return true;
     };
     let before = value.clone();
     crate::config::store::strip_credential_fields(&mut value);
     if value != before {
         let _ = crate::common::fs::write_json_atomic(path, &value, Some(0o600));
     }
+    false
 }
 
 /// Put stashed never-replaced `system/` entries back after a restore

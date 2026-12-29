@@ -395,3 +395,61 @@ fn credential_stage1_single_source_0600_and_corrupt_quarantine() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn credential_stage1_legacy_only_key_migrates_and_non_utf8_quarantined() {
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_legacy_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    // Legacy-only key: only in models.json, auth.json absent.
+    std::fs::write(
+        dir.join("system/models.json"),
+        r#"{"providers":{"custom":{"baseUrl":"https://example.test","apiKey":"legacy-only-secret"},"google":{"apiKey":"stale-legacy"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"google":{"type":"api_key","apiKey":"auth-wins"}}"#,
+    )
+    .unwrap();
+
+    // Unrelated models write must migrate, not delete, the legacy key.
+    store::save_model_override(&dir, "other", "m1", &json!({ "contextWindow": 1 })).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "custom"),
+        Some(("legacy-only-secret".to_string(), "api_key"))
+    );
+    // Existing auth entry wins over the stale legacy copy.
+    assert_eq!(
+        extract_auth_credentials(&auth, "google"),
+        Some(("auth-wins".to_string(), "api_key"))
+    );
+    let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
+    assert!(!models_raw.contains("legacy-only-secret"), "{}", models_raw);
+    assert!(!models_raw.contains("stale-legacy"), "{}", models_raw);
+
+    // Non-UTF-8 corrupt auth is quarantined byte-identical.
+    std::fs::write(dir.join("system/auth.json"), [0xff, 0xfe, b'{']).unwrap();
+    store::save_auth_key(&dir, "google", "fresh", None).unwrap();
+    let conflicts: Vec<_> = std::fs::read_dir(dir.join("system/conflicts"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(std::fs::read(conflicts[0].path()).unwrap(), vec![0xff, 0xfe, b'{']);
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "google"),
+        Some(("fresh".to_string(), "api_key"))
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

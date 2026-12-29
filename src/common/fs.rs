@@ -24,17 +24,18 @@ pub(crate) fn read_json_file(path: &Path) -> Value {
 /// diam oleh pembaca yang mengembalikan `{}`. Berkas absen/kosong/
 /// sah tidak disentuh. Mengembalikan path karantina bila dipindah.
 pub(crate) fn quarantine_corrupt_json(path: &Path) -> Option<std::path::PathBuf> {
-    let content = std::fs::read_to_string(path).ok()?;
-    if content.trim().is_empty() {
+    // Baca byte, bukan teks: berkas korup non-UTF-8 tetap korup dan
+    // wajib karantina byte-identik, bukan lolos karena gagal decode.
+    let content = std::fs::read(path).ok()?;
+    if content.iter().all(|b| b.is_ascii_whitespace()) {
         return None;
     }
-    if let Ok(val) = serde_json::from_str::<Value>(&content) {
+    if let Ok(val) = serde_json::from_slice::<Value>(&content) {
         if val.is_object() {
             return None;
         }
     }
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty())?;
-    let name = path.file_name()?.to_str()?;
     let conflicts = parent.join("conflicts");
     std::fs::create_dir_all(&conflicts).ok()?;
     let stamp = std::time::SystemTime::now()
@@ -42,7 +43,9 @@ pub(crate) fn quarantine_corrupt_json(path: &Path) -> Option<std::path::PathBuf>
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let seq = ATOMIC_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dest = conflicts.join(format!("{}.corrupt-{}-{}-{}", name, stamp, std::process::id(), seq));
+    let mut dest_name = path.file_name()?.to_os_string();
+    dest_name.push(format!(".corrupt-{}-{}-{}", stamp, std::process::id(), seq));
+    let dest = conflicts.join(dest_name);
     std::fs::rename(path, &dest).ok()?;
     #[cfg(unix)]
     {

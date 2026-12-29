@@ -317,6 +317,10 @@ pub(super) fn handle_provider_save(config_dir: &Path, params: &Value) -> Value {
             entry["apiKey"] = json!("no-api-key");
         }
         models_json["providers"][id] = entry;
+        if let Err(e) = config_store::migrate_legacy_models_keys(config_dir, &models_json, Some(id))
+        {
+            return io_error_result("migrate legacy credentials", e);
+        }
         config_store::strip_credential_fields(&mut models_json);
         config_store::quarantine_corrupt_config(config_dir, "models.json");
         if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
@@ -343,6 +347,11 @@ pub(super) fn handle_provider_remove(config_dir: &Path, params: &Value) -> Value
         let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
         if let Some(providers) = models_json.get_mut("providers").and_then(|p| p.as_object_mut()) {
             providers.remove(id);
+            if let Err(e) =
+                config_store::migrate_legacy_models_keys(config_dir, &models_json, Some(id))
+            {
+                return io_error_result("migrate legacy credentials", e);
+            }
             config_store::strip_credential_fields(&mut models_json);
             config_store::quarantine_corrupt_config(config_dir, "models.json");
             if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
@@ -398,6 +407,9 @@ pub(super) fn handle_subscription_save(config_dir: &Path, params: &Value) -> Val
         }
         if let Some(models) = params.get("models") {
             models_json["providers"][provider_id]["models"] = models.clone();
+        }
+        if let Err(e) = config_store::migrate_legacy_models_keys(config_dir, &models_json, None) {
+            return io_error_result("migrate legacy credentials", e);
         }
         config_store::strip_credential_fields(&mut models_json);
         config_store::quarantine_corrupt_config(config_dir, "models.json");
@@ -521,6 +533,16 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
         }
     }
 
+    if let Err(e) =
+        config_store::migrate_legacy_models_keys(config_dir, &models_json, Some(LOCAL_PROVIDER))
+    {
+        return json!({
+            "type": "oopbot_result",
+            "ok": false,
+            "code": "io_error",
+            "error": format!("Failed to migrate legacy credentials: {}", e)
+        });
+    }
     config_store::strip_credential_fields(&mut models_json);
     let models_changed = models_json != before_models;
     if models_changed {
