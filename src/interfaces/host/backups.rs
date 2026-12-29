@@ -241,7 +241,12 @@ pub(super) fn validate_backup_entries(entries: &[String]) -> Result<(), (&'stati
             }
             if *first == "system" {
                 if let Some(second) = segs.get(1) {
-                    if BACKUP_SYSTEM_EXCLUDED.contains(second) {
+                    // Credential entries in an old backup are allowed
+                    // through validation and skipped at restore time
+                    // (never landed), not rejected wholesale.
+                    if BACKUP_SYSTEM_EXCLUDED.contains(second)
+                        && !BACKUP_CREDENTIAL_EXCLUDED.contains(second)
+                    {
                         return Err((
                             "bad_backup",
                             "backup_holds_excluded",

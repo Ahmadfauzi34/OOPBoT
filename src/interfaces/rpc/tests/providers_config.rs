@@ -113,12 +113,13 @@ fn load_providers_uses_scanned_models_without_mixing_hardcoded_models() {
         .iter()
         .any(|m| m.id == "gemini-3.5-flash-lite"));
 
-    // Verifikasi scannedApiKey tersimpan
+    // Verifikasi sidik kunci scan tersimpan, kuncinya sendiri tidak
     let read_back = read_json_file(&tmp.join("system/models.json"));
     assert_eq!(
-        read_back["providers"]["google"]["scannedApiKey"].as_str(),
-        Some("test-api-key")
+        read_back["providers"]["google"]["scannedKeyFingerprint"].as_str(),
+        Some(crate::config::store::key_fingerprint("test-api-key").as_str())
     );
+    assert!(read_back["providers"]["google"]["scannedApiKey"].is_null());
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
