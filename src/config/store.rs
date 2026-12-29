@@ -8,11 +8,69 @@
 //! `system/` (lihat `common::system_dir`); tulis selalu ke `system/`.
 
 use super::catalog::ModelInfo;
-use crate::common::fs::{read_json_file, write_json_atomic, write_text_atomic};
+use crate::common::fs::{
+    quarantine_corrupt_json, read_json_file, write_json_atomic, write_text_atomic,
+};
 use crate::common::system_dir::{machine_read_path, machine_write_path};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+/// Buang field kredensial duplikat (`apiKey`/`scannedApiKey`) secara
+/// rekursif. auth.json (0o600) satu-satunya sumber kunci provider;
+/// models.json tidak lagi menyimpan salinannya. Pengecualian:
+/// penanda keyless `no-api-key` bukan kredensial dan dipertahankan.
+pub(crate) fn strip_credential_fields(value: &mut Value) {
+    match value {
+        Value::Object(obj) => {
+            obj.retain(|k, v| {
+                !((k == "apiKey" || k == "scannedApiKey")
+                    && v.as_str() != Some("no-api-key"))
+            });
+            for v in obj.values_mut() {
+                strip_credential_fields(v);
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                strip_credential_fields(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Sidik tak-bisa-dibalik (FNV-1a 64) untuk membandingkan kunci
+/// hasil scan tanpa menyimpan kuncinya di models.json.
+pub(crate) fn key_fingerprint(api_key: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in api_key.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{:016x}", hash)
+}
+
+/// Sebelum menulis berkas config: karantina salinan korup (jalur
+/// baca maupun tulis) + receipt guard, supaya tulis berikutnya
+/// tidak menimpa diam isi yang mungkin masih memuat kunci lain.
+pub(crate) fn quarantine_corrupt_config(config_dir: &Path, name: &str) {
+    let read_path = machine_read_path(config_dir, name);
+    let write_path = machine_write_path(config_dir, name);
+    let mut paths = vec![read_path];
+    if write_path != paths[0] {
+        paths.push(write_path);
+    }
+    for path in paths {
+        if let Some(dest) = quarantine_corrupt_json(&path) {
+            crate::common::guard_receipt::record(format!(
+                "guard: config korup berkas={} karantina={}",
+                name,
+                dest.file_name().and_then(|n| n.to_str()).unwrap_or("conflicts")
+            ));
+        }
+    }
+}
 
 /// Ekstrak kredensial (`(token, "oauth" | "api_key")`) dari `auth.json` untuk provider tertentu.
 pub fn extract_auth_credentials(
@@ -114,6 +172,7 @@ pub(crate) fn save_auth_key(
     api_key: &str,
     base_url: Option<&str>,
 ) -> std::io::Result<()> {
+    quarantine_corrupt_config(config_dir, "auth.json");
     let auth_path = machine_write_path(config_dir, "auth.json");
     let mut auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
     if !auth_json.is_object() {
@@ -126,6 +185,7 @@ pub(crate) fn save_auth_key(
     write_json_atomic(&auth_path, &auth_json, Some(0o600))?;
 
     if let Some(url) = base_url.filter(|u| !u.is_empty()) {
+        quarantine_corrupt_config(config_dir, "models.json");
         let models_path = machine_write_path(config_dir, "models.json");
         let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
         if !models_json.is_object() {
@@ -138,14 +198,17 @@ pub(crate) fn save_auth_key(
             models_json["providers"][provider_id] = json!({});
         }
         models_json["providers"][provider_id]["baseUrl"] = json!(url);
-        models_json["providers"][provider_id]["apiKey"] = json!(api_key);
-        write_json_atomic(&models_path, &models_json, None)?;
+        // Kunci hanya di auth.json; salinan legacy di models.json
+        // dibersihkan pada tulis ini juga.
+        strip_credential_fields(&mut models_json);
+        write_json_atomic(&models_path, &models_json, Some(0o600))?;
     }
     Ok(())
 }
 
 /// Hapus kredensial `provider_id` dari `auth.json` dan tulis ulang secara atomik dengan mode `0o600`.
 pub(crate) fn remove_auth_key(config_dir: &Path, provider_id: &str) -> std::io::Result<()> {
+    quarantine_corrupt_config(config_dir, "auth.json");
     let auth_path = machine_write_path(config_dir, "auth.json");
     let mut auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
     if let Some(obj) = auth_json.as_object_mut() {
@@ -162,6 +225,7 @@ pub(crate) fn save_settings_defaults(
     default_model: Option<&str>,
     default_thinking_level: Option<&str>,
 ) -> std::io::Result<()> {
+    quarantine_corrupt_config(config_dir, "settings.json");
     let settings_path = machine_write_path(config_dir, "settings.json");
     let mut settings = read_json_file(&machine_read_path(config_dir, "settings.json"));
     if !settings.is_object() {
@@ -176,7 +240,7 @@ pub(crate) fn save_settings_defaults(
     if let Some(l) = default_thinking_level {
         settings["defaultThinkingLevel"] = json!(l);
     }
-    write_json_atomic(&settings_path, &settings, None)
+    write_json_atomic(&settings_path, &settings, Some(0o600))
 }
 
 /// Simpan daftar model hasil scan `/models` untuk `provider_id` ke `models.json`.
@@ -189,6 +253,7 @@ pub(crate) fn save_scanned_models(
     if scanned.is_empty() {
         return Ok(());
     }
+    quarantine_corrupt_config(config_dir, "models.json");
     let models_path = machine_write_path(config_dir, "models.json");
     let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
     if !models_json.is_object() {
@@ -206,9 +271,11 @@ pub(crate) fn save_scanned_models(
         .collect();
     models_json["providers"][provider_id]["models"] = json!(serialized);
     if !api_key.is_empty() {
-        models_json["providers"][provider_id]["scannedApiKey"] = json!(api_key);
+        models_json["providers"][provider_id]["scannedKeyFingerprint"] =
+            json!(key_fingerprint(api_key));
     }
-    write_json_atomic(&models_path, &models_json, None)
+    strip_credential_fields(&mut models_json);
+    write_json_atomic(&models_path, &models_json, Some(0o600))
 }
 
 /// Simpan patch override properti model tertentu ke `models.json`.
@@ -221,6 +288,7 @@ pub(crate) fn save_model_override(
     let Some(patch_obj) = override_patch.as_object() else {
         return Ok(());
     };
+    quarantine_corrupt_config(config_dir, "models.json");
     let models_path = machine_write_path(config_dir, "models.json");
     let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
     if !models_json.is_object() {
@@ -241,7 +309,8 @@ pub(crate) fn save_model_override(
     for (k, v) in patch_obj {
         models_json["providers"][provider_id]["modelOverrides"][model_id][k] = v.clone();
     }
-    write_json_atomic(&models_path, &models_json, None)
+    strip_credential_fields(&mut models_json);
+    write_json_atomic(&models_path, &models_json, Some(0o600))
 }
 
 /// Baca pasangan `KEY=VALUE` dari `~/.config/oopbot/.env`.

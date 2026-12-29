@@ -11,6 +11,12 @@ pub(super) const BACKUP_FORMAT: &str = "oopbot-config-backup";
 pub(super) const BACKUP_VERSION: u64 = 1;
 pub(super) const BACKUP_EXCLUDED: &[&str] = &["sessions", "bin", "tmp", "oopbot-debug.log", "crashes.json"];
 
+/// Backup tanpa kunci (tahap 1 kredensial): berkas kredensial tidak
+/// pernah masuk arsip, di akar legacy maupun di `system/`. Restore
+/// backup lama yang masih membawanya melewati entri ini — kunci
+/// tidak pernah mendarat dari backup, harus dimasukkan ulang.
+pub(super) const BACKUP_CREDENTIAL_EXCLUDED: &[&str] = &["auth.json", ".env"];
+
 /// Inside `system/`, a backup also never carries the conflict
 /// quarantine (old credentials) or the migration lock; the excluded
 /// entries above now live there too, so they are excluded at that
@@ -23,6 +29,8 @@ pub(super) const BACKUP_SYSTEM_EXCLUDED: &[&str] = &[
     "crashes.json",
     "conflicts",
     ".migration.lock",
+    "auth.json",
+    ".env",
 ];
 
 pub(super) fn backups_dir(config_dir: &Path) -> PathBuf {
@@ -79,7 +87,10 @@ pub(super) fn copy_config_tree(
     items.sort_by_key(|e| e.file_name());
     for entry in items {
         let name = entry.file_name().to_string_lossy().to_string();
-        if depth == 0 && BACKUP_EXCLUDED.contains(&name.as_str()) {
+        if depth == 0
+            && (BACKUP_EXCLUDED.contains(&name.as_str())
+                || BACKUP_CREDENTIAL_EXCLUDED.contains(&name.as_str()))
+        {
             continue;
         }
         if depth == 1
@@ -376,6 +387,7 @@ pub(super) fn handle_backup_create(
         "version": BACKUP_VERSION,
         "createdAt": created_at,
         "oopbotVersion": env!("CARGO_PKG_VERSION"),
+        "credentialsExcluded": true,
     });
     if let Err(e) = write_json_file(&staging.join("manifest.json"), &manifest) {
         cleanup(&staging, &partial);
@@ -399,6 +411,18 @@ pub(super) fn handle_backup_create(
             "error": format!("Failed to copy configuration: {}", e),
             "data": {}
         });
+    }
+
+    // Salinan staged models/settings dibersihkan field kredensial
+    // duplikatnya sebelum diarsipkan (kunci hanya di auth.json,
+    // yang sudah dikecualikan di atas).
+    for rel in [
+        "config/models.json",
+        "config/settings.json",
+        "config/system/models.json",
+        "config/system/settings.json",
+    ] {
+        strip_staged_credentials(&staging.join(rel));
     }
 
     let tar_out = std::process::Command::new("tar")
@@ -446,6 +470,14 @@ pub(super) fn handle_backup_create(
         });
     }
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(
+            &final_path,
+            std::fs::Permissions::from_mode(0o600),
+        );
+    }
     let info = backup_info_json(&final_path, &candidate_name);
     json!({
         "type": "oopbot_result",
@@ -577,6 +609,27 @@ pub(super) fn handle_backup_restore(
     }
 
     let staged_config = staging.join("config");
+    // Backup lama mungkin masih membawa kunci: entri kredensial
+    // dilewati (dihapus dari staged, tidak pernah mendarat) dan
+    // field duplikat di models/settings dibersihkan. Hasil
+    // menyebut yang dilewati; kunci dimasukkan ulang manual.
+    let mut credentials_skipped: Vec<String> = Vec::new();
+    for rel in ["auth.json", ".env", "system/auth.json", "system/.env"] {
+        let staged = staged_config.join(rel);
+        if staged.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_file(&staged);
+            let _ = std::fs::remove_dir_all(&staged);
+            credentials_skipped.push(rel.to_string());
+        }
+    }
+    for rel in [
+        "models.json",
+        "settings.json",
+        "system/models.json",
+        "system/settings.json",
+    ] {
+        strip_staged_credentials(&staged_config.join(rel));
+    }
     progress_cb("Restoring configuration", "backup_progress_restored", entries.len().saturating_sub(1));
 
     let _ = std::fs::create_dir_all(config_dir);
@@ -594,6 +647,16 @@ pub(super) fn handle_backup_restore(
     for name in BACKUP_SYSTEM_EXCLUDED {
         let current = system_dir.join(name);
         if current.symlink_metadata().is_ok() {
+            let _ = std::fs::create_dir_all(&preserve_dir);
+            let _ = std::fs::rename(&current, preserve_dir.join(name));
+        }
+    }
+    // Legacy root credentials are preserved too (landing in system/
+    // afterwards) when no system/ copy exists — a restore replaces
+    // configuration, it never deletes the keys currently in use.
+    for name in BACKUP_CREDENTIAL_EXCLUDED {
+        let current = config_dir.join(name);
+        if current.symlink_metadata().is_ok() && !preserve_dir.join(name).exists() {
             let _ = std::fs::create_dir_all(&preserve_dir);
             let _ = std::fs::rename(&current, preserve_dir.join(name));
         }
@@ -654,8 +717,25 @@ pub(super) fn handle_backup_restore(
     json!({
         "type": "oopbot_result",
         "ok": true,
-        "data": {}
+        "data": { "credentialsSkipped": credentials_skipped }
     })
+}
+
+/// Bersihkan field kredensial duplikat dari salinan staged
+/// models/settings (JSON tidak valid dibiarkan apa adanya —
+/// restore/create tidak mengarang isi baru).
+fn strip_staged_credentials(path: &Path) {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(mut value) = serde_json::from_str::<Value>(&content) else {
+        return;
+    };
+    let before = value.clone();
+    crate::config::store::strip_credential_fields(&mut value);
+    if value != before {
+        let _ = crate::common::fs::write_json_atomic(path, &value, Some(0o600));
+    }
 }
 
 /// Put stashed never-replaced `system/` entries back after a restore

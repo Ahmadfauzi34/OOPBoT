@@ -2477,3 +2477,115 @@ async fn gate_host_engine_login_emits_auth_url_and_manual_code_prompt_and_marks_
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn credential_stage1_backup_without_keys_and_old_backup_restore_skips_keys() {
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root_dir =
+        std::env::temp_dir().join(format!("oopbot_cred_bkp_{}_{}", epoch_ms(), seq));
+    let config_dir = root_dir.join("agent");
+    std::fs::create_dir_all(config_dir.join("system")).unwrap();
+    std::fs::write(
+        config_dir.join("system/auth.json"),
+        r#"{"google":{"type":"api_key","apiKey":"backup-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(config_dir.join("system/.env"), "GEMINI_API_KEY=backup-secret\n").unwrap();
+    std::fs::write(
+        config_dir.join("system/models.json"),
+        r#"{"providers":{"google":{"baseUrl":"https://example.test","apiKey":"backup-secret","scannedApiKey":"backup-secret"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/settings.json"),
+        r#"{"defaultProvider":"google"}"#,
+    )
+    .unwrap();
+
+    let created = handle_backup_create(&config_dir, &mut |_, _, _| {});
+    assert_eq!(created["ok"], true, "{}", created);
+    let bkp_name = created["data"]["backup"]["name"].as_str().unwrap().to_string();
+    let archive = backups_dir(&config_dir).join(&bkp_name);
+    let listing = std::process::Command::new("tar")
+        .arg("-tzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let listing = String::from_utf8_lossy(&listing.stdout).to_string();
+    assert!(!listing.contains("auth.json"), "{}", listing);
+    assert!(!listing.contains(".env"), "{}", listing);
+    let models_out = std::process::Command::new("tar")
+        .arg("-xOzf")
+        .arg(&archive)
+        .arg("config/system/models.json")
+        .output()
+        .unwrap();
+    let models_text = String::from_utf8_lossy(&models_out.stdout).to_string();
+    assert!(!models_text.contains("backup-secret"), "{}", models_text);
+    assert!(models_text.contains("example.test"), "{}", models_text);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&archive).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // Old key-bearing backup: restore lands config, never the keys.
+    let old_stage = root_dir.join("old-stage");
+    std::fs::create_dir_all(old_stage.join("config/system")).unwrap();
+    std::fs::write(
+        old_stage.join("manifest.json"),
+        r#"{"format":"oopbot-config-backup","version":1,"createdAt":"2026-01-01T00:00:00Z","oopbotVersion":"0.5.49"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/auth.json"),
+        r#"{"google":{"type":"api_key","apiKey":"old-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/models.json"),
+        r#"{"providers":{"google":{"baseUrl":"https://old.test","apiKey":"old-secret"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/settings.json"),
+        r#"{"defaultProvider":"openrouter"}"#,
+    )
+    .unwrap();
+    let old_archive = backups_dir(&config_dir).join("oopbot-config-old.tar.gz");
+    let tar = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&old_archive)
+        .arg("-C")
+        .arg(&old_stage)
+        .arg("manifest.json")
+        .arg("config")
+        .output()
+        .unwrap();
+    assert!(tar.status.success());
+    let restored = handle_backup_restore(
+        &config_dir,
+        &json!({ "name": "oopbot-config-old.tar.gz" }),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(restored["ok"], true, "{}", restored);
+    assert_eq!(
+        restored["data"]["credentialsSkipped"],
+        json!(["system/auth.json"])
+    );
+    // The keys currently in use survive the restore; the backup's
+    // old-secret never lands.
+    let auth_raw = std::fs::read_to_string(config_dir.join("system/auth.json")).unwrap();
+    assert!(auth_raw.contains("backup-secret"), "{}", auth_raw);
+    assert!(!auth_raw.contains("old-secret"), "{}", auth_raw);
+    let models_raw = std::fs::read_to_string(config_dir.join("system/models.json")).unwrap();
+    assert!(!models_raw.contains("old-secret"), "{}", models_raw);
+    assert!(models_raw.contains("old.test"), "{}", models_raw);
+    assert_eq!(
+        std::fs::read_to_string(config_dir.join("system/settings.json")).unwrap(),
+        r#"{"defaultProvider":"openrouter"}"#
+    );
+
+    let _ = std::fs::remove_dir_all(&root_dir);
+}

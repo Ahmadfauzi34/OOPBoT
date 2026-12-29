@@ -1,6 +1,6 @@
-use super::{save_auth_key, write_json_file};
+use super::save_auth_key;
 use crate::common::error::{extract_error_from_value, is_html_error_body};
-use crate::common::fs::read_json_file;
+use crate::common::fs::{read_json_file, write_json_atomic};
 use crate::common::system_dir::{machine_read_path, machine_write_path};
 use crate::config::store as config_store;
 use crate::config::{
@@ -207,8 +207,19 @@ pub(super) fn handle_auth_status(config_dir: &Path) -> Value {
             }
             let base_url = val["baseUrl"].as_str().unwrap_or_default();
             let api = val["api"].as_str().unwrap_or("openai-completions");
+            // Satu sumber kunci: auth.json. Salinan legacy di
+            // models.json hanya fallback baca sampai dibersihkan.
+            let auth_key = extract_auth_credentials(&auth_json, id)
+                .map(|(k, _)| k)
+                .unwrap_or_default();
             let raw_key = val["apiKey"].as_str().unwrap_or_default();
-            let api_key = if raw_key == "no-api-key" { "" } else { raw_key };
+            let api_key = if !auth_key.is_empty() {
+                auth_key.as_str()
+            } else if raw_key == "no-api-key" {
+                ""
+            } else {
+                raw_key
+            };
             let models = val["models"].as_array().cloned().unwrap_or_default();
             custom.push(json!({
                 "id": id,
@@ -295,13 +306,20 @@ pub(super) fn handle_provider_save(config_dir: &Path, params: &Value) -> Value {
         let api_key = params["apiKey"].as_str().unwrap_or_default();
         let models = params.get("models").cloned().unwrap_or(json!([]));
 
-        models_json["providers"][id] = json!({
+        // Kunci tidak ditulis ke models.json (satu sumber auth.json
+        // 0o600 di bawah); penanda keyless bukan kredensial.
+        let mut entry = json!({
             "baseUrl": base_url,
             "api": api,
-            "apiKey": api_key,
             "models": models,
         });
-        if let Err(e) = write_json_file(&models_path, &models_json) {
+        if api_key == "no-api-key" {
+            entry["apiKey"] = json!("no-api-key");
+        }
+        models_json["providers"][id] = entry;
+        config_store::strip_credential_fields(&mut models_json);
+        config_store::quarantine_corrupt_config(config_dir, "models.json");
+        if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
             return io_error_result("save models.json", e);
         }
 
@@ -325,7 +343,9 @@ pub(super) fn handle_provider_remove(config_dir: &Path, params: &Value) -> Value
         let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
         if let Some(providers) = models_json.get_mut("providers").and_then(|p| p.as_object_mut()) {
             providers.remove(id);
-            if let Err(e) = write_json_file(&models_path, &models_json) {
+            config_store::strip_credential_fields(&mut models_json);
+            config_store::quarantine_corrupt_config(config_dir, "models.json");
+            if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
                 return io_error_result("update models.json", e);
             }
         }
@@ -379,7 +399,9 @@ pub(super) fn handle_subscription_save(config_dir: &Path, params: &Value) -> Val
         if let Some(models) = params.get("models") {
             models_json["providers"][provider_id]["models"] = models.clone();
         }
-        if let Err(e) = write_json_file(&models_path, &models_json) {
+        config_store::strip_credential_fields(&mut models_json);
+        config_store::quarantine_corrupt_config(config_dir, "models.json");
+        if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
             return io_error_result("save models.json", e);
         }
 
@@ -411,7 +433,8 @@ pub(super) fn handle_subscription_save(config_dir: &Path, params: &Value) -> Val
                 }
             }
             settings["enabledModels"] = json!(enabled_models);
-            if let Err(e) = write_json_file(&settings_path, &settings) {
+            config_store::quarantine_corrupt_config(config_dir, "settings.json");
+            if let Err(e) = write_json_atomic(&settings_path, &settings, Some(0o600)) {
                 return io_error_result("save settings.json", e);
             }
         }
@@ -479,7 +502,9 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
                 json!({
                     "baseUrl": base_url,
                     "api": "openai-completions",
-                    "apiKey": api_key,
+                    // Kunci lokal tidak disalin ke models.json;
+                    // penanda keyless dipertahankan di bawah.
+                    "apiKey": if api_key == "no-api-key" { "no-api-key" } else { "" },
                     "compat": {
                         "sendSessionAffinityHeaders": true,
                         "sessionAffinityFormat": "openai-nosession",
@@ -496,9 +521,11 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
         }
     }
 
+    config_store::strip_credential_fields(&mut models_json);
     let models_changed = models_json != before_models;
     if models_changed {
-        if let Err(e) = write_json_file(&models_path, &models_json) {
+        config_store::quarantine_corrupt_config(config_dir, "models.json");
+        if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
             return json!({
                 "type": "oopbot_result",
                 "ok": false,
@@ -578,7 +605,8 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
 
         settings_changed = settings_json != before_settings;
         if settings_changed {
-            if let Err(e) = write_json_file(&settings_path, &settings_json) {
+            config_store::quarantine_corrupt_config(config_dir, "settings.json");
+            if let Err(e) = write_json_atomic(&settings_path, &settings_json, Some(0o600)) {
                 return json!({
                     "type": "oopbot_result",
                     "ok": false,

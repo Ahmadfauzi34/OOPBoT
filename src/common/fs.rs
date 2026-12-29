@@ -17,6 +17,41 @@ pub(crate) fn read_json_file(path: &Path) -> Value {
     json!({})
 }
 
+/// Karantina berkas JSON korup sebelum ditimpa: berkas non-kosong
+/// yang tidak valid JSON atau bukan objek dipindah byte-identik ke
+/// `conflicts/<nama>.corrupt-<stamp>` di folder yang sama (mode
+/// 0o600 — isinya mungkin masih memuat kredensial), bukan ditimpa
+/// diam oleh pembaca yang mengembalikan `{}`. Berkas absen/kosong/
+/// sah tidak disentuh. Mengembalikan path karantina bila dipindah.
+pub(crate) fn quarantine_corrupt_json(path: &Path) -> Option<std::path::PathBuf> {
+    let content = std::fs::read_to_string(path).ok()?;
+    if content.trim().is_empty() {
+        return None;
+    }
+    if let Ok(val) = serde_json::from_str::<Value>(&content) {
+        if val.is_object() {
+            return None;
+        }
+    }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty())?;
+    let name = path.file_name()?.to_str()?;
+    let conflicts = parent.join("conflicts");
+    std::fs::create_dir_all(&conflicts).ok()?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let seq = ATOMIC_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dest = conflicts.join(format!("{}.corrupt-{}-{}-{}", name, stamp, std::process::id(), seq));
+    std::fs::rename(path, &dest).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+    }
+    Some(dest)
+}
+
 /// Menulis teks secara atomik ke `path` melalui file sementara di direktori yang sama + `sync_all` + `rename`.
 /// Jika `unix_mode` diberikan (misalnya `Some(0o600)`), permission disetel pada file sementara sebelum `rename`.
 pub(crate) fn write_text_atomic(

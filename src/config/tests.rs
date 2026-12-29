@@ -322,3 +322,76 @@ fn config_store_roundtrips_auth_settings_and_models_with_secure_permissions() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn credential_stage1_single_source_0600_and_corrupt_quarantine() {
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_stage1_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    // Legacy duplicate key in models.json + corrupt auth.json.
+    std::fs::write(
+        dir.join("system/models.json"),
+        r#"{"providers":{"google":{"baseUrl":"https://example.test","apiKey":"legacy-secret","scannedApiKey":"legacy-secret"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("system/auth.json"), "{corrupt-with-key").unwrap();
+
+    store::save_auth_key(&dir, "google", "fresh-secret", Some("https://example.test")).unwrap();
+
+    // Corrupt auth quarantined byte-identical, new auth has the key.
+    let conflicts: Vec<_> = std::fs::read_dir(dir.join("system/conflicts"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(conflicts[0].path()).unwrap(),
+        "{corrupt-with-key"
+    );
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "google"),
+        Some(("fresh-secret".to_string(), "api_key"))
+    );
+    // models.json: no raw key anywhere, mode 0600.
+    let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
+    assert!(!models_raw.contains("legacy-secret"), "{}", models_raw);
+    assert!(!models_raw.contains("fresh-secret"), "{}", models_raw);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for name in ["auth.json", "models.json"] {
+            let mode = std::fs::metadata(dir.join("system").join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "{}", name);
+        }
+        let qmode = conflicts[0].metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(qmode, 0o600);
+    }
+    // Scanned models store a fingerprint, never the key.
+    let flash = ModelCatalog::builtin()
+        .find("gemini-2.5-flash")
+        .unwrap()
+        .clone();
+    store::save_scanned_models(&dir, "google", &[flash], "fresh-secret").unwrap();
+    let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
+    assert!(!models_raw.contains("fresh-secret"), "{}", models_raw);
+    let models = read_json_file(&dir.join("system/models.json"));
+    assert_eq!(
+        models["providers"]["google"]["scannedKeyFingerprint"],
+        store::key_fingerprint("fresh-secret")
+    );
+    assert!(models["providers"]["google"]["scannedApiKey"].is_null());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

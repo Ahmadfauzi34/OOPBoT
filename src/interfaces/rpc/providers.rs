@@ -218,8 +218,15 @@ impl RpcRuntime {
             .as_array()
             .map(|a| !a.is_empty())
             .unwrap_or(false);
-        let scanned_key = prov_entry["scannedApiKey"].as_str().unwrap_or("");
-        if has_saved_models && scanned_key == ep.api_key {
+        // Sidik kunci hasil scan; salinan mentah legacy hanya dibaca
+        // sampai tulis models berikutnya membersihkannya.
+        let scanned_fingerprint = prov_entry["scannedKeyFingerprint"].as_str().unwrap_or("");
+        let scanned_key_legacy = prov_entry["scannedApiKey"].as_str().unwrap_or("");
+        if has_saved_models
+            && (scanned_fingerprint
+                == crate::config::store::key_fingerprint(&ep.api_key)
+                || scanned_key_legacy == ep.api_key)
+        {
             None
         } else {
             Some((active_provider, ep))
