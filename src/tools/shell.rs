@@ -10,6 +10,11 @@ use std::time::Duration;
 /// Batas output yang dikembalikan ke model (byte), supaya konteks tidak meledak.
 const MAX_OUTPUT_BYTES: usize = 20_000;
 
+/// Sesudah pemimpin selesai, pipa ditunggu tutup paling lama segini
+/// (preseden git bounded). Anak latar yang memegang pipa lebih lama
+/// dari ini tidak lagi menggantung hasil perintah tanpa batas.
+const PIPE_JOIN_GRACE: Duration = Duration::from_secs(2);
+
 const TERMUX_DEFAULT_PREFIX: &str = "/data/data/com.termux/files/usr";
 pub(super) const TERMUX_DEFAULT_BASH: &str = "/data/data/com.termux/files/usr/bin/bash";
 
@@ -314,18 +319,63 @@ impl Tool for RunShell {
                 ))
             }
             Ok(Err(e)) => {
-                group_guard.0 = None;
+                // Guard sengaja tetap hidup: drop-nya membunuh grup,
+                // pembaca pipa lepas ke EOF, tidak ada yatim.
                 Err(format!("gagal menunggu proses: {}", e))
             }
             Ok(Ok(status)) => {
-                group_guard.0 = None;
-                for r in readers {
-                    let _ = r.await;
+                // Pemimpin selesai bukan berarti pipa tutup: anak latar
+                // bisa memegangnya (`sleep 100 & echo hi`). Guard grup
+                // tetap hidup selama join — stop user di jendela ini
+                // membunuh grup lewat Drop — dan join dibatasi; pipa
+                // yang tidak tutup sesudah grace berarti grup dihentikan
+                // ber-receipt, bukan hang sepanjang anak latar itu.
+                // Kerja latar tanpa batas tempatnya `background_start`.
+                let deadline = tokio::time::Instant::now() + PIPE_JOIN_GRACE;
+                let mut pipe_open = false;
+                let mut pending = Vec::new();
+                for mut r in readers {
+                    match tokio::time::timeout_at(deadline, &mut r).await {
+                        Ok(_) => {}
+                        Err(_) => {
+                            pipe_open = true;
+                            pending.push(r);
+                        }
+                    }
                 }
+                let mut stderr = take_buffer(&stderr_buf);
+                if pipe_open {
+                    if let Some(p) = pid {
+                        crate::common::process_group::signal_process_group(p, true);
+                    }
+                    for mut r in pending {
+                        if tokio::time::timeout(Duration::from_millis(200), &mut r)
+                            .await
+                            .is_err()
+                        {
+                            r.abort();
+                        }
+                    }
+                    // Output yang sempat terkuras sebelum grup mati tetap
+                    // terbaca; baris guard yang sama tampil di hasil dan
+                    // tercatat di log.
+                    stderr = take_buffer(&stderr_buf);
+                    let guard = crate::common::guard_receipt::record(
+                        crate::common::guard_receipt::pipe_line(
+                            "run_shell",
+                            PIPE_JOIN_GRACE.as_secs(),
+                        ),
+                    );
+                    if !stderr.is_empty() && !stderr.ends_with('\n') {
+                        stderr.push('\n');
+                    }
+                    stderr.push_str(&guard);
+                }
+                group_guard.0 = None;
                 Ok(json!({
                     "exit_code": status.code(),
                     "stdout": take_buffer(&stdout_buf),
-                    "stderr": take_buffer(&stderr_buf),
+                    "stderr": stderr,
                 }))
             }
         }

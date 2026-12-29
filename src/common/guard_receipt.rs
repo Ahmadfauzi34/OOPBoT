@@ -53,6 +53,14 @@ pub(crate) fn thinking_line(model: &str, diminta: &str, hasil: &str, sebab: &str
     )
 }
 
+pub(crate) fn pipe_line(tool: &str, batas_secs: u64) -> String {
+    format!(
+        "guard: pipe tool={} batas={}s sebab=pipa-tidak-tutup",
+        clean(tool),
+        batas_secs
+    )
+}
+
 pub(crate) fn ssrf_line(tool: &str, host: &str, sebab: &str) -> String {
     format!(
         "guard: ssrf tool={} host={} sebab={}",
@@ -110,6 +118,10 @@ mod tests {
     #[test]
     fn lines_have_one_shape_and_no_raw_content() {
         assert_eq!(timeout_line("run_shell", 60), "guard: timeout tool=run_shell batas=60s");
+        assert_eq!(
+            pipe_line("run_shell", 2),
+            "guard: pipe tool=run_shell batas=2s sebab=pipa-tidak-tutup"
+        );
         assert_eq!(
             truncate_line("read_file", 100_000, 1_000_000),
             "guard: truncate tool=read_file 100000/1000000 byte"

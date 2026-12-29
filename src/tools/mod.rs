@@ -215,14 +215,18 @@ impl Tool for ActivateSkillTool {
 // ---------------------------------------------------------------------------
 
 /// Batas byte hasil tool utuh yang masuk konteks model dalam satu
-/// bentuk truncasi (PR2 pengoptimalan guard). Nilai ini bukan cap baru
-/// yang lebih ketat: ia sama dengan cap field terbesar yang sudah ada
-/// (`read_file`/`fetch_page` 100_000 byte). Hasil di atasnya — jalur
-/// tanpa receipt store (CLI lean) atau tulis blob receipt gagal —
-/// dipotong kepala+ekor berlabel byte asli, bukan dibiarkan meledakkan
-/// konteks dan bukan pula pura-pura utuh. Bila receipt store terpasang,
-/// hasil >4_096 byte sudah jadi receipt beralamat lebih dulu dan
-/// `recall_get` tetap jalan keluar untuk isi utuh.
+/// bentuk truncasi (PR2 pengoptimalan guard). Nilai ini sama dengan
+/// cap field terbesar yang sudah ada (`read_file`/`fetch_page`
+/// 100_000 byte), tapi cap itu menilai field mentah sedangkan cap
+/// konteks menilai serialisasi JSON — escaping bisa mendorong field
+/// yang utuh di bawah cap-nya melewati cap konteks. Karena itu hasil
+/// objek yang melewati batas ini dipotong pada field string
+/// terpanjangnya saja (struktur utuh), bukan dibungkus wrapper yang
+/// membuang tengah dan strukturnya; wrapper hanya cadangan bila
+/// penyusutan field tidak bisa memuatnya. Jalur tanpa receipt store
+/// (CLI lean) atau tulis blob receipt gagal yang kena; bila receipt
+/// store terpasang, hasil >4_096 byte sudah jadi receipt beralamat
+/// lebih dulu dan `recall_get` tetap jalan keluar untuk isi utuh.
 pub const MAX_TOOL_RESULT_CONTEXT_BYTES: usize = 100_000;
 
 /// Label truncasi hasil tool, satu bentuk di semua titik:
@@ -307,20 +311,88 @@ pub fn truncate_tool_result_text(s: &str, max_bytes: usize) -> String {
     truncate_head_tail_text(s, s, s.len(), max_bytes)
 }
 
+/// Field string terpanjang di dalam nilai (rekursif objek/array).
+fn longest_string_mut(value: &mut Value) -> Option<&mut String> {
+    match value {
+        Value::String(s) => Some(s),
+        Value::Array(items) => items
+            .iter_mut()
+            .filter_map(longest_string_mut)
+            .max_by_key(|s| s.len()),
+        Value::Object(map) => map
+            .values_mut()
+            .filter_map(longest_string_mut)
+            .max_by_key(|s| s.len()),
+        _ => None,
+    }
+}
+
+/// Susutkan hasil objek sampai serialisasinya muat `max_bytes` dengan
+/// memotong field string terpanjangnya saja (kepala+ekor berlabel byte
+/// asli field itu), berulang sampai muat. Struktur dan field lain
+/// utuh; `truncated: false` yang sudah ada dibalik jujur jadi `true`.
+/// Mengembalikan None bila tidak ada field string yang bisa menyerap
+/// kelebihan itu (bulk non-string / banyak field kecil) — pemanggil
+/// jatuh ke wrapper teks.
+fn shrink_object_fields_to_fit(result: &Value, max_bytes: usize) -> Option<Value> {
+    if !result.is_object() {
+        return None;
+    }
+    let mut shrunk = result.clone();
+    for _ in 0..64 {
+        let serialized_len = serde_json::to_string(&shrunk).ok()?.len();
+        if serialized_len <= max_bytes {
+            if let Some(flag) = shrunk.get_mut("truncated") {
+                if flag.as_bool() == Some(false) {
+                    *flag = json!(true);
+                }
+            }
+            // Membalik flag tidak mengubah panjang (false->true lebih
+            // pendek), jadi hasil tetap muat.
+            return Some(shrunk);
+        }
+        let excess = serialized_len - max_bytes;
+        let longest = longest_string_mut(&mut shrunk)?;
+        // Field yang sudah seukuran label tidak bisa menyerap lagi.
+        if longest.len() <= 160 {
+            return None;
+        }
+        // Menghapus `excess` byte mentah menurunkan serialisasi
+        // setidaknya sebanyak itu (escaping hanya menambah), label
+        // truncasi di dalam anggaran field. Bila kelebihan lebih besar
+        // dari field ini, field jadi stub berlabel dan putaran
+        // berikutnya menyusutkan field terpanjang berikutnya.
+        let target = longest
+            .len()
+            .saturating_sub(excess + 128)
+            .max(160)
+            .min(longest.len() - 1);
+        *longest = truncate_tool_result_text(&longest.clone(), target);
+    }
+    None
+}
+
 /// Terapkan bentuk truncasi yang sama pada hasil tool utuh di titik
 /// hasil masuk konteks. Hasil yang serialisasi JSON-nya muat lolos
-/// apa adanya (nilai, bukan teks). Hasil yang tidak muat TIDAK
-/// dikirim sebagai JSON terpotong yang pura-pura JSON: ia dibungkus
-/// objek penanda berisi teks kepala+ekor dari serialisasi aslinya,
-/// berlabel byte asli serialisasi itu, dan teksnya sendiri bukan
-/// JSON yang valid. Ukuran wrapper terserialisasi pun dijaga tidak
-/// melebihi `max_bytes` (escaping JSON dihitung, bukan diabaikan).
+/// apa adanya (nilai, bukan teks). Hasil objek yang tidak muat
+/// disusutkan pada field string terpanjangnya (struktur utuh — field
+/// yang utuh di bawah cap field-nya tidak lagi dibuang tengahnya
+/// hanya karena escaping mendorong serialisasi melewati cap konteks).
+/// Bila itu tidak bisa, hasil TIDAK dikirim sebagai JSON terpotong
+/// yang pura-pura JSON: ia dibungkus objek penanda berisi teks
+/// kepala+ekor dari serialisasi aslinya, berlabel byte asli
+/// serialisasi itu, dan teksnya sendiri bukan JSON yang valid.
+/// Ukuran akhir terserialisasi pun dijaga tidak melebihi `max_bytes`
+/// (escaping JSON dihitung, bukan diabaikan).
 pub fn truncate_tool_result_for_context(result: Value, max_bytes: usize) -> Value {
     let Ok(serialized) = serde_json::to_string(&result) else {
         return result;
     };
     if serialized.len() <= max_bytes {
         return result;
+    }
+    if let Some(shrunk) = shrink_object_fields_to_fit(&result, max_bytes) {
+        return shrunk;
     }
     const MARKER: &str = "[hasil tool terpotong: teks berikut bukan JSON utuh]\n";
     let mut inner_budget = max_bytes;

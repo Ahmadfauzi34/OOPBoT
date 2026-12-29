@@ -1820,6 +1820,52 @@ fn reg007_terminal_pty_echo_and_resize_without_tmp_hardcode() {
 }
 
 #[test]
+fn terminal_close_does_not_pay_full_sigterm_grace() {
+    // Kurasi #170-1: shell interaktif PTY mengabaikan SIGTERM, jadi
+    // tutup terminal dulu membayar grace 500ms penuh sebelum SIGKILL.
+    // SIGHUP dulu: exit harus tiba jauh sebelum grace habis.
+    #[cfg(unix)]
+    {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cwd = std::env::temp_dir().to_string_lossy().to_string();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let (server_stream, _) = listener.accept().unwrap();
+        let srv_read = std::io::BufReader::new(server_stream.try_clone().unwrap());
+        let srv_write = std::io::BufWriter::new(server_stream);
+        let server_handle = std::thread::spawn(move || {
+            run_terminal_loop(json!({ "cwd": cwd, "rows": 24, "cols": 80 }), srv_read, srv_write)
+                .unwrap();
+        });
+        let mut cli_read = std::io::BufReader::new(client.try_clone().unwrap());
+        // Beri shell waktu lahir interaktif sebelum ditutup.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let start = std::time::Instant::now();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut saw_exit = false;
+        let mut line = String::new();
+        while let Ok(n) = std::io::BufRead::read_line(&mut cli_read, &mut line) {
+            if n == 0 {
+                break;
+            }
+            if line.contains("oopbot_exit") {
+                saw_exit = true;
+                break;
+            }
+            line.clear();
+        }
+        let elapsed = start.elapsed();
+        drop(client);
+        server_handle.join().unwrap();
+        assert!(saw_exit, "terminal must emit oopbot_exit");
+        assert!(
+            elapsed < std::time::Duration::from_millis(400),
+            "tutup terminal membayar grace: {elapsed:?}"
+        );
+    }
+}
+
+#[test]
 fn reg_err_host_config_write_failures_return_io_error_instead_of_ok_true() {
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let temp_dir = std::env::temp_dir().join(format!("oopbot_host_io_err_{}_{}", epoch_ms(), seq));

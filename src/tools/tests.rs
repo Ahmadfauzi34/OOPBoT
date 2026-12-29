@@ -50,33 +50,74 @@ fn one_mb_tool_result_text_label_matches_byte_counts() {
 }
 
 #[test]
-fn large_json_tool_result_is_wrapped_as_marked_text_not_broken_json() {
-    // Falsifier PR2: hasil JSON besar tidak terkirim sebagai JSON rusak.
+fn large_json_tool_result_shrinks_longest_field_keeping_structure() {
+    // Hasil objek besar: field string terpanjang disusutkan berlabel,
+    // struktur dan field lain utuh, serialisasi akhir muat cap.
     let result = json!({ "exit_code": 0, "stdout": "x".repeat(1_000_000) });
-    let serialized_len = serde_json::to_string(&result).unwrap().len();
-    let wrapped = truncate_tool_result_for_context(result, 10_000);
-    assert_eq!(wrapped["truncated"], json!(true));
-    let text = wrapped["text"].as_str().expect("wrapper harus berisi teks");
-    assert!(
-        text.contains("bukan JSON utuh"),
-        "penanda bukan-JSON hilang: {:.120}",
-        text
-    );
-    assert!(
-        serde_json::from_str::<serde_json::Value>(text).is_err(),
-        "teks terpotong tidak boleh pura-pura JSON yang valid"
-    );
-    let (shown, total, dropped, _) = parse_truncation_label(text);
-    assert_eq!(total, serialized_len);
+    let shrunk = truncate_tool_result_for_context(result, 10_000);
+    assert_eq!(shrunk["exit_code"], json!(0));
+    let stdout = shrunk["stdout"].as_str().expect("stdout harus tetap string");
+    let (shown, total, dropped, _) = parse_truncation_label(stdout);
+    assert_eq!(total, 1_000_000, "label menamai total field asli");
     assert_eq!(shown + dropped, total);
     assert!(
-        serde_json::to_string(&wrapped).unwrap().len() <= 10_000,
-        "wrapper terserialisasi melewati batas konteks"
+        serde_json::to_string(&shrunk).unwrap().len() <= 10_000,
+        "hasil terserialisasi melewati batas konteks"
     );
 
     // Hasil kecil lolos apa adanya sebagai nilai, bukan teks.
     let small = json!({ "ok": true });
     assert_eq!(truncate_tool_result_for_context(small.clone(), 10_000), small);
+}
+
+#[test]
+fn whole_field_under_its_cap_is_not_wrapped_by_escaping_overhead() {
+    // Kurasi #171-1: content utuh di bawah cap field 100_000, tapi
+    // escaping newline mendorong serialisasi melewati cap konteks
+    // yang sama. Dulu: wrapper, tengah dibuang, struktur hilang.
+    // Kini: content disusutkan seperlunya berlabel, field lain utuh,
+    // `truncated` dibalik jujur.
+    let content = "baris kode yang cukup panjang untuk file nyata\n".repeat(2_100);
+    assert!(content.len() < 100_000, "content {} harus di bawah cap field", content.len());
+    let result = json!({
+        "path": "src/main.rs",
+        "content": content,
+        "truncated": false,
+        "total_lines": 2_100,
+    });
+    assert!(
+        serde_json::to_string(&result).unwrap().len() > MAX_TOOL_RESULT_CONTEXT_BYTES,
+        "fixture harus melewati cap konteks lewat escaping"
+    );
+    let out = truncate_tool_result_for_context(result, MAX_TOOL_RESULT_CONTEXT_BYTES);
+    assert_eq!(out["path"], json!("src/main.rs"));
+    assert_eq!(out["total_lines"], json!(2_100));
+    assert_eq!(out["truncated"], json!(true), "truncated harus jujur");
+    assert!(out.get("text").is_none(), "tidak boleh jadi wrapper: {out:.120}");
+    let shown_content = out["content"].as_str().unwrap();
+    let (shown, total, dropped, _) = parse_truncation_label(shown_content);
+    assert_eq!(shown + dropped, total);
+    assert!(
+        serde_json::to_string(&out).unwrap().len() <= MAX_TOOL_RESULT_CONTEXT_BYTES,
+        "hasil akhir melewati cap konteks"
+    );
+}
+
+#[test]
+fn bulk_without_shrinkable_field_falls_back_to_marked_wrapper() {
+    // Bulk non-string tidak bisa disusutkan per field: wrapper penanda
+    // berisi teks bukan-JSON, berlabel total serialisasi asli.
+    let result = json!({ "angka": (0..5_000).collect::<Vec<i64>>() });
+    let serialized_len = serde_json::to_string(&result).unwrap().len();
+    let wrapped = truncate_tool_result_for_context(result, 10_000);
+    assert_eq!(wrapped["truncated"], json!(true));
+    let text = wrapped["text"].as_str().expect("wrapper harus berisi teks");
+    assert!(text.contains("bukan JSON utuh"), "penanda hilang: {:.120}", text);
+    assert!(serde_json::from_str::<serde_json::Value>(text).is_err());
+    let (shown, total, dropped, _) = parse_truncation_label(text);
+    assert_eq!(total, serialized_len);
+    assert_eq!(shown + dropped, total);
+    assert!(serde_json::to_string(&wrapped).unwrap().len() <= 10_000);
 }
 
 #[test]
@@ -151,6 +192,60 @@ async fn shell_binary_output_label_counts_raw_bytes() {
     // HEAD+TAIL 8 byte mentah + 1 byte per karakter pengganti.
     assert_eq!(shown, 8 + stdout.matches('\u{fffd}').count());
     assert!(shown < stdout.len() - label_len - 2);
+}
+
+#[tokio::test]
+async fn shell_background_child_holding_pipe_does_not_hang_result() {
+    // Pemimpin selesai seketika, anak latar memegang pipa 30 detik:
+    // hasil harus kembali sesudah grace join (2 dtk), anak latar mati
+    // bersama grupnya, dan peristiwa itu ber-receipt guard di stderr.
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot-pipe-join-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pid_file = dir.join("bg.pid");
+    let start = std::time::Instant::now();
+    let out = RunShell
+        .execute(&json!({
+            "command": format!("sleep 30 & echo $! > {}; echo hi", pid_file.display())
+        }))
+        .await
+        .unwrap();
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(10),
+        "join pipa menggantung hasil: {:?}",
+        start.elapsed()
+    );
+    assert_eq!(out["stdout"].as_str().unwrap().trim(), "hi");
+    let stderr = out["stderr"].as_str().unwrap();
+    assert!(
+        stderr.contains("guard: pipe tool=run_shell batas=2s sebab=pipa-tidak-tutup"),
+        "receipt pipe hilang: {stderr}"
+    );
+    #[cfg(unix)]
+    {
+        let bg_pid: u32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut dead = false;
+        for _ in 0..50 {
+            // SAFETY: sinyal 0 hanya memeriksa eksistensi.
+            if unsafe { libc::kill(bg_pid as libc::pid_t, 0) } != 0 {
+                dead = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(dead, "anak latar {bg_pid} tertinggal hidup");
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
