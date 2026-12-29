@@ -261,8 +261,13 @@ fn config_store_roundtrips_auth_settings_and_models_with_secure_permissions() {
     std::fs::create_dir_all(&dir).unwrap();
 
     // 1. save_auth_key dengan base_url menulis system/auth.json (0o600) + system/models.json
-    store::save_auth_key(&dir, "openrouter", "sk-or-test", Some("https://openrouter.ai/api/v1"))
-        .unwrap();
+    store::save_auth_key(
+        &dir,
+        "openrouter",
+        "sk-or-test",
+        Some("https://openrouter.ai/api/v1"),
+    )
+    .unwrap();
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
         extract_auth_credentials(&auth, "openrouter"),
@@ -387,10 +392,14 @@ fn credential_stage1_single_source_0600_and_corrupt_quarantine() {
     let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
     assert!(!models_raw.contains("fresh-secret"), "{}", models_raw);
     let models = read_json_file(&dir.join("system/models.json"));
+    assert!(models["providers"]["google"]["scannedKeyFingerprint"].is_null());
+    let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
-        models["providers"]["google"]["scannedKeyFingerprint"],
+        auth["google"]["scannedKeyFingerprint"],
         store::key_fingerprint("fresh-secret")
     );
+    assert!(store::scanned_key_matches(&dir, "google", "fresh-secret"));
+    assert!(!store::scanned_key_matches(&dir, "google", ""));
     assert!(models["providers"]["google"]["scannedApiKey"].is_null());
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -444,12 +453,216 @@ fn credential_stage1_legacy_only_key_migrates_and_non_utf8_quarantined() {
         .flatten()
         .collect();
     assert_eq!(conflicts.len(), 1);
-    assert_eq!(std::fs::read(conflicts[0].path()).unwrap(), vec![0xff, 0xfe, b'{']);
+    assert_eq!(
+        std::fs::read(conflicts[0].path()).unwrap(),
+        vec![0xff, 0xfe, b'{']
+    );
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
         extract_auth_credentials(&auth, "google"),
         Some(("fresh".to_string(), "api_key"))
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn credential_stage1_strip_pattern_url_and_migration_forms() {
+    let mut value = json!({
+        "webSearch": {
+            "tavilyApiKey": "tavily-secret",
+            "braveApiKey": "brave-secret",
+            "serperApiKey": "serper-secret",
+            "searxngUrl": "https://user:pass@example.test/search?api_key=query-secret&q=hi"
+        },
+        "api_key": "a",
+        "ApiKey": "b",
+        "bearer": "c",
+        "credentials": { "x": "d" },
+        "privateKey": "e",
+        "baseUrl": "https://example.test/v1?token=query-secret&x=1",
+        "keep": "no-api-key",
+        "apiKey": "no-api-key"
+    });
+    store::strip_credential_fields(&mut value);
+    let raw = value.to_string();
+    for secret in [
+        "tavily-secret",
+        "brave-secret",
+        "serper-secret",
+        "query-secret",
+        "user:pass",
+    ] {
+        assert!(!raw.contains(secret), "{} in {}", secret, raw);
+    }
+    assert_eq!(value["apiKey"], "no-api-key");
+    assert_eq!(
+        value["webSearch"]["searxngUrl"],
+        "https://example.test/search?q=hi"
+    );
+
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_forms_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(
+        dir.join("system/models.json"),
+        r#"{"providers":{
+            "a":{"auth":{"access":"oauth-legacy"}},
+            "b":{"token":"token-legacy"},
+            "c":{"scannedApiKey":"scanned-only"},
+            "d":{"apiKey":"must-not-overwrite"}
+        }}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"d":{"type":"oauth","refreshToken":"refresh-only"}}"#,
+    )
+    .unwrap();
+    store::cleanup_legacy_credential_copies(&dir).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "a"),
+        Some(("oauth-legacy".to_string(), "oauth"))
+    );
+    assert_eq!(
+        extract_auth_credentials(&auth, "b"),
+        Some(("token-legacy".to_string(), "api_key"))
+    );
+    assert_eq!(
+        extract_auth_credentials(&auth, "c"),
+        Some(("scanned-only".to_string(), "api_key"))
+    );
+    // OAuth refresh-only entry is never overwritten by migration.
+    assert_eq!(auth["d"]["refreshToken"], "refresh-only");
+    assert!(auth["d"]["apiKey"].is_null());
+    let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
+    for secret in [
+        "oauth-legacy",
+        "token-legacy",
+        "scanned-only",
+        "must-not-overwrite",
+    ] {
+        assert!(!models_raw.contains(secret), "{}", models_raw);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn credential_stage1_quarantine_failure_stops_and_stale_root_quarantined() {
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_quar_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    // conflicts as a regular file: quarantine cannot proceed, the
+    // corrupt original must stay untouched and the write must fail.
+    std::fs::write(dir.join("system/conflicts"), "blocker").unwrap();
+    std::fs::write(dir.join("system/auth.json"), "{corrupt").unwrap();
+    assert!(store::save_auth_key(&dir, "google", "fresh", None).is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("system/auth.json")).unwrap(),
+        "{corrupt"
+    );
+    std::fs::remove_file(dir.join("system/conflicts")).unwrap();
+
+    // Corrupt system auth + stale valid root auth: both quarantined,
+    // the rotated-away root key cannot resurrect via fallback.
+    std::fs::write(
+        dir.join("auth.json"),
+        r#"{"google":{"apiKey":"stale-root-secret"}}"#,
+    )
+    .unwrap();
+    store::save_auth_key(&dir, "google", "fresh", None).unwrap();
+    assert!(!dir.join("auth.json").exists());
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "google"),
+        Some(("fresh".to_string(), "api_key"))
+    );
+    let conflicts: Vec<_> = std::fs::read_dir(dir.join("system/conflicts"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(conflicts.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn credential_stage1_logout_purges_legacy_and_env_mirror() {
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_logout_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"google":{"apiKey":"active-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("auth.json"),
+        r#"{"google":{"apiKey":"root-secret"},"other":{"apiKey":"keep"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("system/models.json"),
+        r#"{"providers":{"google":{"apiKey":"legacy-secret","scannedApiKey":"legacy-secret"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("system/.env"),
+        "GEMINI_API_KEY=active-secret\nOTHER=1\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join(".env"), "GOOGLE_API_KEY=active-secret\n").unwrap();
+
+    store::remove_auth_key(&dir, "google").unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(extract_auth_credentials(&auth, "google"), None);
+    let root_auth = read_json_file(&dir.join("auth.json"));
+    assert_eq!(extract_auth_credentials(&root_auth, "google"), None);
+    assert_eq!(
+        extract_auth_credentials(&root_auth, "other"),
+        Some(("keep".to_string(), "api_key"))
+    );
+    let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
+    assert!(!models_raw.contains("legacy-secret"), "{}", models_raw);
+    assert!(!std::fs::read_to_string(dir.join("system/.env"))
+        .unwrap()
+        .contains("active-secret"));
+    assert!(!std::fs::read_to_string(dir.join(".env"))
+        .unwrap()
+        .contains("active-secret"));
+
+    // Empty save is logout too, and rotation updates the mirror.
+    std::fs::write(dir.join("system/.env"), "GEMINI_API_KEY=old\n").unwrap();
+    store::save_auth_key(&dir, "google", "rotated", None).unwrap();
+    assert!(std::fs::read_to_string(dir.join("system/.env"))
+        .unwrap()
+        .contains("GEMINI_API_KEY=rotated"));
+    store::save_auth_key(&dir, "google", "", None).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(extract_auth_credentials(&auth, "google"), None);
+    assert!(!std::fs::read_to_string(dir.join("system/.env"))
+        .unwrap()
+        .contains("rotated"));
     let _ = std::fs::remove_dir_all(&dir);
 }

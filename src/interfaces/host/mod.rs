@@ -95,6 +95,8 @@ pub async fn run_host_mode(mode: &str, port: u16) -> Result<(), BoxError> {
     // Migrasi entri mesin root -> system/ sebelum mode apa pun membaca
     // auth/settings/sesi; kegagalan tidak mengunci app (fallback root).
     migrate_machine_entries_best_effort(&config_dir);
+    crate::config::store::cleanup_legacy_credential_copies_best_effort(&config_dir);
+    backups::sweep_stale_backup_staging(&config_dir);
     // Rumah .oopbot: seed workspace/memori/.md create-if-absent (no-op bila sudah ada).
     home_seed::seed_oopbot_home(&config_dir);
 

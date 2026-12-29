@@ -115,13 +115,52 @@ fn load_providers_uses_scanned_models_without_mixing_hardcoded_models() {
 
     // Verifikasi sidik kunci scan tersimpan, kuncinya sendiri tidak
     let read_back = read_json_file(&tmp.join("system/models.json"));
+    assert!(read_back["providers"]["google"]["scannedKeyFingerprint"].is_null());
+    let auth_back = read_json_file(&tmp.join("system/auth.json"));
     assert_eq!(
-        read_back["providers"]["google"]["scannedKeyFingerprint"].as_str(),
+        auth_back["google"]["scannedKeyFingerprint"].as_str(),
         Some(crate::config::store::key_fingerprint("test-api-key").as_str())
     );
     assert!(read_back["providers"]["google"]["scannedApiKey"].is_null());
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn credential_stage1_rpc_auth_wins_over_legacy_models_key() {
+    let tmp = TempConfigGuard::new("cred_rpc_auth_wins");
+    std::fs::create_dir_all(tmp.path().join("system")).unwrap();
+    std::fs::write(
+        tmp.path().join("system/auth.json"),
+        json!({ "custom": { "type": "api_key", "apiKey": "rotated-secret" } }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("system/models.json"),
+        json!({
+            "providers": {
+                "custom": {
+                    "baseUrl": "https://example.test/v1",
+                    "api": "openai-completions",
+                    "apiKey": "revoked-legacy-secret",
+                    "models": [{ "id": "m1", "name": "M1" }]
+                },
+                "legacy-only": {
+                    "baseUrl": "https://example.test/v1",
+                    "api": "openai-completions",
+                    "apiKey": "legacy-only-secret",
+                    "models": [{ "id": "m2", "name": "M2" }]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let providers = load_providers(tmp.path(), &ModelCatalog::builtin());
+    assert_eq!(providers["custom"].api_key, "rotated-secret");
+    assert!(providers["custom"].has_auth);
+    // Legacy-only remains a read fallback until startup cleanup migrates it.
+    assert_eq!(providers["legacy-only"].api_key, "legacy-only-secret");
 }
 
 #[test]

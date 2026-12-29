@@ -1,7 +1,7 @@
 use super::save_auth_key;
 use crate::common::error::{extract_error_from_value, is_html_error_body};
-use crate::common::fs::{read_json_file, write_json_atomic};
-use crate::common::system_dir::{machine_read_path, machine_write_path};
+use crate::common::fs::read_json_file;
+use crate::common::system_dir::machine_read_path;
 use crate::config::store as config_store;
 use crate::config::{
     builtin_providers, extract_auth_credentials, parse_models_response, resolve_model_scope,
@@ -22,7 +22,10 @@ pub(super) fn read_json_object_with_error(path: &Path) -> (Value, Option<String>
                 Ok(val) if val.is_object() => (val, None),
                 Ok(_) => (
                     json!({}),
-                    Some(format!("{} must contain a JSON object", path.file_name().unwrap_or_default().to_string_lossy())),
+                    Some(format!(
+                        "{} must contain a JSON object",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    )),
                 ),
                 Err(err) => (json!({}), Some(format!("Invalid JSON: {}", err))),
             }
@@ -47,7 +50,12 @@ pub(super) fn handle_auth_status(config_dir: &Path) -> Value {
 
     // 6 built-in providers bawaan Android
     let builtin_specs = [
-        ("google", "Google Gemini", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        (
+            "google",
+            "Google Gemini",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+        ),
         ("anthropic", "Anthropic Claude", "ANTHROPIC_API_KEY", ""),
         ("openai-codex", "OpenAI", "OPENAI_API_KEY", ""),
         ("openrouter", "OpenRouter", "OPENROUTER_API_KEY", ""),
@@ -70,7 +78,10 @@ pub(super) fn handle_auth_status(config_dir: &Path) -> Value {
             if let Some(arr) = pval.get("models").and_then(|v| v.as_array()) {
                 for m_item in arr {
                     if let Some(info) = ModelInfo::from_oopbot_json(m_item, pid, api) {
-                        if !universe.iter().any(|u| u.provider == *pid && u.id == info.id) {
+                        if !universe
+                            .iter()
+                            .any(|u| u.provider == *pid && u.id == info.id)
+                        {
                             universe.push(info);
                         }
                     }
@@ -167,9 +178,13 @@ pub(super) fn handle_auth_status(config_dir: &Path) -> Value {
         let enabled = scope_refs.as_ref().map(|refs| {
             refs.iter()
                 .filter_map(|ref_str| {
-                    ref_str
-                        .split_once('/')
-                        .and_then(|(p, m)| if p == id { Some(m.to_string()) } else { None })
+                    ref_str.split_once('/').and_then(|(p, m)| {
+                        if p == id {
+                            Some(m.to_string())
+                        } else {
+                            None
+                        }
+                    })
                 })
                 .collect::<Vec<String>>()
         });
@@ -292,7 +307,6 @@ pub(super) fn handle_logout(config_dir: &Path, params: &Value) -> Value {
 pub(super) fn handle_provider_save(config_dir: &Path, params: &Value) -> Value {
     let id = params["id"].as_str().unwrap_or_default();
     if !id.is_empty() {
-        let models_path = machine_write_path(config_dir, "models.json");
         let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
         if !models_json.is_object() {
             models_json = json!({ "providers": {} });
@@ -317,20 +331,14 @@ pub(super) fn handle_provider_save(config_dir: &Path, params: &Value) -> Value {
             entry["apiKey"] = json!("no-api-key");
         }
         models_json["providers"][id] = entry;
-        if let Err(e) = config_store::migrate_legacy_models_keys(config_dir, &models_json, Some(id))
-        {
-            return io_error_result("migrate legacy credentials", e);
+        // Auth dulu: kunci baru/kosong/no-api-key diterapkan sebelum
+        // models di-strip, jadi gagal tulis models tidak menghapus
+        // kunci lama tanpa pengganti dan tidak menghidupkannya lagi.
+        if let Err(e) = save_auth_key(config_dir, id, api_key) {
+            return io_error_result("save auth.json", e);
         }
-        config_store::strip_credential_fields(&mut models_json);
-        config_store::quarantine_corrupt_config(config_dir, "models.json");
-        if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
+        if let Err(e) = config_store::write_models_json(config_dir, &mut models_json, Some(id)) {
             return io_error_result("save models.json", e);
-        }
-
-        if !api_key.is_empty() {
-            if let Err(e) = save_auth_key(config_dir, id, api_key) {
-                return io_error_result("save auth.json", e);
-            }
         }
     }
     json!({
@@ -343,23 +351,20 @@ pub(super) fn handle_provider_save(config_dir: &Path, params: &Value) -> Value {
 pub(super) fn handle_provider_remove(config_dir: &Path, params: &Value) -> Value {
     let id = params["id"].as_str().unwrap_or_default();
     if !id.is_empty() {
-        let models_path = machine_write_path(config_dir, "models.json");
-        let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
-        if let Some(providers) = models_json.get_mut("providers").and_then(|p| p.as_object_mut()) {
-            providers.remove(id);
-            if let Err(e) =
-                config_store::migrate_legacy_models_keys(config_dir, &models_json, Some(id))
-            {
-                return io_error_result("migrate legacy credentials", e);
-            }
-            config_store::strip_credential_fields(&mut models_json);
-            config_store::quarantine_corrupt_config(config_dir, "models.json");
-            if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
-                return io_error_result("update models.json", e);
-            }
-        }
+        // Logout/remove tuntas dulu (auth+legacy+.env), baru models.
         if let Err(e) = config_store::remove_auth_key(config_dir, id) {
             return io_error_result("update auth.json", e);
+        }
+        let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
+        if let Some(providers) = models_json
+            .get_mut("providers")
+            .and_then(|p| p.as_object_mut())
+        {
+            providers.remove(id);
+            if let Err(e) = config_store::write_models_json(config_dir, &mut models_json, Some(id))
+            {
+                return io_error_result("update models.json", e);
+            }
         }
     }
     json!({
@@ -394,7 +399,6 @@ pub(super) fn handle_subscription_models(params: &Value) -> Value {
 pub(super) fn handle_subscription_save(config_dir: &Path, params: &Value) -> Value {
     let provider_id = params["providerId"].as_str().unwrap_or_default();
     if !provider_id.is_empty() {
-        let models_path = machine_write_path(config_dir, "models.json");
         let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
         if !models_json.is_object() {
             models_json = json!({ "providers": {} });
@@ -408,17 +412,11 @@ pub(super) fn handle_subscription_save(config_dir: &Path, params: &Value) -> Val
         if let Some(models) = params.get("models") {
             models_json["providers"][provider_id]["models"] = models.clone();
         }
-        if let Err(e) = config_store::migrate_legacy_models_keys(config_dir, &models_json, None) {
-            return io_error_result("migrate legacy credentials", e);
-        }
-        config_store::strip_credential_fields(&mut models_json);
-        config_store::quarantine_corrupt_config(config_dir, "models.json");
-        if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
+        if let Err(e) = config_store::write_models_json(config_dir, &mut models_json, None) {
             return io_error_result("save models.json", e);
         }
 
         if let Some(enabled) = params.get("enabled").and_then(|e| e.as_array()) {
-            let settings_path = machine_write_path(config_dir, "settings.json");
             let mut settings = read_json_file(&machine_read_path(config_dir, "settings.json"));
             if !settings.is_object() {
                 settings = json!({});
@@ -445,8 +443,7 @@ pub(super) fn handle_subscription_save(config_dir: &Path, params: &Value) -> Val
                 }
             }
             settings["enabledModels"] = json!(enabled_models);
-            config_store::quarantine_corrupt_config(config_dir, "settings.json");
-            if let Err(e) = write_json_atomic(&settings_path, &settings, Some(0o600)) {
+            if let Err(e) = config_store::write_settings_json(config_dir, &settings) {
                 return io_error_result("save settings.json", e);
             }
         }
@@ -471,7 +468,6 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
         .cloned()
         .unwrap_or_default();
 
-    let models_path = machine_write_path(config_dir, "models.json");
     let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
     if !models_json.is_object() {
         models_json = json!({ "providers": {} });
@@ -481,7 +477,6 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
     }
     let before_models = models_json.clone();
 
-    let settings_path = machine_write_path(config_dir, "settings.json");
     let (mut settings_json, settings_err) =
         read_json_object_with_error(&machine_read_path(config_dir, "settings.json"));
     let before_settings = settings_json.clone();
@@ -489,7 +484,11 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
     let mut model_ids: Vec<String> = Vec::new();
     let mut normalized_models: Vec<Value> = Vec::new();
     for m in &raw_models {
-        if let Some(id) = m.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        if let Some(id) = m
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
             model_ids.push(id.to_string());
             let mut obj = m.as_object().cloned().unwrap_or_default();
             obj.insert("id".to_string(), json!(id));
@@ -533,6 +532,16 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
         }
     }
 
+    // Kunci lokal nyata ke auth dulu; kosong/no-api-key menghapus
+    // kredensial lama supaya tidak bangkit dari fallback.
+    if let Err(e) = save_auth_key(config_dir, LOCAL_PROVIDER, api_key) {
+        return json!({
+            "type": "oopbot_result",
+            "ok": false,
+            "code": "io_error",
+            "error": format!("Failed to save auth.json: {}", e)
+        });
+    }
     if let Err(e) =
         config_store::migrate_legacy_models_keys(config_dir, &models_json, Some(LOCAL_PROVIDER))
     {
@@ -546,8 +555,9 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
     config_store::strip_credential_fields(&mut models_json);
     let models_changed = models_json != before_models;
     if models_changed {
-        config_store::quarantine_corrupt_config(config_dir, "models.json");
-        if let Err(e) = write_json_atomic(&models_path, &models_json, Some(0o600)) {
+        if let Err(e) =
+            config_store::write_models_json(config_dir, &mut models_json, Some(LOCAL_PROVIDER))
+        {
             return json!({
                 "type": "oopbot_result",
                 "ok": false,
@@ -595,7 +605,11 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
             .unwrap_or_default();
         overrides.retain(|k, _| !k.starts_with(&format!("{}/", LOCAL_PROVIDER)));
         for m in &raw_models {
-            let Some(id) = m.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+            let Some(id) = m
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            else {
                 continue;
             };
             if let (Some(ctx), Some(max_tok)) = (
@@ -627,8 +641,7 @@ pub(super) fn handle_local_models_sync(config_dir: &Path, params: &Value) -> Val
 
         settings_changed = settings_json != before_settings;
         if settings_changed {
-            config_store::quarantine_corrupt_config(config_dir, "settings.json");
-            if let Err(e) = write_json_atomic(&settings_path, &settings_json, Some(0o600)) {
+            if let Err(e) = config_store::write_settings_json(config_dir, &settings_json) {
                 return json!({
                     "type": "oopbot_result",
                     "ok": false,
@@ -674,7 +687,10 @@ pub(super) fn extract_server_error_message(body: &str) -> String {
 
 pub(super) fn is_valid_http_url(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("http://").or_else(|| lower.strip_prefix("https://")) {
+    if let Some(rest) = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"))
+    {
         let host = rest.split('/').next().unwrap_or("");
         !host.is_empty() && !host.contains(char::is_whitespace)
     } else {
@@ -685,7 +701,10 @@ pub(super) fn is_valid_http_url(raw: &str) -> bool {
 pub(super) async fn handle_provider_models(params: &Value) -> Value {
     let base_url = params["baseUrl"].as_str().unwrap_or("").trim();
     let api_key = params["apiKey"].as_str().unwrap_or("").trim();
-    let api = params["api"].as_str().unwrap_or("openai-completions").trim();
+    let api = params["api"]
+        .as_str()
+        .unwrap_or("openai-completions")
+        .trim();
 
     if !is_valid_http_url(base_url) {
         return json!({
@@ -845,9 +864,8 @@ pub(super) async fn handle_provider_models(params: &Value) -> Value {
         }
     };
 
-    let has_openai_null_list =
-        body_json.get("object").and_then(|v| v.as_str()) == Some("list")
-            && body_json.get("data").is_some_and(|v| v.is_null());
+    let has_openai_null_list = body_json.get("object").and_then(|v| v.as_str()) == Some("list")
+        && body_json.get("data").is_some_and(|v| v.is_null());
     let has_valid_list = has_openai_null_list
         || body_json.get("data").and_then(|v| v.as_array()).is_some()
         || body_json.get("models").and_then(|v| v.as_array()).is_some()
@@ -932,4 +950,3 @@ pub(super) fn handle_save_default_model(config_dir: &Path, params: &Value) -> Va
         "data": {}
     })
 }
-

@@ -184,6 +184,7 @@ fn cli_config_dir() -> PathBuf {
 /// Mode `--mode scan-models`: scan daftar model live dari provider & cetak JSON ke stdout.
 pub async fn run_scan_models() -> Result<(), BoxError> {
     migrate_machine_entries_best_effort(&cli_config_dir());
+    crate::config::store::cleanup_legacy_credential_copies_best_effort(&cli_config_dir());
     let (api_key, base_url) = if let Some(k) = env::var("OOPBOT_SCAN_API_KEY")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -233,6 +234,7 @@ pub async fn run_interactive_or_prompt(cli: CliArgs) -> Result<(), BoxError> {
     // CLI yang start sendiri menjalankan migrasi yang sama sebelum
     // kredensial/plugin membaca config; hasil sama siapa pun duluan.
     migrate_machine_entries_best_effort(&cli_config_dir());
+    crate::config::store::cleanup_legacy_credential_copies_best_effort(&cli_config_dir());
     let creds = match resolve_cli_credentials(cli.model.as_deref()) {
         Some(c) => c,
         None => {

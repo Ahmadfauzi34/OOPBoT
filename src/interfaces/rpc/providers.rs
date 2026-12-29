@@ -218,14 +218,14 @@ impl RpcRuntime {
             .as_array()
             .map(|a| !a.is_empty())
             .unwrap_or(false);
-        // Sidik kunci hasil scan; salinan mentah legacy hanya dibaca
-        // sampai tulis models berikutnya membersihkannya.
-        let scanned_fingerprint = prov_entry["scannedKeyFingerprint"].as_str().unwrap_or("");
-        let scanned_key_legacy = prov_entry["scannedApiKey"].as_str().unwrap_or("");
+        // Sidik scan tinggal di auth.json; legacy mentah non-kosong
+        // hanya dibaca sampai tulis models berikutnya membersihkan.
         if has_saved_models
-            && (scanned_fingerprint
-                == crate::config::store::key_fingerprint(&ep.api_key)
-                || scanned_key_legacy == ep.api_key)
+            && crate::config::store::scanned_key_matches(
+                &self.config_dir,
+                &active_provider,
+                &ep.api_key,
+            )
         {
             None
         } else {
@@ -350,10 +350,15 @@ pub(super) fn load_providers(config_dir: &Path, catalog: &ModelCatalog) -> HashM
                 || id == "oopbot-local"
                 || base_url.contains("127.0.0.1")
                 || base_url.contains("localhost");
-            let api_key = if !raw_model_key.is_empty() && raw_model_key != "no-api-key" {
+            // Auth menang atas salinan legacy: kunci terotasi atau
+            // terhapus di auth tidak boleh kalah oleh models lama.
+            let auth_key = extract_auth_key(&auth_json, id);
+            let api_key = if !auth_key.is_empty() {
+                auth_key
+            } else if !raw_model_key.is_empty() && raw_model_key != "no-api-key" {
                 raw_model_key.to_string()
             } else {
-                extract_auth_key(&auth_json, id)
+                String::new()
             };
             let has_auth = !api_key.is_empty() || is_keyless_local;
 
