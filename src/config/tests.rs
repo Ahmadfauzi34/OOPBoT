@@ -481,6 +481,19 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
         "credentials": { "x": "d" },
         "privateKey": "e",
         "baseUrl": "https://example.test/v1?token=query-secret&x=1",
+        "fragUrl": "https://example.test/cb#state=ok;access_token=frag-secret",
+        "fragUrl2": "https://example.test/cb#access_token=frag2-secret&state=ok",
+        "apiKeys": ["plural-secret"],
+        "tokens": ["tokens-secret"],
+        "passwd": "passwd-secret",
+        "userPasswd": "userpasswd-secret",
+        "pwd": "pwd-secret",
+        "userPwd": "userpwd-secret",
+        "cookie": "cookie-secret",
+        "cookies": "cookies-secret",
+        "sessionCookie": "sessioncookie-secret",
+        "sessionId": "sessionid-secret",
+        "session_id": "session-id-secret",
         "keep": "no-api-key",
         "apiKey": "no-api-key"
     });
@@ -492,14 +505,24 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
         "serper-secret",
         "query-secret",
         "frag-secret",
+        "frag2-secret",
         "plural-secret",
+        "tokens-secret",
         "passwd-secret",
+        "userpasswd-secret",
         "pwd-secret",
+        "userpwd-secret",
         "cookie-secret",
+        "cookies-secret",
+        "sessioncookie-secret",
+        "sessionid-secret",
+        "session-id-secret",
         "user:pass",
     ] {
         assert!(!raw.contains(secret), "{} in {}", secret, raw);
     }
+    assert_eq!(value["fragUrl"], "https://example.test/cb#state=ok");
+    assert_eq!(value["fragUrl2"], "https://example.test/cb#state=ok");
     assert_eq!(value["apiKey"], "no-api-key");
     assert_eq!(
         value["webSearch"]["searxngUrl"],
@@ -524,13 +547,17 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
             "c":{"scannedApiKey":"scanned-only"},
             "d":{"apiKey":"must-not-overwrite"},
             "e":{"apiKey":"type-only-legacy"},
-            "f":{"apiKey":"note-only-legacy"}
+            "f":{"apiKey":"note-only-legacy"},
+            "g":{"apiKey":"wadah-auth-legacy"},
+            "h":{"apiKey":"wadah-credentials-legacy"},
+            "i":{"apiKey":"must-not-overwrite-nested"},
+            "j":{"apiKey":"must-not-overwrite-wadah"}
         }}"#,
     )
     .unwrap();
     std::fs::write(
         dir.join("system/auth.json"),
-        r#"{"d":{"type":"oauth","refreshToken":"refresh-only"},"e":{"type":"api_key"},"f":{"note":"hi"}}"#,
+        r#"{"d":{"type":"oauth","refreshToken":"refresh-only"},"e":{"type":"api_key"},"f":{"note":"hi"},"g":{"auth":{"type":"oauth"}},"h":{"credentials":{"note":"hi"}},"i":{"auth":{"refreshToken":"nested-refresh"}},"j":{"credentials":{"apiKey":"wadah-key"}}}"#,
     )
     .unwrap();
     store::cleanup_legacy_credential_copies(&dir).unwrap();
@@ -553,12 +580,24 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
     // Entri type-only/note-only tanpa kredensial tidak menghalangi migrasi.
     assert_eq!(auth["e"]["apiKey"], "type-only-legacy");
     assert_eq!(auth["f"]["apiKey"], "note-only-legacy");
+    // Wadah bersarang type-only/note-only juga tidak menghalangi.
+    assert_eq!(auth["g"]["apiKey"], "wadah-auth-legacy");
+    assert_eq!(auth["h"]["apiKey"], "wadah-credentials-legacy");
+    // Refresh/kunci nyata di dalam wadah tetap tidak ditimpa.
+    assert_eq!(auth["i"]["auth"]["refreshToken"], "nested-refresh");
+    assert!(auth["i"]["apiKey"].is_null());
+    assert_eq!(auth["j"]["credentials"]["apiKey"], "wadah-key");
+    assert!(auth["j"]["apiKey"].is_null());
     let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
     for secret in [
         "oauth-legacy",
         "token-legacy",
         "scanned-only",
         "must-not-overwrite",
+        "wadah-auth-legacy",
+        "wadah-credentials-legacy",
+        "must-not-overwrite-nested",
+        "must-not-overwrite-wadah",
     ] {
         assert!(!models_raw.contains(secret), "{}", models_raw);
     }

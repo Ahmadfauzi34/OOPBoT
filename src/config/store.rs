@@ -57,7 +57,8 @@ fn is_credential_field(name: &str) -> bool {
         || n.ends_with("credentials")
         || n.ends_with("privatekey")
         // Bentuk jamak + nama lazim lain: apiKeys/tokens/secrets,
-        // passwd/pwd, cookie/session (termasuk sessionCookie).
+        // passwd/pwd (termasuk userPwd), cookie/cookies/session
+        // (termasuk sessionCookie, sessionId/session_id).
         || n.ends_with("apikeys")
         || n.ends_with("tokens")
         || n.ends_with("secrets")
@@ -65,20 +66,43 @@ fn is_credential_field(name: &str) -> bool {
         || n.ends_with("privatekeys")
         || matches!(n.as_str(), "passwd" | "pwd" | "cookie" | "session")
         || n.ends_with("passwd")
+        || n.ends_with("pwd")
         || n.ends_with("cookie")
+        || n.ends_with("cookies")
+        || n.ends_with("sessionid")
 }
 
 /// URL config bisa membawa kredensial tertanam
 /// (`https://user:pass@host/?api_key=…`): buang userinfo dan
 /// parameter query sensitif, sisanya dipertahankan.
 fn sanitize_param_pairs(raw: &str) -> String {
-    raw.split('&')
-        .filter(|pair| {
+    // Pemisah parameter bisa `&` atau `;` (fragment OAuth
+    // `#state=ok;access_token=…`): nilai keduanya, pemisah
+    // pasangan yang dipertahankan tidak diubah.
+    let mut segments: Vec<(&str, Option<char>)> = Vec::new();
+    let mut start = 0;
+    for (i, c) in raw.char_indices() {
+        if c == '&' || c == ';' {
+            segments.push((&raw[start..i], Some(c)));
+            start = i + c.len_utf8();
+        }
+    }
+    segments.push((&raw[start..], None));
+    let kept: Vec<(&str, Option<char>)> = segments
+        .into_iter()
+        .filter(|(pair, _)| {
             let key = pair.split('=').next().unwrap_or("");
             !is_credential_field(key)
         })
-        .collect::<Vec<_>>()
-        .join("&")
+        .collect();
+    let mut out = String::new();
+    for (i, (pair, delim)) in kept.iter().enumerate() {
+        out.push_str(pair);
+        if i + 1 < kept.len() {
+            out.push(delim.unwrap_or('&'));
+        }
+    }
+    out
 }
 
 fn sanitize_url_string(raw: &str) -> String {
@@ -306,6 +330,36 @@ fn legacy_provider_key(entry: &Value) -> Option<(String, &'static str)> {
     }
 }
 
+/// Apakah nilai di bawah field kredensial benar-benar membawa
+/// kredensial: string tak kosong, atau wadah (objek/array) yang
+/// di dalamnya ada string kredensial/refresh tak kosong. Wadah
+/// type-only/note-only (`{"auth":{"type":"oauth"}}`,
+/// `{"credentials":{"note":"hi"}}`) bukan kredensial — menilai
+/// objek tak kosong saja membuat kunci legacy hilang saat strip.
+fn credential_value_present(value: &Value) -> bool {
+    match value {
+        Value::String(s) => !s.trim().is_empty() && s.trim() != "no-api-key",
+        Value::Array(items) => items.iter().any(credential_value_present),
+        Value::Object(obj) => obj.iter().any(|(k, v)| {
+            k != "scannedKeyFingerprint" && is_credential_field(k) && credential_value_present(v)
+        }),
+        _ => false,
+    }
+}
+
+/// Entri auth yang menghalangi migrasi legacy: hanya yang
+/// berkredensial/refresh nyata (dinilai rekursif, wadah
+/// bersarang termasuk), bukan entri type-only/note-only.
+fn auth_entry_has_credential(entry: &Value) -> bool {
+    match entry {
+        Value::String(_) => credential_value_present(entry),
+        Value::Object(obj) => obj.iter().any(|(k, v)| {
+            k != "scannedKeyFingerprint" && is_credential_field(k) && credential_value_present(v)
+        }),
+        _ => false,
+    }
+}
+
 /// Migrasi kunci legacy models.json ke auth.json (0o600) sebelum
 /// strip membuangnya. Entri auth yang sudah ada tidak pernah
 /// ditimpa — termasuk entri OAuth refresh-only yang
@@ -355,21 +409,7 @@ pub(crate) fn migrate_legacy_models_keys(
         // Hanya entri berkredensial/refresh nyata yang menghalangi
         // migrasi: entri type-only/note-only tanpa kunci tidak boleh
         // membuat kunci legacy hilang saat strip.
-        let has_entry = existing.as_ref().is_some_and(|e| {
-            e.as_str().is_some_and(|s| !s.trim().is_empty())
-                || e.as_object().is_some_and(|o| {
-                    o.iter().any(|(k, v)| {
-                        k != "scannedKeyFingerprint"
-                            && is_credential_field(k)
-                            && match v {
-                                Value::String(s) => !s.trim().is_empty(),
-                                Value::Array(a) => !a.is_empty(),
-                                Value::Object(inner) => !inner.is_empty(),
-                                _ => false,
-                            }
-                    })
-                })
-        });
+        let has_entry = existing.as_ref().is_some_and(auth_entry_has_credential);
         if !has_entry {
             let mut entry = existing
                 .and_then(|e| e.as_object().cloned())

@@ -2940,6 +2940,28 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
         r#"{"apiKey":"bak-secret"}"#,
     )
     .unwrap();
+    std::fs::write(config_dir.join(".envrc"), "export KEY=envrc-secret\n").unwrap();
+    std::fs::write(
+        config_dir.join("credentials.yaml"),
+        "apiKey: credentials-yaml-secret\n",
+    )
+    .unwrap();
+    std::fs::write(config_dir.join("token.txt"), "token-txt-secret\n").unwrap();
+    std::fs::write(
+        config_dir.join("auth.json.old"),
+        r#"{"k":"auth-old-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/models.json~"),
+        r#"{"apiKey":"tilde-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/models.json.orig"),
+        r#"{"apiKey":"orig-secret"}"#,
+    )
+    .unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(
         config_dir.join("system/auth.json"),
@@ -2984,12 +3006,28 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
         "env-local-secret",
         "secret-file-secret",
         "bak-secret",
+        "envrc-secret",
+        "credentials-yaml-secret",
+        "token-txt-secret",
+        "auth-old-secret",
+        "tilde-secret",
+        "orig-secret",
     ] {
         assert!(!dump.contains(secret), "{} in {}", secret, dump);
     }
     assert!(!listing.contains(".env.local"), "{}", listing);
     assert!(!listing.contains("secret.json"), "{}", listing);
     assert!(!listing.contains("models.json.bak"), "{}", listing);
+    for name in [
+        ".envrc",
+        "credentials.yaml",
+        "token.txt",
+        "auth.json.old",
+        "models.json~",
+        "models.json.orig",
+    ] {
+        assert!(!listing.contains(name), "{} in {}", name, listing);
+    }
     let _ = std::fs::remove_dir_all(&root_dir);
 }
 
