@@ -2962,6 +2962,18 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
         r#"{"apiKey":"orig-secret"}"#,
     )
     .unwrap();
+    std::fs::write(config_dir.join("credentials"), "plain-credentials-secret\n").unwrap();
+    std::fs::write(config_dir.join("token"), "plain-token-secret\n").unwrap();
+    std::fs::write(
+        config_dir.join("oauth.json"),
+        r#"{"k":"oauth-json-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/settings.toml"),
+        "apiKey = \"toml-secret\"\n",
+    )
+    .unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(
         config_dir.join("system/auth.json"),
@@ -3012,6 +3024,10 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
         "auth-old-secret",
         "tilde-secret",
         "orig-secret",
+        "plain-credentials-secret",
+        "plain-token-secret",
+        "oauth-json-secret",
+        "toml-secret",
     ] {
         assert!(!dump.contains(secret), "{} in {}", secret, dump);
     }
@@ -3025,9 +3041,25 @@ fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
         "auth.json.old",
         "models.json~",
         "models.json.orig",
+        "config/credentials",
+        "config/token",
+        "oauth.json",
+        "settings.toml",
     ] {
         assert!(!listing.contains(name), "{} in {}", name, listing);
     }
+    // Manifest berskop, bukan klaim absolut; non-JSON disebut.
+    assert!(
+        dump.contains("known-credential-files-and-fields"),
+        "{}",
+        dump
+    );
+    assert_eq!(
+        created["data"]["nonJsonConfigExcluded"],
+        json!(["system/settings.toml"]),
+        "{}",
+        created
+    );
     let _ = std::fs::remove_dir_all(&root_dir);
 }
 
@@ -3135,13 +3167,32 @@ fn credential_stage1_stale_backup_staging_swept() {
     let _ = std::fs::remove_dir_all(&root_dir);
     let config_dir = root_dir.join(".oopbot");
     std::fs::create_dir_all(&config_dir).unwrap();
-    let stale = root_dir.join(".oopbot.restore-1-2-3");
-    std::fs::create_dir_all(&stale).unwrap();
-    std::fs::write(stale.join("auth.json"), "secret").unwrap();
+    // Staging proses hidup (pid sendiri) segar dipertahankan.
+    let live = root_dir.join(format!(
+        ".oopbot.restore-1-{}-3",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&live).unwrap();
+    std::fs::write(live.join("auth.json"), "secret").unwrap();
     super::backups::sweep_stale_backup_staging(&config_dir);
-    // Fresh staging is kept (concurrent process protection).
+    assert!(live.exists());
+    // Staging pid mati disapu seketika, tidak menunggu 1 jam.
+    let dead = root_dir.join(".oopbot.restore-1-2147483647-3");
+    std::fs::create_dir_all(&dead).unwrap();
+    std::fs::write(dead.join("auth.json"), "secret").unwrap();
+    super::backups::sweep_stale_backup_staging(&config_dir);
+    assert!(!dead.exists());
+    assert!(live.exists());
+    // Nama tanpa pid terparse jatuh ke ambang umur.
+    let stale = root_dir.join(".staging-bukan-pid");
+    std::fs::create_dir_all(&stale).unwrap();
+    super::backups::sweep_stale_backup_staging(&config_dir);
     assert!(stale.exists());
     super::backups::sweep_stale_backup_staging_older_than(&config_dir, std::time::Duration::ZERO);
     assert!(!stale.exists());
+    // Deteksi link tar gagal = Err fail-closed, bukan kosong.
+    assert!(
+        super::backups::tar_link_entries(&root_dir.join("tidak-ada.tar.gz")).is_err()
+    );
     let _ = std::fs::remove_dir_all(&root_dir);
 }

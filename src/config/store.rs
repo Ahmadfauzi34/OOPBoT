@@ -70,6 +70,19 @@ fn is_credential_field(name: &str) -> bool {
         || n.ends_with("cookie")
         || n.ends_with("cookies")
         || n.ends_with("sessionid")
+        // Sufiks eksplisit daftar formal #60 (bukan generik
+        // `*key`: monkey/keyboard tetap aman): secretKey,
+        // accessKeyId/aws_secret_access_key, encryptionKey,
+        // signingKey, sessionKey, passphrase.
+        || n.ends_with("secretkey")
+        || n.ends_with("accesskey")
+        || n.ends_with("accesskeyid")
+        || n.ends_with("encryptionkey")
+        || n.ends_with("signingkey")
+        || n.ends_with("sessionkey")
+        || n.ends_with("passphrase")
+        || n.ends_with("passphrases")
+        || matches!(n.as_str(), "oauth" | "refresh")
 }
 
 /// URL config bisa membawa kredensial tertanam
@@ -92,7 +105,9 @@ fn sanitize_param_pairs(raw: &str) -> String {
         .into_iter()
         .filter(|(pair, _)| {
             let key = pair.split('=').next().unwrap_or("");
-            !is_credential_field(key)
+            // Nama persen-terkode dinilai sesudah decode:
+            // `api%5Fkey=` adalah api_key, bukan nama netral.
+            !is_credential_field(&percent_decode(key))
         })
         .collect();
     let mut out = String::new();
@@ -105,11 +120,44 @@ fn sanitize_param_pairs(raw: &str) -> String {
     out
 }
 
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let decoded = if bytes[i] == b'%' && i + 2 < bytes.len() {
+            match (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                (Some(hi), Some(lo)) => Some((hi * 16 + lo) as u8),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(byte) = decoded {
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn sanitize_url_string(raw: &str) -> String {
-    let Some(scheme_end) = raw.find("://") else {
-        return raw.to_string();
+    // Scheme-relative `//user:pass@host/?secretKey=…` membawa
+    // kredensial yang sama tanpa skema; nilai sama.
+    let (scheme, rest) = if let Some(rest) = raw.strip_prefix("//") {
+        ("//", rest)
+    } else {
+        let Some(scheme_end) = raw.find("://") else {
+            return raw.to_string();
+        };
+        raw.split_at(scheme_end + 3)
     };
-    let (scheme, rest) = raw.split_at(scheme_end + 3);
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(authority_end);
     let authority = match authority.rfind('@') {
@@ -322,6 +370,68 @@ fn legacy_provider_key(entry: &Value) -> Option<(String, &'static str)> {
     if let Some(found) = extract_auth_credentials(&wrapper, "p") {
         return Some(found);
     }
+    // Bentuk strip-saja (formal #60): pola strip lebih luas dari
+    // pembaca auth, jadi `api_key`/`bearer`/wadah `credentials`
+    // dan sufiks eksplisit harus dimigrasi sebelum strip, bukan
+    // hilang senyap saat cleanup.
+    fn find_named(obj: &serde_json::Map<String, Value>) -> Option<String> {
+        const NAMES: &[&str] = &[
+            "apikey",
+            "bearer",
+            "secretkey",
+            "accesskeyid",
+            "awssecretaccesskey",
+            "encryptionkey",
+            "signingkey",
+            "sessionkey",
+            "passphrase",
+        ];
+        for (k, v) in obj {
+            let normalized: String = k
+                .chars()
+                .filter(|c| *c != '_' && *c != '-')
+                .flat_map(|c| c.to_lowercase())
+                .collect();
+            if NAMES.contains(&normalized.as_str()) {
+                if let Some(s) = v.as_str() {
+                    let s = s.trim();
+                    if !s.is_empty() && s != "no-api-key" {
+                        return Some(s.to_string());
+                    }
+                }
+            }
+        }
+        None
+    }
+    if let Some(obj) = entry.as_object() {
+        if let Some(key) = find_named(obj) {
+            return Some((key, "api_key"));
+        }
+        for container in ["credentials", "auth", "oauth"] {
+            if let Some(inner) = obj.get(container) {
+                if let Some(s) = inner.as_str() {
+                    let s = s.trim();
+                    if !s.is_empty() && s != "no-api-key" {
+                        return Some((s.to_string(), "api_key"));
+                    }
+                }
+                if let Some(inner_obj) = inner.as_object() {
+                    if let Some(key) = find_named(inner_obj) {
+                        return Some((key, "api_key"));
+                    }
+                    // Wadah credentials bisa bersarang satu lagi
+                    // di bawah auth/oauth.
+                    for nested in ["credentials", "auth"] {
+                        if let Some(deep) = inner_obj.get(nested).and_then(|v| v.as_object()) {
+                            if let Some(key) = find_named(deep) {
+                                return Some((key, "api_key"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let scanned = entry.get("scannedApiKey")?.as_str()?.trim();
     if scanned.is_empty() || scanned == "no-api-key" {
         None
@@ -421,6 +531,13 @@ pub(crate) fn migrate_legacy_models_keys(
             );
             auth_json[&id] = Value::Object(entry);
             migrated.push(id);
+        } else {
+            // Auth menang: salinan legacy dibuang strip, tapi
+            // tidak senyap — receipt menyebut providernya saja.
+            crate::common::guard_receipt::record(format!(
+                "guard: kredensial legacy provider={} dibuang=auth-menang",
+                id
+            ));
         }
     }
     let mut fingerprint_added = false;
@@ -459,20 +576,38 @@ pub(crate) fn migrate_legacy_models_keys(
 /// datang. Gagal = Err; pemanggil start mencatat receipt dan
 /// lanjut (fallback baca auth-menang tetap aman).
 pub(crate) fn cleanup_legacy_credential_copies(config_dir: &Path) -> std::io::Result<()> {
-    let mut models_json = read_json_file(&machine_read_path(config_dir, "models.json"));
-    if !models_json.is_object() {
-        return Ok(());
-    }
-    let before = models_json.clone();
-    migrate_legacy_models_keys(config_dir, &models_json, None)?;
-    strip_credential_fields(&mut models_json);
-    if models_json != before {
-        quarantine_corrupt_config(config_dir, "models.json")?;
-        write_json_atomic(
-            &machine_write_path(config_dir, "models.json"),
-            &models_json,
-            Some(0o600),
-        )?;
+    // System dulu, root legacy sesudahnya: kunci system yang
+    // termigrasi menghalangi salinan root basi menimpanya, dan
+    // salinan root tetap dibersihkan tunak — bukan hanya berkas
+    // otoritatif yang dinilai (Major Lina).
+    let mut paths = vec![
+        machine_write_path(config_dir, "models.json"),
+        config_dir.join("models.json"),
+    ];
+    paths.dedup();
+    for models_path in paths {
+        if !models_path.is_file() {
+            continue;
+        }
+        if let Some(dest) = quarantine_corrupt_json(&models_path)? {
+            crate::common::guard_receipt::record(format!(
+                "guard: config korup berkas=models.json karantina={}",
+                dest.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("conflicts")
+            ));
+            continue;
+        }
+        let mut models_json = read_json_file(&models_path);
+        if !models_json.is_object() {
+            continue;
+        }
+        let before = models_json.clone();
+        migrate_legacy_models_keys(config_dir, &models_json, None)?;
+        strip_credential_fields(&mut models_json);
+        if models_json != before {
+            write_json_atomic(&models_path, &models_json, Some(0o600))?;
+        }
     }
     Ok(())
 }
@@ -600,6 +735,62 @@ fn env_file_paths(config_dir: &Path) -> Vec<PathBuf> {
 /// menghapusnya. Provider kustom hanya menyentuh
 /// `OOPBOT_API_KEY` bila nilainya sama dengan kunci lama —
 /// variabel itu bisa milik provider lain.
+/// Snapshot cermin `.env` yang ada, untuk rollback bila langkah
+/// sesudah sinkron (tulis auth/purge) gagal: auth dan cermin
+/// tidak boleh berpisah diam-diam (Major Lina).
+fn env_mirror_snapshot(config_dir: &Path) -> Vec<(PathBuf, bool, Option<String>)> {
+    env_file_paths(config_dir)
+        .into_iter()
+        .map(|path| {
+            let existed = path.symlink_metadata().is_ok();
+            let content = std::fs::read_to_string(&path).ok();
+            (path, existed, content)
+        })
+        .collect()
+}
+
+fn env_mirror_restore(snapshot: &[(PathBuf, bool, Option<String>)]) {
+    for (path, existed, content) in snapshot {
+        match content {
+            Some(text) => {
+                let _ = write_text_atomic(path, text, Some(0o600));
+            }
+            // Hanya hapus yang memang tidak ada saat snapshot;
+            // berkas ada tapi tak terbaca tidak boleh dihapus
+            // rollback.
+            None if !existed => {
+                let _ = std::fs::remove_file(path);
+            }
+            None => {}
+        }
+    }
+}
+
+/// Sinkron cermin dulu, baru langkah otoritatif `step`; gagal di
+/// mana pun mengembalikan cermin ke snapshot. Urutan lama (auth
+/// berubah, sinkron gagal) meninggalkan kunci lama hidup di
+/// `.env` sesudah rotasi/logout dinyatakan gagal.
+fn with_env_mirror_synced<T>(
+    config_dir: &Path,
+    provider_id: &str,
+    old_key: Option<&str>,
+    new_key: Option<&str>,
+    step: impl FnOnce() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let snapshot = env_mirror_snapshot(config_dir);
+    if let Err(e) = sync_env_mirror(config_dir, provider_id, old_key, new_key) {
+        env_mirror_restore(&snapshot);
+        return Err(e);
+    }
+    match step() {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            env_mirror_restore(&snapshot);
+            Err(e)
+        }
+    }
+}
+
 fn sync_env_mirror(
     config_dir: &Path,
     provider_id: &str,
@@ -758,13 +949,20 @@ pub(crate) fn save_auth_key(
         entry.insert("type".to_string(), json!("api_key"));
         entry.insert("apiKey".to_string(), json!(key));
         auth_json[provider_id] = Value::Object(entry);
-        write_json_atomic(
-            &machine_write_path(config_dir, "auth.json"),
-            &auth_json,
-            Some(0o600),
+        with_env_mirror_synced(
+            config_dir,
+            provider_id,
+            old_key.as_deref(),
+            Some(key),
+            || {
+                write_json_atomic(
+                    &machine_write_path(config_dir, "auth.json"),
+                    &auth_json,
+                    Some(0o600),
+                )?;
+                purge_provider_copies(config_dir, provider_id)
+            },
         )?;
-        purge_provider_copies(config_dir, provider_id)?;
-        sync_env_mirror(config_dir, provider_id, old_key.as_deref(), Some(key))?;
     }
 
     if let Some(url) = base_url.filter(|u| !u.is_empty()) {
@@ -800,13 +998,14 @@ pub(crate) fn remove_auth_key(config_dir: &Path, provider_id: &str) -> std::io::
     if let Some(obj) = auth_json.as_object_mut() {
         obj.remove(provider_id);
     }
-    write_json_atomic(
-        &machine_write_path(config_dir, "auth.json"),
-        &auth_json,
-        Some(0o600),
-    )?;
-    purge_provider_copies(config_dir, provider_id)?;
-    sync_env_mirror(config_dir, provider_id, old_key.as_deref(), None)
+    with_env_mirror_synced(config_dir, provider_id, old_key.as_deref(), None, || {
+        write_json_atomic(
+            &machine_write_path(config_dir, "auth.json"),
+            &auth_json,
+            Some(0o600),
+        )?;
+        purge_provider_copies(config_dir, provider_id)
+    })
 }
 
 /// Perbarui default provider, model, dan thinking level di `settings.json` secara atomik.

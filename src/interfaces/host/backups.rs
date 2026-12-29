@@ -39,7 +39,14 @@ fn is_credential_file_name(name: &str) -> bool {
     BACKUP_CREDENTIAL_EXCLUDED.contains(&lower.as_str())
         || matches!(
             lower.as_str(),
-            "credentials.json" | "token.json" | "oauth_creds.json" | "id_ed25519" | "id_rsa"
+            "credentials.json"
+                | "credentials"
+                | "token.json"
+                | "token"
+                | "oauth.json"
+                | "oauth_creds.json"
+                | "id_ed25519"
+                | "id_rsa"
         )
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
@@ -112,6 +119,36 @@ fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
 /// Staging berisi salinan config plaintext; tanpa sapuan ia
 /// tinggal tanpa batas sesudah kill/power-loss. Ambang umur
 /// menjaga staging proses lain yang sedang berjalan.
+fn staging_owner_pid(name: &str, base: &str) -> Option<u32> {
+    // .staging-<pid>-<seq>, .<arsip>.partial-<pid>,
+    // <base>.restore-<ms>-<pid>-<seq>, <base>.old-<ms>-<pid>-<seq>
+    let tail = if let Some(t) = name.strip_prefix(".staging-") {
+        t.split('-').next()?
+    } else if let Some(idx) = name.rfind(".partial-") {
+        &name[idx + ".partial-".len()..]
+    } else if let Some(t) = name
+        .strip_prefix(&format!("{}.restore-", base))
+        .or_else(|| name.strip_prefix(&format!("{}.old-", base)))
+    {
+        t.split('-').nth(1)?
+    } else {
+        return None;
+    };
+    tail.parse().ok()
+}
+
+fn process_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        Path::new(&format!("/proc/{}", pid)).exists()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
 pub(super) fn sweep_stale_backup_staging(config_dir: &Path) {
     sweep_stale_backup_staging_older_than(config_dir, std::time::Duration::from_secs(3600));
 }
@@ -139,13 +176,22 @@ pub(super) fn sweep_stale_backup_staging_older_than(
             if !is_staging {
                 continue;
             }
-            let stale = entry
-                .path()
-                .symlink_metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age >= max_age);
+            // Pid pemilik staging tertanam di nama: proses mati
+            // disapu seketika (plaintext tidak menunggu 1 jam),
+            // proses hidup dipertahankan berapa pun umurnya.
+            // Nama tak terparse pid jatuh ke ambang umur.
+            let owner = staging_owner_pid(&name, base);
+            let stale = match owner {
+                Some(pid) if pid == std::process::id() => false,
+                Some(pid) => !process_alive(pid),
+                None => entry
+                    .path()
+                    .symlink_metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age >= max_age),
+            };
             if stale && remove_any(&entry.path()).is_ok() {
                 removed += 1;
             }
@@ -557,7 +603,11 @@ pub(super) fn handle_backup_create(
         "version": BACKUP_VERSION,
         "createdAt": created_at,
         "oopbotVersion": env!("CARGO_PKG_VERSION"),
-        "credentialsExcluded": true,
+        // Bukan klaim absolut (formal #60): yang dikecualikan
+        // berkas kredensial dikenal + field pola-nama di JSON
+        // config mesin; rahasia bernama netral di berkas
+        // pengguna (workspace/memori/data) di luar bukti ini.
+        "credentialsExcluded": "known-credential-files-and-fields",
     });
     if let Err(e) = write_json_file(&staging.join("manifest.json"), &manifest) {
         cleanup(&staging, &partial);
@@ -594,7 +644,8 @@ pub(super) fn handle_backup_create(
     // diarsipkan. Staged korup dikecualikan dan disebut di hasil.
     // Kegagalan strip/hapus = backup berhenti jujur, bukan
     // mengarsipkan berkas yang mungkin berkunci.
-    let corrupt_config_excluded = match strip_staged_tree(&staging.join("config")) {
+    let (corrupt_config_excluded, non_json_config_excluded) =
+        match strip_staged_tree(&staging.join("config")) {
         Ok(v) => v,
         Err(e) => {
             cleanup(&staging, &partial);
@@ -679,6 +730,7 @@ pub(super) fn handle_backup_create(
         "data": {
             "backup": info,
             "corruptConfigExcluded": corrupt_config_excluded,
+            "nonJsonConfigExcluded": non_json_config_excluded,
             "skippedLinks": copy_state.skipped_links,
             "skippedCredentials": copy_state.skipped_credentials
         }
@@ -816,12 +868,22 @@ pub(super) fn handle_backup_restore(
     // Link tidak diekstrak sama sekali: symlink direktori di
     // arsip tidak boleh menjadi jalan tulis keluar staging untuk
     // entri berikutnya. Hardlink juga dilewati.
-    let archive_links = tar_link_entries(&archive);
+    let archive_links = match tar_link_entries(&archive) {
+        Ok(v) => v,
+        Err(e) => {
+            return abort(
+                &staging,
+                "bad_backup",
+                format!("Cannot verify backup links, restore stopped: {}", e),
+            )
+        }
+    };
     let mut tar_cmd = std::process::Command::new("tar");
     tar_cmd.arg("-xzf").arg(&archive);
     for rel in &archive_links {
-        tar_cmd.arg(format!("--exclude=config/{}", rel));
-        tar_cmd.arg(format!("--exclude=config/{}/*", rel));
+        let escaped = tar_exclude_escape(rel);
+        tar_cmd.arg(format!("--exclude=config/{}", escaped));
+        tar_cmd.arg(format!("--exclude=config/{}/*", escaped));
     }
     let tar_x = tar_cmd.arg("-C").arg(&staging).output();
     match tar_x {
@@ -856,7 +918,7 @@ pub(super) fn handle_backup_restore(
                 )
             }
         };
-    let corrupt_config_skipped = match strip_staged_tree(&staged_config) {
+    let (corrupt_config_skipped, non_json_config_skipped) = match strip_staged_tree(&staged_config) {
         Ok(v) => v,
         Err(e) => {
             return abort(
@@ -1069,24 +1131,41 @@ pub(super) fn handle_backup_restore(
         "data": {
             "credentialsSkipped": credentials_skipped,
             "corruptConfigSkipped": corrupt_config_skipped,
+            "nonJsonConfigSkipped": non_json_config_skipped,
             "skippedLinks": skipped_links
         }
     })
 }
 
+fn tar_exclude_escape(rel: &str) -> String {
+    // Pola --exclude adalah glob fnmatch: nama berisi [ ] * ?
+    // tidak boleh mengubah arti pola pengecualian link.
+    let mut out = String::with_capacity(rel.len());
+    for c in rel.chars() {
+        if matches!(c, '[' | ']' | '*' | '?' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Entri link (symlink/hardlink) di arsip, dari `tar -tvzf`.
 /// Hardlink hasil ekstrak tampak berkas biasa, jadi daftar ini
-/// satu-satunya cara mengenalinya sebelum mendarat.
-fn tar_link_entries(archive: &Path) -> Vec<String> {
-    let Ok(out) = std::process::Command::new("tar")
+/// satu-satunya cara mengenalinya sebelum mendarat. Deteksi
+/// gagal = Err dan restore berhenti (fail-closed, Major Lina):
+/// daftar kosong karena tar gagal bukan bukti tanpa link.
+pub(super) fn tar_link_entries(archive: &Path) -> Result<Vec<String>, String> {
+    let out = std::process::Command::new("tar")
         .arg("-tvzf")
         .arg(archive)
         .output()
-    else {
-        return Vec::new();
-    };
+        .map_err(|e| format!("tar failed: {}", e))?;
     if !out.status.success() {
-        return Vec::new();
+        return Err(format!(
+            "tar listing failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     let mut links = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -1098,18 +1177,26 @@ fn tar_link_entries(archive: &Path) -> Vec<String> {
         let parts: Vec<&str> = line.split_whitespace().collect();
         let name_owned = parts.get(5..).map(|p| p.join(" ")).unwrap_or_default();
         let name = name_owned.trim();
+        if name.is_empty() {
+            return Err(format!("unparseable link entry: {}", line));
+        }
         let (name, target) = match name.split_once(" link to ") {
             Some((n, t)) => (n, Some(t)),
             None => (name.split(" -> ").next().unwrap_or(name), None),
         };
+        let mut recognized = false;
         for candidate in [Some(name), target].into_iter().flatten() {
             let candidate = candidate.trim().trim_start_matches("./");
             if let Some(rel) = candidate.strip_prefix("config/") {
                 links.push(rel.to_string());
+                recognized = true;
             }
         }
+        if !recognized {
+            return Err(format!("link entry outside config/: {}", line));
+        }
     }
-    links
+    Ok(links)
 }
 
 /// Buang dari staged restore: auth.json/.env/conflicts di
@@ -1184,10 +1271,21 @@ fn remove_any(path: &Path) -> Result<(), String> {
 /// Bersihkan semua JSON config staged (root + system/**):
 /// field kredensial pola-nama + URL tertanam dibuang; JSON
 /// korup/non-objek di area config dihapus dan disebut.
+/// Config non-JSON dikenal (toml/yaml/yml/ini/conf) di area
+/// mesin tidak bisa di-strip, jadi dikecualikan dan disebut
+/// terpisah — bukan disalin verbatim (formal #60).
 /// Kegagalan tulis/hapus = Err, pemanggil berhenti.
-fn strip_staged_tree(staged_config: &Path) -> Result<Vec<String>, String> {
+fn strip_staged_tree(
+    staged_config: &Path,
+) -> Result<(Vec<String>, Vec<String>), String> {
     let mut corrupt = Vec::new();
-    fn walk(dir: &Path, rel: &Path, corrupt: &mut Vec<String>) -> Result<(), String> {
+    let mut non_json = Vec::new();
+    fn walk(
+        dir: &Path,
+        rel: &Path,
+        corrupt: &mut Vec<String>,
+        non_json: &mut Vec<String>,
+    ) -> Result<(), String> {
         let entries = std::fs::read_dir(dir)
             .map_err(|e| format!("{}: {}", dir.display(), e))?;
         for entry in entries.flatten() {
@@ -1202,7 +1300,7 @@ fn strip_staged_tree(staged_config: &Path) -> Result<Vec<String>, String> {
                 continue;
             }
             if path.is_dir() {
-                walk(&path, &child_rel, corrupt)?;
+                walk(&path, &child_rel, corrupt, non_json)?;
                 continue;
             }
             // Area config mesin: semua JSON kecuali berkas
@@ -1210,19 +1308,29 @@ fn strip_staged_tree(staged_config: &Path) -> Result<Vec<String>, String> {
             let user_area = child_rel.starts_with("workspace")
                 || child_rel.starts_with("memori")
                 || child_rel.starts_with("data");
-            let is_json = name.to_lowercase().ends_with(".json");
-            if !is_json || user_area {
+            if user_area {
                 continue;
             }
-            if strip_staged_credentials(&path)? {
-                corrupt.push(child_rel.to_string_lossy().to_string());
+            let lower = name.to_lowercase();
+            if lower.ends_with(".json") {
+                if strip_staged_credentials(&path)? {
+                    corrupt.push(child_rel.to_string_lossy().to_string());
+                }
+            } else if [".toml", ".yaml", ".yml", ".ini", ".conf"]
+                .iter()
+                .any(|ext| lower.ends_with(ext))
+            {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("{}: {}", path.display(), e))?;
+                non_json.push(child_rel.to_string_lossy().to_string());
             }
         }
         Ok(())
     }
-    walk(staged_config, Path::new(""), &mut corrupt)?;
+    walk(staged_config, Path::new(""), &mut corrupt, &mut non_json)?;
     corrupt.sort();
-    Ok(corrupt)
+    non_json.sort();
+    Ok((corrupt, non_json))
 }
 
 /// Satu berkas staged: `Ok(true)` = korup, sudah dihapus,

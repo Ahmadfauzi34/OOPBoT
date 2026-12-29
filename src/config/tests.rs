@@ -494,6 +494,17 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
         "sessionCookie": "sessioncookie-secret",
         "sessionId": "sessionid-secret",
         "session_id": "session-id-secret",
+        "secretKey": "secretkey-secret",
+        "accessKeyId": "accesskeyid-secret",
+        "aws_secret_access_key": "aws-secret",
+        "encryptionKey": "encryptionkey-secret",
+        "signingKey": "signingkey-secret",
+        "sessionKey": "sessionkey-secret",
+        "passphrase": "passphrase-secret",
+        "monkey": "monkey-keep",
+        "keyboard": "keyboard-keep",
+        "schemeRelative": "//user2:pass2@example.test/v1?secretKey=scheme-secret&x=1",
+        "pctUrl": "https://example.test/v1?api%5Fkey=pct-secret&x=1",
         "keep": "no-api-key",
         "apiKey": "no-api-key"
     });
@@ -517,10 +528,25 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
         "sessioncookie-secret",
         "sessionid-secret",
         "session-id-secret",
+        "secretkey-secret",
+        "accesskeyid-secret",
+        "aws-secret",
+        "encryptionkey-secret",
+        "signingkey-secret",
+        "sessionkey-secret",
+        "passphrase-secret",
+        "scheme-secret",
+        "pct-secret",
+        "user2:pass2",
         "user:pass",
     ] {
         assert!(!raw.contains(secret), "{} in {}", secret, raw);
     }
+    // Sufiks eksplisit, bukan generik *key.
+    assert_eq!(value["monkey"], "monkey-keep");
+    assert_eq!(value["keyboard"], "keyboard-keep");
+    assert_eq!(value["schemeRelative"], "//example.test/v1?x=1");
+    assert_eq!(value["pctUrl"], "https://example.test/v1?x=1");
     assert_eq!(value["fragUrl"], "https://example.test/cb#state=ok");
     assert_eq!(value["fragUrl2"], "https://example.test/cb#state=ok");
     assert_eq!(value["apiKey"], "no-api-key");
@@ -551,7 +577,11 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
             "g":{"apiKey":"wadah-auth-legacy"},
             "h":{"apiKey":"wadah-credentials-legacy"},
             "i":{"apiKey":"must-not-overwrite-nested"},
-            "j":{"apiKey":"must-not-overwrite-wadah"}
+            "j":{"apiKey":"must-not-overwrite-wadah"},
+            "k":{"api_key":"apikey-legacy"},
+            "l":{"bearer":"bearer-legacy"},
+            "m":{"credentials":{"apiKey":"credentials-legacy"}},
+            "n":{"secretKey":"secretkey-legacy"}
         }}"#,
     )
     .unwrap();
@@ -588,6 +618,11 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
     assert!(auth["i"]["apiKey"].is_null());
     assert_eq!(auth["j"]["credentials"]["apiKey"], "wadah-key");
     assert!(auth["j"]["apiKey"].is_null());
+    // Bentuk strip-saja dimigrasi, bukan hilang (formal #60).
+    assert_eq!(auth["k"]["apiKey"], "apikey-legacy");
+    assert_eq!(auth["l"]["apiKey"], "bearer-legacy");
+    assert_eq!(auth["m"]["apiKey"], "credentials-legacy");
+    assert_eq!(auth["n"]["apiKey"], "secretkey-legacy");
     let models_raw = std::fs::read_to_string(dir.join("system/models.json")).unwrap();
     for secret in [
         "oauth-legacy",
@@ -598,6 +633,10 @@ fn credential_stage1_strip_pattern_url_and_migration_forms() {
         "wadah-credentials-legacy",
         "must-not-overwrite-nested",
         "must-not-overwrite-wadah",
+        "apikey-legacy",
+        "bearer-legacy",
+        "credentials-legacy",
+        "secretkey-legacy",
     ] {
         assert!(!models_raw.contains(secret), "{}", models_raw);
     }
@@ -725,6 +764,61 @@ fn credential_stage1_logout_purges_legacy_and_env_mirror() {
     assert_eq!(
         std::fs::read_to_string(conflicts[0].path()).unwrap(),
         "{corrupt-other-key"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn credential_stage1_root_models_cleanup_and_env_sync_failure() {
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_root_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    // System models tanpa kunci, root legacy ber-kunci: cleanup
+    // tunak memigrasi root lalu men-strip-nya (Major Lina).
+    std::fs::write(
+        dir.join("system/models.json"),
+        r#"{"providers":{"custom":{"baseUrl":"https://example.test"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("models.json"),
+        r#"{"providers":{"custom":{"api_key":"root-legacy-secret"},"other":{"bearer":"root-other-secret"}}}"#,
+    )
+    .unwrap();
+    store::cleanup_legacy_credential_copies(&dir).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(auth["custom"]["apiKey"], "root-legacy-secret");
+    assert_eq!(auth["other"]["apiKey"], "root-other-secret");
+    let root_raw = std::fs::read_to_string(dir.join("models.json")).unwrap();
+    assert!(!root_raw.contains("root-legacy-secret"), "{}", root_raw);
+    assert!(!root_raw.contains("root-other-secret"), "{}", root_raw);
+
+    // Sinkron .env gagal (.env berupa direktori): auth tidak
+    // berubah, kunci lama tetap otoritatif (Major Lina).
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"google":{"apiKey":"before-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("system/.env")).unwrap();
+    assert!(store::save_auth_key(&dir, "google", "after-secret", None).is_err());
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "google"),
+        Some(("before-secret".to_string(), "api_key"))
+    );
+    assert!(store::remove_auth_key(&dir, "google").is_err());
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "google"),
+        Some(("before-secret".to_string(), "api_key"))
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
