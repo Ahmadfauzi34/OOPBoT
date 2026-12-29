@@ -1,9 +1,9 @@
 #[allow(unused_imports)]
-use crate::config::{ModelCatalog, ModelInfo};
-#[allow(unused_imports)]
 use crate::common::fs::read_json_file;
 #[allow(unused_imports)]
 use crate::common::time::{epoch_ms, iso_now, parse_iso_to_epoch_ms_opt as parse_iso_to_epoch_ms};
+#[allow(unused_imports)]
+use crate::config::{ModelCatalog, ModelInfo};
 
 use super::*;
 use std::io::Cursor;
@@ -12,11 +12,7 @@ mod files;
 
 fn spawn_provider_models_mock(
     responses: Vec<(u16, String, String)>,
-) -> (
-    String,
-    Arc<Mutex<Vec<String>>>,
-    std::thread::JoinHandle<()>,
-) {
+) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let base_url = format!("http://127.0.0.1:{}", port);
@@ -70,7 +66,11 @@ async fn reg005_handle_provider_models_fails_closed_on_bad_url_and_http_errors()
             json!({ "error": { "message": "Invalid API key" } }).to_string(),
         ),
         (404, "text/plain".to_string(), "Not found".to_string()),
-        (200, "text/html".to_string(), "<!doctype html><html>login</html>".to_string()),
+        (
+            200,
+            "text/html".to_string(),
+            "<!doctype html><html>login</html>".to_string(),
+        ),
     ]);
 
     let unauth = handle_provider_models(&json!({
@@ -81,7 +81,10 @@ async fn reg005_handle_provider_models_fails_closed_on_bad_url_and_http_errors()
     .await;
     assert_eq!(unauth["ok"], false);
     assert_eq!(unauth["code"], "unauthorized");
-    assert!(unauth["error"].as_str().unwrap().contains("Invalid API key"));
+    assert!(unauth["error"]
+        .as_str()
+        .unwrap()
+        .contains("Invalid API key"));
 
     let nf = handle_provider_models(&json!({
         "baseUrl": base_url,
@@ -302,7 +305,9 @@ impl Write for SharedBuf {
 
 #[tokio::test]
 async fn test_rpc_stream_processing() {
-    let _sink_guard = crate::interfaces::rpc::output_sink_test_mutex().lock().await;
+    let _sink_guard = crate::interfaces::rpc::output_sink_test_mutex()
+        .lock()
+        .await;
     let temp_dir = std::env::temp_dir().join(format!(
         "oopbot_host_rpc_test_{}_{}",
         std::process::id(),
@@ -311,7 +316,9 @@ async fn test_rpc_stream_processing() {
     let _ = std::fs::create_dir_all(&temp_dir);
 
     let raw = Arc::new(Mutex::new(Vec::new()));
-    let output_buf = Arc::new(Mutex::new(Box::new(SharedBuf(raw.clone())) as Box<dyn Write + Send + Sync>));
+    let output_buf = Arc::new(Mutex::new(
+        Box::new(SharedBuf(raw.clone())) as Box<dyn Write + Send + Sync>
+    ));
     set_output_sink(Some(output_buf));
 
     let mut server = RpcServer::new_in_dir(temp_dir.clone(), None, None, vec![]).unwrap();
@@ -351,8 +358,14 @@ fn test_is_probably_text() {
 fn test_resolve_browse_path() {
     let home = "/data/data/com.termux/files/home";
     assert_eq!(resolve_browse_path("~", home), PathBuf::from(home));
-    assert_eq!(resolve_browse_path("~/projects", home), PathBuf::from(home).join("projects"));
-    assert_eq!(resolve_browse_path("/sdcard/Download", home), PathBuf::from("/sdcard/Download"));
+    assert_eq!(
+        resolve_browse_path("~/projects", home),
+        PathBuf::from(home).join("projects")
+    );
+    assert_eq!(
+        resolve_browse_path("/sdcard/Download", home),
+        PathBuf::from("/sdcard/Download")
+    );
 }
 
 #[test]
@@ -480,7 +493,8 @@ fn test_parse_git_diff_bounded_drops_oversized_file_and_enforces_total_cap() {
          +world\n",
     );
 
-    let files = parse_git_diff_bounded(&big_diff, 4096).expect("oversized file should not trip total cap");
+    let files =
+        parse_git_diff_bounded(&big_diff, 4096).expect("oversized file should not trip total cap");
     assert_eq!(files.len(), 2);
     assert_eq!(files[0]["path"], "huge.txt");
     assert_eq!(files[0]["kind"], "too_large");
@@ -510,7 +524,8 @@ fn test_parse_git_diff_bounded_counts_crlf_bytes_accurately() {
         parse_git_diff_bounded(crlf_diff, 13).is_none(),
         "CRLF lines must include CR in byte accounting (14 > 13)"
     );
-    let files = parse_git_diff_bounded(crlf_diff, 14).expect("14-byte cap should fit 14-byte CRLF hunk");
+    let files =
+        parse_git_diff_bounded(crlf_diff, 14).expect("14-byte cap should fit 14-byte CRLF hunk");
     assert_eq!(files.len(), 1);
     assert_eq!(files[0]["hunks"][0]["lines"], json!(["+abcd", "+efgh"]));
 }
@@ -674,7 +689,10 @@ fn test_run_git_mode_concurrent_detect_never_blocked_by_saturated_heavy_and_comm
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while *n < 4 {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            assert!(!remaining.is_zero(), "heavy/commits workers did not start in time");
+            assert!(
+                !remaining.is_zero(),
+                "heavy/commits workers did not start in time"
+            );
             let (guard, _) = cvar.wait_timeout(n, remaining).unwrap();
             n = guard;
         }
@@ -965,7 +983,11 @@ fn test_read_json_file_standard() {
     let _ = std::fs::create_dir_all(&oopbot_dir);
 
     let oopbot_auth = oopbot_dir.join("auth.json");
-    std::fs::write(&oopbot_auth, r#"{"test_provider":{"apiKey":"my-secret-456"}}"#).unwrap();
+    std::fs::write(
+        &oopbot_auth,
+        r#"{"test_provider":{"apiKey":"my-secret-456"}}"#,
+    )
+    .unwrap();
     let val = read_json_file(&oopbot_auth);
     assert_eq!(val["test_provider"]["apiKey"], "my-secret-456");
 
@@ -1038,10 +1060,8 @@ async fn test_ensure_oopbot_upgrades_stale_primary_and_secondary_from_release() 
     std::fs::write(&version_file, "0.5.2\n").unwrap();
 
     let new_script = b"#!/bin/sh\necho \"oopbot 0.5.4\"\n".to_vec();
-    let (base_url, hits, server) = spawn_mock_release_server(
-        vec![("/v0.5.4/oopbot".to_string(), 200, new_script)],
-        1,
-    );
+    let (base_url, hits, server) =
+        spawn_mock_release_server(vec![("/v0.5.4/oopbot".to_string(), 200, new_script)], 1);
     let urls = vec![
         format!("{}/v0.5.4/oopbot", base_url),
         format!("{}/latest/oopbot", base_url),
@@ -1061,9 +1081,18 @@ async fn test_ensure_oopbot_upgrades_stale_primary_and_secondary_from_release() 
     server.join().unwrap();
     assert_eq!(res, Ok("0.5.4".to_string()));
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(read_oopbot_binary_version(&primary).as_deref(), Some("0.5.4"));
-    assert_eq!(read_oopbot_binary_version(&secondary).as_deref(), Some("0.5.4"));
-    assert_eq!(std::fs::read_to_string(&version_file).unwrap().trim(), "0.5.4");
+    assert_eq!(
+        read_oopbot_binary_version(&primary).as_deref(),
+        Some("0.5.4")
+    );
+    assert_eq!(
+        read_oopbot_binary_version(&secondary).as_deref(),
+        Some("0.5.4")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&version_file).unwrap().trim(),
+        "0.5.4"
+    );
     assert!(!logs.is_empty());
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1078,35 +1107,26 @@ async fn test_ensure_oopbot_falls_back_on_404_and_rejects_version_mismatch() {
 
     // 1. Primary tag 404 -> falls back to latest 200 with matching version
     let new_script = b"#!/bin/sh\necho \"oopbot 0.5.4\"\n".to_vec();
-    let (base_url, hits, server) = spawn_mock_release_server(
-        vec![("/latest/oopbot".to_string(), 200, new_script)],
-        2,
-    );
+    let (base_url, hits, server) =
+        spawn_mock_release_server(vec![("/latest/oopbot".to_string(), 200, new_script)], 2);
     let urls = vec![
         format!("{}/v0.5.4/oopbot", base_url),
         format!("{}/latest/oopbot", base_url),
     ];
-    let res = ensure_oopbot_binary_with(
-        "0.5.2",
-        "0.5.4",
-        false,
-        &primary,
-        &[],
-        &urls,
-        |_| {},
-    )
-    .await;
+    let res =
+        ensure_oopbot_binary_with("0.5.2", "0.5.4", false, &primary, &[], &urls, |_| {}).await;
     server.join().unwrap();
     assert_eq!(res, Ok("0.5.4".to_string()));
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
-    assert_eq!(read_oopbot_binary_version(&primary).as_deref(), Some("0.5.4"));
+    assert_eq!(
+        read_oopbot_binary_version(&primary).as_deref(),
+        Some("0.5.4")
+    );
 
     // 2. Mismatched version from server fails closed with upgrade_failed and keeps 0.5.4 intact
     let wrong_script = b"#!/bin/sh\necho \"oopbot 0.5.3\"\n".to_vec();
-    let (bad_url, _bad_hits, bad_server) = spawn_mock_release_server(
-        vec![("/v0.5.5/oopbot".to_string(), 200, wrong_script)],
-        1,
-    );
+    let (bad_url, _bad_hits, bad_server) =
+        spawn_mock_release_server(vec![("/v0.5.5/oopbot".to_string(), 200, wrong_script)], 1);
     let err = ensure_oopbot_binary_with(
         "0.5.4",
         "0.5.5",
@@ -1120,7 +1140,10 @@ async fn test_ensure_oopbot_falls_back_on_404_and_rejects_version_mismatch() {
     .unwrap_err();
     bad_server.join().unwrap();
     assert_eq!(err.code, "upgrade_failed");
-    assert_eq!(read_oopbot_binary_version(&primary).as_deref(), Some("0.5.4"));
+    assert_eq!(
+        read_oopbot_binary_version(&primary).as_deref(),
+        Some("0.5.4")
+    );
 
     // 3. Unreachable endpoint reports npm_offline and keeps 0.5.4 intact
     let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1138,7 +1161,10 @@ async fn test_ensure_oopbot_falls_back_on_404_and_rejects_version_mismatch() {
     .await
     .unwrap_err();
     assert_eq!(offline_err.code, "npm_offline");
-    assert_eq!(read_oopbot_binary_version(&primary).as_deref(), Some("0.5.4"));
+    assert_eq!(
+        read_oopbot_binary_version(&primary).as_deref(),
+        Some("0.5.4")
+    );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
@@ -1168,7 +1194,10 @@ async fn test_ensure_oopbot_skips_download_when_version_matches_and_syncs_second
 
     assert_eq!(res, Ok("0.5.4".to_string()));
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(read_oopbot_binary_version(&secondary).as_deref(), Some("0.5.4"));
+    assert_eq!(
+        read_oopbot_binary_version(&secondary).as_deref(),
+        Some("0.5.4")
+    );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
@@ -1178,7 +1207,8 @@ fn test_check_rpc_expected_version() {
     assert!(check_rpc_expected_version(&json!({}), "0.5.4").is_none());
     assert!(check_rpc_expected_version(&json!({ "expectedVersion": "0.5.4" }), "0.5.4").is_none());
 
-    let refusal = check_rpc_expected_version(&json!({ "expectedVersion": "0.5.5" }), "0.5.4").unwrap();
+    let refusal =
+        check_rpc_expected_version(&json!({ "expectedVersion": "0.5.5" }), "0.5.4").unwrap();
     assert_eq!(refusal["type"], "oopbot_result");
     assert_eq!(refusal["ok"], false);
     assert_eq!(refusal["code"], "oopbot_version");
@@ -1192,7 +1222,9 @@ fn test_read_oopbot_binary_version_detail_diagnostics() {
     std::fs::create_dir_all(&temp_dir).unwrap();
 
     let missing = temp_dir.join("missing");
-    assert!(read_oopbot_binary_version_detail(&missing).unwrap_err().contains("metadata failed"));
+    assert!(read_oopbot_binary_version_detail(&missing)
+        .unwrap_err()
+        .contains("metadata failed"));
 
     let empty = temp_dir.join("empty");
     std::fs::write(&empty, b"").unwrap();
@@ -1249,7 +1281,8 @@ async fn test_pkg_version_0527_rejects_0510_rpc_and_upgrades_0510_binary() {
     let pkg_ver = env!("CARGO_PKG_VERSION");
     assert_eq!(pkg_ver, "0.5.49");
 
-    let refusal = check_rpc_expected_version(&json!({ "expectedVersion": pkg_ver }), "0.5.10").unwrap();
+    let refusal =
+        check_rpc_expected_version(&json!({ "expectedVersion": pkg_ver }), "0.5.10").unwrap();
     assert_eq!(refusal["ok"], false);
     assert_eq!(refusal["code"], "oopbot_version");
 
@@ -1263,10 +1296,8 @@ async fn test_pkg_version_0527_rejects_0510_rpc_and_upgrades_0510_binary() {
     std::fs::write(&version_file, "0.5.10\n").unwrap();
 
     let new_script = format!("#!/bin/sh\necho \"oopbot {}\"\n", pkg_ver).into_bytes();
-    let (base_url, hits, server) = spawn_mock_release_server(
-        vec![(format!("/v{}/oopbot", pkg_ver), 200, new_script)],
-        1,
-    );
+    let (base_url, hits, server) =
+        spawn_mock_release_server(vec![(format!("/v{}/oopbot", pkg_ver), 200, new_script)], 1);
     let urls = vec![format!("{}/v{}/oopbot", base_url, pkg_ver)];
     let res = ensure_oopbot_binary_with(
         "0.5.10",
@@ -1282,9 +1313,18 @@ async fn test_pkg_version_0527_rejects_0510_rpc_and_upgrades_0510_binary() {
 
     assert_eq!(res, Ok(pkg_ver.to_string()));
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(read_oopbot_binary_version(&primary).as_deref(), Some(pkg_ver));
-    assert_eq!(read_oopbot_binary_version(&secondary).as_deref(), Some(pkg_ver));
-    assert_eq!(std::fs::read_to_string(&version_file).unwrap().trim(), pkg_ver);
+    assert_eq!(
+        read_oopbot_binary_version(&primary).as_deref(),
+        Some(pkg_ver)
+    );
+    assert_eq!(
+        read_oopbot_binary_version(&secondary).as_deref(),
+        Some(pkg_ver)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&version_file).unwrap().trim(),
+        pkg_ver
+    );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
@@ -1313,12 +1353,18 @@ fn reg005_auth_status_oauth_unrestricted_scope_and_corrupt_json_errors() {
 
     let res = handle_auth_status(&temp_dir);
     assert_eq!(res["ok"], true);
-    assert!(res["data"]["scope"].is_null(), "empty enabledModels must emit null scope");
+    assert!(
+        res["data"]["scope"].is_null(),
+        "empty enabledModels must emit null scope"
+    );
     let builtin = res["data"]["builtin"].as_array().unwrap();
     let anthropic = builtin.iter().find(|p| p["id"] == "anthropic").unwrap();
     assert_eq!(anthropic["configured"], true);
     assert_eq!(anthropic["type"], "oauth");
-    assert!(anthropic["enabled"].is_null(), "unrestricted scope must leave builtin[].enabled null");
+    assert!(
+        anthropic["enabled"].is_null(),
+        "unrestricted scope must leave builtin[].enabled null"
+    );
 
     let zai = builtin.iter().find(|p| p["id"] == "zai").unwrap();
     assert_eq!(zai["configured"], false);
@@ -1332,7 +1378,10 @@ fn reg005_auth_status_oauth_unrestricted_scope_and_corrupt_json_errors() {
     .unwrap();
     let scoped_res = handle_auth_status(&temp_dir);
     let scoped_builtin = scoped_res["data"]["builtin"].as_array().unwrap();
-    let scoped_anthropic = scoped_builtin.iter().find(|p| p["id"] == "anthropic").unwrap();
+    let scoped_anthropic = scoped_builtin
+        .iter()
+        .find(|p| p["id"] == "anthropic")
+        .unwrap();
     assert!(!scoped_anthropic["enabled"].as_array().unwrap().is_empty());
     let scoped_google = scoped_builtin.iter().find(|p| p["id"] == "google").unwrap();
     assert_eq!(scoped_google["enabled"].as_array().unwrap().len(), 0);
@@ -1341,8 +1390,14 @@ fn reg005_auth_status_oauth_unrestricted_scope_and_corrupt_json_errors() {
     std::fs::write(temp_dir.join("models.json"), "{bad json").unwrap();
     std::fs::write(temp_dir.join("settings.json"), "not-an-object").unwrap();
     let err_res = handle_auth_status(&temp_dir);
-    assert!(err_res["data"]["modelsError"].as_str().unwrap().contains("Invalid JSON"));
-    assert!(err_res["data"]["settingsError"].as_str().unwrap().contains("Invalid JSON"));
+    assert!(err_res["data"]["modelsError"]
+        .as_str()
+        .unwrap()
+        .contains("Invalid JSON"));
+    assert!(err_res["data"]["settingsError"]
+        .as_str()
+        .unwrap()
+        .contains("Invalid JSON"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
@@ -1433,7 +1488,10 @@ fn reg009_list_sessions_parses_iso_timestamp_tracks_renames_and_subagents() {
 
     // Create a subagent transcript under sessions/proj/subagents/s-iso/ (must NOT be listed as top-level session!)
     std::fs::write(
-        sess_dir.join("subagents").join("s-iso").join("child1.jsonl"),
+        sess_dir
+            .join("subagents")
+            .join("s-iso")
+            .join("child1.jsonl"),
         json!({ "type": "session", "id": "sub-1", "cwd": temp_dir.to_string_lossy() }).to_string(),
     )
     .unwrap();
@@ -1495,7 +1553,10 @@ fn reg010_save_attachments_and_files_containment_reject_traversal() {
 
     // 2. Files loop blocks .. traversal and escaping symlinks
     #[cfg(unix)]
-    let _ = std::os::unix::fs::symlink(outside.join("secret.txt"), workspace.join("escape_link.txt"));
+    let _ = std::os::unix::fs::symlink(
+        outside.join("secret.txt"),
+        workspace.join("escape_link.txt"),
+    );
 
     let ws_str = workspace.to_string_lossy();
     let reqs = format!(
@@ -1533,11 +1594,14 @@ fn reg010_save_attachments_and_files_containment_reject_traversal() {
 #[test]
 fn reg004_backups_create_list_restore_delete_and_fail_closed_on_corrupt_or_bad_name() {
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root_dir =
-        std::env::temp_dir().join(format!("oopbot_bkp_reg004_{}_{}", epoch_ms(), seq));
+    let root_dir = std::env::temp_dir().join(format!("oopbot_bkp_reg004_{}_{}", epoch_ms(), seq));
     let config_dir = root_dir.join("agent");
     std::fs::create_dir_all(config_dir.join("sessions/proj")).unwrap();
-    std::fs::write(config_dir.join("settings.json"), r#"{"defaultProvider":"google"}"#).unwrap();
+    std::fs::write(
+        config_dir.join("settings.json"),
+        r#"{"defaultProvider":"google"}"#,
+    )
+    .unwrap();
     std::fs::write(config_dir.join("sessions/proj/s1.jsonl"), "live-session").unwrap();
     std::fs::write(config_dir.join("oopbot-debug.log"), "keep-me-log").unwrap();
 
@@ -1563,13 +1627,14 @@ fn reg004_backups_create_list_restore_delete_and_fail_closed_on_corrupt_or_bad_n
     assert!(config_dir.join("settings.json").symlink_metadata().is_err());
     assert!(config_dir.join("system/settings.json").is_file());
     // Mutate settings and verify restore restores settings while keeping sessions/logs
-    std::fs::write(config_dir.join("system/settings.json"), r#"{"defaultProvider":"corrupted"}"#).unwrap();
+    std::fs::write(
+        config_dir.join("system/settings.json"),
+        r#"{"defaultProvider":"corrupted"}"#,
+    )
+    .unwrap();
     std::fs::write(config_dir.join("extra.txt"), "remove-on-restore").unwrap();
-    let restored = handle_backup_restore(
-        &config_dir,
-        &json!({ "name": bkp_name }),
-        &mut |_, _, _| {},
-    );
+    let restored =
+        handle_backup_restore(&config_dir, &json!({ "name": bkp_name }), &mut |_, _, _| {});
     assert_eq!(restored["ok"], true);
     assert_eq!(
         std::fs::read_to_string(config_dir.join("system/settings.json")).unwrap(),
@@ -1597,8 +1662,11 @@ fn reg004_backups_create_list_restore_delete_and_fail_closed_on_corrupt_or_bad_n
         .unwrap();
     assert!(bad_entry["error"].as_str().is_some());
 
-    let restore_corrupt =
-        handle_backup_restore(&config_dir, &json!({ "name": "corrupt.tar.gz" }), &mut |_, _, _| {});
+    let restore_corrupt = handle_backup_restore(
+        &config_dir,
+        &json!({ "name": "corrupt.tar.gz" }),
+        &mut |_, _, _| {},
+    );
     assert_eq!(restore_corrupt["ok"], false);
     assert_eq!(restore_corrupt["code"], "bad_backup");
 
@@ -1617,8 +1685,7 @@ fn reg004_backups_create_list_restore_delete_and_fail_closed_on_corrupt_or_bad_n
 #[test]
 fn reg004_subagent_sessions_reads_oopbot_subagent_transcripts_and_ignores_unrelated() {
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let config_dir =
-        std::env::temp_dir().join(format!("oopbot_sub_reg004_{}_{}", epoch_ms(), seq));
+    let config_dir = std::env::temp_dir().join(format!("oopbot_sub_reg004_{}_{}", epoch_ms(), seq));
     let proj_dir = config_dir.join("sessions/proj");
     std::fs::create_dir_all(proj_dir.join("subagents/parent1")).unwrap();
 
@@ -1673,8 +1740,7 @@ fn reg004_subagent_sessions_reads_oopbot_subagent_transcripts_and_ignores_unrela
 #[test]
 fn reg004_remote_hosts_save_workspace_remove_and_fail_closed() {
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root_dir =
-        std::env::temp_dir().join(format!("oopbot_rem_reg004_{}_{}", epoch_ms(), seq));
+    let root_dir = std::env::temp_dir().join(format!("oopbot_rem_reg004_{}_{}", epoch_ms(), seq));
     let config_dir = root_dir.join("agent");
     let home_dir = root_dir.join("home");
     std::fs::create_dir_all(&config_dir).unwrap();
@@ -1733,7 +1799,10 @@ fn reg004_remote_hosts_save_workspace_remove_and_fail_closed() {
     assert_eq!(removed["ok"], true);
     let listed_after = handle_remote_hosts(&config_dir, &home_str);
     assert_eq!(listed_after["data"]["hosts"].as_array().unwrap().len(), 0);
-    assert_eq!(listed_after["data"]["workspaces"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        listed_after["data"]["workspaces"].as_array().unwrap().len(),
+        1
+    );
 
     let _ = std::fs::remove_dir_all(&root_dir);
 }
@@ -1741,16 +1810,13 @@ fn reg004_remote_hosts_save_workspace_remove_and_fail_closed() {
 #[test]
 fn reg007_terminal_pty_echo_and_resize_without_tmp_hardcode() {
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let temp_dir =
-        std::env::temp_dir().join(format!("oopbot_term_reg007_{}_{}", epoch_ms(), seq));
+    let temp_dir = std::env::temp_dir().join(format!("oopbot_term_reg007_{}_{}", epoch_ms(), seq));
     let prefix_bin = temp_dir.join("usr/bin");
     std::fs::create_dir_all(&prefix_bin).unwrap();
     std::fs::write(prefix_bin.join("bash"), b"#!/bin/sh\n").unwrap();
 
-    let (resolved, args) = resolve_terminal_shell_with(
-        None,
-        Some(&temp_dir.join("usr").to_string_lossy()),
-    );
+    let (resolved, args) =
+        resolve_terminal_shell_with(None, Some(&temp_dir.join("usr").to_string_lossy()));
     assert!(resolved.ends_with("/usr/bin/bash"));
     assert_eq!(args, vec!["-l"]);
 
@@ -1812,8 +1878,16 @@ fn reg007_terminal_pty_echo_and_resize_without_tmp_hardcode() {
         drop(cli_write);
         server_handle.join().unwrap();
         assert!(saw_exit, "terminal must emit oopbot_exit");
-        assert!(captured.contains("PTY_OK"), "PTY output missed marker: {}", captured);
-        assert!(captured.contains("42 111"), "PTY TIOCSWINSZ resize did not propagate: {}", captured);
+        assert!(
+            captured.contains("PTY_OK"),
+            "PTY output missed marker: {}",
+            captured
+        );
+        assert!(
+            captured.contains("42 111"),
+            "PTY TIOCSWINSZ resize did not propagate: {}",
+            captured
+        );
     }
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1834,8 +1908,12 @@ fn terminal_close_does_not_pay_full_sigterm_grace() {
         let srv_read = std::io::BufReader::new(server_stream.try_clone().unwrap());
         let srv_write = std::io::BufWriter::new(server_stream);
         let server_handle = std::thread::spawn(move || {
-            run_terminal_loop(json!({ "cwd": cwd, "rows": 24, "cols": 80 }), srv_read, srv_write)
-                .unwrap();
+            run_terminal_loop(
+                json!({ "cwd": cwd, "rows": 24, "cols": 80 }),
+                srv_read,
+                srv_write,
+            )
+            .unwrap();
         });
         let mut cli_read = std::io::BufReader::new(client.try_clone().unwrap());
         // Beri shell waktu lahir interaktif sebelum ditutup.
@@ -1893,7 +1971,11 @@ fn reg_err_host_config_write_failures_return_io_error_instead_of_ok_true() {
     // Seed valid JSON object check for logout: use read-only directory blocker
     let logout_dir = temp_dir.join("logout_ro");
     std::fs::create_dir_all(logout_dir.join("system")).unwrap();
-    std::fs::write(logout_dir.join("system/auth.json"), r#"{"google":{"apiKey":"k"}}"#).unwrap();
+    std::fs::write(
+        logout_dir.join("system/auth.json"),
+        r#"{"google":{"apiKey":"k"}}"#,
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1905,10 +1987,8 @@ fn reg_err_host_config_write_failures_return_io_error_instead_of_ok_true() {
         assert_eq!(out["code"], "io_error");
     }
 
-    let sub_err = handle_subscription_save(
-        &temp_dir,
-        &json!({ "providerId": "google", "models": [] }),
-    );
+    let sub_err =
+        handle_subscription_save(&temp_dir, &json!({ "providerId": "google", "models": [] }));
     assert_eq!(sub_err["ok"], false);
     assert_eq!(sub_err["code"], "io_error");
 
@@ -1961,7 +2041,12 @@ fn reg_err_browse_and_files_report_missing_non_dir_fifo_and_name_taken() {
                     ws.to_string_lossy()
                 );
                 let mut out = Vec::new();
-                run_files_loop(&ws.to_string_lossy(), Cursor::new(req.into_bytes()), &mut out).unwrap();
+                run_files_loop(
+                    &ws.to_string_lossy(),
+                    Cursor::new(req.into_bytes()),
+                    &mut out,
+                )
+                .unwrap();
                 let msgs: Vec<Value> = String::from_utf8_lossy(&out)
                     .lines()
                     .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -2030,7 +2115,9 @@ async fn ensure_aria2c_discovery_loopback_bypass_and_download_cleanup() {
     );
     assert_eq!(
         found_prefix.as_deref(),
-        Some(std::path::Path::new("/data/data/com.termux/files/usr/bin/aria2c"))
+        Some(std::path::Path::new(
+            "/data/data/com.termux/files/usr/bin/aria2c"
+        ))
     );
     let found_path = find_aria2c_bin_with(None, Some("/custom/net/bin:/bin"), |p| {
         p == std::path::Path::new("/custom/net/bin/aria2c")
@@ -2087,7 +2174,11 @@ async fn ensure_aria2c_discovery_loopback_bypass_and_download_cleanup() {
         )
         .unwrap();
         std::fs::set_permissions(&fail_aria, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(download_via_aria2c_at(&fail_aria, url, &temp_dir, "fail.bin").await.is_none());
+        assert!(
+            download_via_aria2c_at(&fail_aria, url, &temp_dir, "fail.bin")
+                .await
+                .is_none()
+        );
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
@@ -2131,11 +2222,7 @@ async fn gate_host_engine_install_downloads_extracts_verifies_and_rolls_back_on_
     // 2. Sajikan tarball valid + tarball korup via mock HTTP server lokal
     let (base_url, hits, server) = spawn_mock_release_server(
         vec![
-            (
-                "/good/antigravity.tar.gz".to_string(),
-                200,
-                tarball_bytes,
-            ),
+            ("/good/antigravity.tar.gz".to_string(), 200, tarball_bytes),
             (
                 "/corrupt/antigravity.tar.gz".to_string(),
                 200,
@@ -2167,7 +2254,8 @@ async fn gate_host_engine_install_downloads_extracts_verifies_and_rolls_back_on_
     assert!(progress_steps.iter().any(|s| s == "verify"));
 
     // 3. Cek `handle_engine_list` sebelum & sesudah glibc ada
-    let list_before_glibc = handle_engine_list(&config_dir, &prefix_dir, home_dir.to_str().unwrap());
+    let list_before_glibc =
+        handle_engine_list(&config_dir, &prefix_dir, home_dir.to_str().unwrap());
     assert_eq!(list_before_glibc["ok"], true);
     let agy_entry = list_before_glibc["data"]["engines"]
         .as_array()
@@ -2318,7 +2406,11 @@ async fn gate_host_engine_install_supports_flat_twin_binary_archive_and_termux_p
     let tarball_bytes = std::fs::read(&tarball_path).unwrap();
 
     let (base_url, hits, server) = spawn_mock_release_server(
-        vec![("/flat/antigravity-termux-standalone.tar.gz".to_string(), 200, tarball_bytes)],
+        vec![(
+            "/flat/antigravity-termux-standalone.tar.gz".to_string(),
+            200,
+            tarball_bytes,
+        )],
         1,
     );
 
@@ -2476,4 +2568,665 @@ async fn gate_host_engine_login_emits_auth_url_and_manual_code_prompt_and_marks_
     assert_eq!(agy_entry["authenticated"], true);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn credential_stage1_backup_without_keys_and_old_backup_restore_skips_keys() {
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root_dir = std::env::temp_dir().join(format!("oopbot_cred_bkp_{}_{}", epoch_ms(), seq));
+    let config_dir = root_dir.join("agent");
+    std::fs::create_dir_all(config_dir.join("system")).unwrap();
+    std::fs::write(
+        config_dir.join("system/auth.json"),
+        r#"{"google":{"type":"api_key","apiKey":"backup-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/.env"),
+        "GEMINI_API_KEY=backup-secret\n",
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/models.json"),
+        r#"{"providers":{"google":{"baseUrl":"https://example.test","apiKey":"backup-secret","scannedApiKey":"backup-secret"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/settings.json"),
+        r#"{"defaultProvider":"google"}"#,
+    )
+    .unwrap();
+
+    let created = handle_backup_create(&config_dir, &mut |_, _, _| {});
+    assert_eq!(created["ok"], true, "{}", created);
+    let bkp_name = created["data"]["backup"]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let archive = backups_dir(&config_dir).join(&bkp_name);
+    let listing = std::process::Command::new("tar")
+        .arg("-tzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let listing = String::from_utf8_lossy(&listing.stdout).to_string();
+    assert!(!listing.contains("auth.json"), "{}", listing);
+    assert!(!listing.contains(".env"), "{}", listing);
+    let models_out = std::process::Command::new("tar")
+        .arg("-xOzf")
+        .arg(&archive)
+        .arg("config/system/models.json")
+        .output()
+        .unwrap();
+    let models_text = String::from_utf8_lossy(&models_out.stdout).to_string();
+    assert!(!models_text.contains("backup-secret"), "{}", models_text);
+    assert!(models_text.contains("example.test"), "{}", models_text);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&archive).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // Old key-bearing backup: restore lands config, never the keys.
+    let old_stage = root_dir.join("old-stage");
+    std::fs::create_dir_all(old_stage.join("config/system")).unwrap();
+    std::fs::write(
+        old_stage.join("manifest.json"),
+        r#"{"format":"oopbot-config-backup","version":1,"createdAt":"2026-01-01T00:00:00Z","oopbotVersion":"0.5.49"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/auth.json"),
+        r#"{"google":{"type":"api_key","apiKey":"old-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/models.json"),
+        r#"{"providers":{"google":{"baseUrl":"https://old.test","apiKey":"old-secret"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/settings.json"),
+        r#"{"defaultProvider":"openrouter"}"#,
+    )
+    .unwrap();
+    let old_archive = backups_dir(&config_dir).join("oopbot-config-old.tar.gz");
+    let tar = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&old_archive)
+        .arg("-C")
+        .arg(&old_stage)
+        .arg("manifest.json")
+        .arg("config")
+        .output()
+        .unwrap();
+    assert!(tar.status.success());
+    let restored = handle_backup_restore(
+        &config_dir,
+        &json!({ "name": "oopbot-config-old.tar.gz" }),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(restored["ok"], true, "{}", restored);
+    assert_eq!(
+        restored["data"]["credentialsSkipped"],
+        json!(["system/auth.json"])
+    );
+    // The keys currently in use survive the restore; the backup's
+    // old-secret never lands.
+    let auth_raw = std::fs::read_to_string(config_dir.join("system/auth.json")).unwrap();
+    assert!(auth_raw.contains("backup-secret"), "{}", auth_raw);
+    assert!(!auth_raw.contains("old-secret"), "{}", auth_raw);
+    let models_raw = std::fs::read_to_string(config_dir.join("system/models.json")).unwrap();
+    assert!(!models_raw.contains("old-secret"), "{}", models_raw);
+    assert!(models_raw.contains("old.test"), "{}", models_raw);
+    assert_eq!(
+        std::fs::read_to_string(config_dir.join("system/settings.json")).unwrap(),
+        r#"{"defaultProvider":"openrouter"}"#
+    );
+
+    let _ = std::fs::remove_dir_all(&root_dir);
+}
+
+#[test]
+fn credential_stage1_backup_excludes_corrupt_and_token_fields() {
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root_dir =
+        std::env::temp_dir().join(format!("oopbot_cred_bkp_corrupt_{}_{}", epoch_ms(), seq));
+    let config_dir = root_dir.join("agent");
+    std::fs::create_dir_all(config_dir.join("system")).unwrap();
+    // Corrupt models carrying a key + settings with token-named fields.
+    std::fs::write(
+        config_dir.join("system/models.json"),
+        r#"{"providers":{"google":{"apiKey":"corrupt-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/settings.json"),
+        r#"{"defaultProvider":"google","token":"token-secret","nested":{"accessToken":"access-secret"}}"#,
+    )
+    .unwrap();
+
+    let created = handle_backup_create(&config_dir, &mut |_, _, _| {});
+    assert_eq!(created["ok"], true, "{}", created);
+    assert_eq!(
+        created["data"]["corruptConfigExcluded"],
+        json!(["system/models.json"])
+    );
+    let bkp_name = created["data"]["backup"]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let archive = backups_dir(&config_dir).join(&bkp_name);
+    let listing = std::process::Command::new("tar")
+        .arg("-tzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let listing = String::from_utf8_lossy(&listing.stdout).to_string();
+    assert!(!listing.contains("models.json"), "{}", listing);
+    let settings_out = std::process::Command::new("tar")
+        .arg("-xOzf")
+        .arg(&archive)
+        .arg("config/system/settings.json")
+        .output()
+        .unwrap();
+    let settings_text = String::from_utf8_lossy(&settings_out.stdout).to_string();
+    assert!(!settings_text.contains("token-secret"), "{}", settings_text);
+    assert!(
+        !settings_text.contains("access-secret"),
+        "{}",
+        settings_text
+    );
+    assert!(settings_text.contains("google"), "{}", settings_text);
+    // Source corrupt file is untouched by backup creation.
+    assert!(config_dir.join("system/models.json").exists());
+
+    // Restore of a backup whose staged models is corrupt: skipped
+    // and named, never landed as-is.
+    let old_stage = root_dir.join("old-stage");
+    std::fs::create_dir_all(old_stage.join("config/system")).unwrap();
+    std::fs::write(
+        old_stage.join("manifest.json"),
+        r#"{"format":"oopbot-config-backup","version":1,"createdAt":"2026-01-01T00:00:00Z","oopbotVersion":"0.5.49"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/models.json"),
+        r#"{"providers":{"google":{"apiKey":"restore-corrupt-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/settings.json"),
+        r#"{"defaultProvider":"openrouter","token":"restore-token-secret"}"#,
+    )
+    .unwrap();
+    let old_archive = backups_dir(&config_dir).join("oopbot-config-corrupt.tar.gz");
+    let tar = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&old_archive)
+        .arg("-C")
+        .arg(&old_stage)
+        .arg("manifest.json")
+        .arg("config")
+        .output()
+        .unwrap();
+    assert!(tar.status.success());
+    let restored = handle_backup_restore(
+        &config_dir,
+        &json!({ "name": "oopbot-config-corrupt.tar.gz" }),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(restored["ok"], true, "{}", restored);
+    assert_eq!(
+        restored["data"]["corruptConfigSkipped"],
+        json!(["system/models.json"])
+    );
+    assert!(!config_dir.join("system/models.json").exists());
+    let settings_raw = std::fs::read_to_string(config_dir.join("system/settings.json")).unwrap();
+    assert!(
+        !settings_raw.contains("restore-token-secret"),
+        "{}",
+        settings_raw
+    );
+    assert!(settings_raw.contains("openrouter"), "{}", settings_raw);
+
+    let _ = std::fs::remove_dir_all(&root_dir);
+}
+
+#[test]
+fn credential_stage1_backup_restore_non_object_staged_is_corrupt() {
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root_dir =
+        std::env::temp_dir().join(format!("oopbot_cred_bkp_nonobj_{}_{}", epoch_ms(), seq));
+    let config_dir = root_dir.join("agent");
+    std::fs::create_dir_all(config_dir.join("system")).unwrap();
+    // Valid JSON, but not an object: a bare key inside an array /
+    // string is invisible to credential-field stripping, and the
+    // config readers treat non-object config as corrupt. It must
+    // be excluded from the backup like invalid JSON, not archived.
+    std::fs::write(config_dir.join("system/models.json"), r#"["array-secret"]"#).unwrap();
+    std::fs::write(
+        config_dir.join("system/settings.json"),
+        r#""string-secret""#,
+    )
+    .unwrap();
+
+    let created = handle_backup_create(&config_dir, &mut |_, _, _| {});
+    assert_eq!(created["ok"], true, "{}", created);
+    assert_eq!(
+        created["data"]["corruptConfigExcluded"],
+        json!(["system/models.json", "system/settings.json"])
+    );
+    let bkp_name = created["data"]["backup"]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let archive = backups_dir(&config_dir).join(&bkp_name);
+    let listing = std::process::Command::new("tar")
+        .arg("-tzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let listing = String::from_utf8_lossy(&listing.stdout).to_string();
+    assert!(!listing.contains("models.json"), "{}", listing);
+    assert!(!listing.contains("settings.json"), "{}", listing);
+    // Source files are untouched by backup creation.
+    assert!(config_dir.join("system/models.json").exists());
+    assert!(config_dir.join("system/settings.json").exists());
+
+    // Restore of a backup whose staged models/settings are
+    // non-object JSON: skipped and named, never landed as-is.
+    let old_stage = root_dir.join("old-stage");
+    std::fs::create_dir_all(old_stage.join("config/system")).unwrap();
+    std::fs::write(
+        old_stage.join("manifest.json"),
+        r#"{"format":"oopbot-config-backup","version":1,"createdAt":"2026-01-01T00:00:00Z","oopbotVersion":"0.5.49"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/models.json"),
+        r#""restore-string-secret""#,
+    )
+    .unwrap();
+    std::fs::write(
+        old_stage.join("config/system/settings.json"),
+        r#"[{"token":"restore-array-secret"}]"#,
+    )
+    .unwrap();
+    let old_archive = backups_dir(&config_dir).join("oopbot-config-nonobject.tar.gz");
+    let tar = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&old_archive)
+        .arg("-C")
+        .arg(&old_stage)
+        .arg("manifest.json")
+        .arg("config")
+        .output()
+        .unwrap();
+    assert!(tar.status.success());
+    let restored = handle_backup_restore(
+        &config_dir,
+        &json!({ "name": "oopbot-config-nonobject.tar.gz" }),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(restored["ok"], true, "{}", restored);
+    assert_eq!(
+        restored["data"]["corruptConfigSkipped"],
+        json!(["system/models.json", "system/settings.json"])
+    );
+    assert!(!config_dir.join("system/models.json").exists());
+    assert!(!config_dir.join("system/settings.json").exists());
+
+    let _ = std::fs::remove_dir_all(&root_dir);
+}
+
+#[test]
+fn credential_stage1_backup_conflicts_nested_links_and_other_config() {
+    let root_dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_backup2_{}_{}",
+        std::process::id(),
+        epoch_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&root_dir);
+    let config_dir = root_dir.join("config");
+    std::fs::create_dir_all(config_dir.join("system/engines/custom")).unwrap();
+    std::fs::create_dir_all(config_dir.join("conflicts")).unwrap();
+    std::fs::create_dir_all(config_dir.join("system/conflicts")).unwrap();
+    std::fs::create_dir_all(config_dir.join("nested/deep")).unwrap();
+    std::fs::write(
+        config_dir.join("conflicts/auth.json.corrupt-1"),
+        r#"{"google":{"apiKey":"quarantine-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/conflicts/models.json.corrupt-1"),
+        r#"{"apiKey":"quarantine-secret-2"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("nested/deep/auth.json"),
+        r#"{"k":"nested-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("nested/deep/.env"),
+        "KEY=nested-env-secret\n",
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/settings.json"),
+        r#"{"webSearch":{"tavilyApiKey":"tavily-secret","braveApiKey":"brave-secret","serperApiKey":"serper-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/engines/custom/config.json"),
+        r#"{"api_key":"engine-secret","baseUrl":"https://user:pass@example.test/?token=query-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/auth.json"),
+        r#"{"google":{"apiKey":"active-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(config_dir.join(".env.local"), "KEY=env-local-secret\n").unwrap();
+    std::fs::write(
+        config_dir.join("secret.json"),
+        r#"{"k":"secret-file-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/models.json.bak"),
+        r#"{"apiKey":"bak-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(config_dir.join(".envrc"), "export KEY=envrc-secret\n").unwrap();
+    std::fs::write(
+        config_dir.join("credentials.yaml"),
+        "apiKey: credentials-yaml-secret\n",
+    )
+    .unwrap();
+    std::fs::write(config_dir.join("token.txt"), "token-txt-secret\n").unwrap();
+    std::fs::write(
+        config_dir.join("auth.json.old"),
+        r#"{"k":"auth-old-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/models.json~"),
+        r#"{"apiKey":"tilde-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/models.json.orig"),
+        r#"{"apiKey":"orig-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(config_dir.join("credentials"), "plain-credentials-secret\n").unwrap();
+    std::fs::write(config_dir.join("token"), "plain-token-secret\n").unwrap();
+    std::fs::write(
+        config_dir.join("oauth.json"),
+        r#"{"k":"oauth-json-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config_dir.join("system/settings.toml"),
+        "apiKey = \"toml-secret\"\n",
+    )
+    .unwrap();
+    // Format config non-JSON lain + txt di system/ (delta5 M2).
+    for (name, secret) in [
+        ("system/settings.properties", "properties-secret"),
+        ("system/settings.cfg", "cfg-secret"),
+        ("system/settings.xml", "xml-secret"),
+        ("system/notes.txt", "notes-txt-secret"),
+        ("settings.properties", "root-properties-secret"),
+    ] {
+        std::fs::write(
+            config_dir.join(name),
+            format!("apiKey={}\n", secret),
+        )
+        .unwrap();
+    }
+    std::fs::write(config_dir.join("system/keep.md"), "# keep\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        config_dir.join("system/auth.json"),
+        config_dir.join("system/linked.json"),
+    )
+    .unwrap();
+
+    let created = handle_backup_create(&config_dir, &mut |_, _, _| {});
+    assert_eq!(created["ok"], true, "{}", created);
+    let name = created["data"]["backup"]["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let archive = backups_dir(&config_dir).join(&name);
+    let listing = std::process::Command::new("tar")
+        .arg("-tzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let listing = String::from_utf8_lossy(&listing.stdout).to_string();
+    assert!(!listing.contains("conflicts"), "{}", listing);
+    assert!(!listing.contains("auth.json"), "{}", listing);
+    assert!(!listing.contains(".env"), "{}", listing);
+    assert!(!listing.contains("linked.json"), "{}", listing);
+    let dump = std::process::Command::new("tar")
+        .arg("-xOzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let dump = String::from_utf8_lossy(&dump.stdout).to_string();
+    for secret in [
+        "quarantine-secret",
+        "nested-secret",
+        "nested-env-secret",
+        "tavily-secret",
+        "brave-secret",
+        "serper-secret",
+        "engine-secret",
+        "query-secret",
+        "user:pass",
+        "active-secret",
+        "env-local-secret",
+        "secret-file-secret",
+        "bak-secret",
+        "envrc-secret",
+        "credentials-yaml-secret",
+        "token-txt-secret",
+        "auth-old-secret",
+        "tilde-secret",
+        "orig-secret",
+        "plain-credentials-secret",
+        "plain-token-secret",
+        "oauth-json-secret",
+        "toml-secret",
+        "properties-secret",
+        "cfg-secret",
+        "xml-secret",
+        "notes-txt-secret",
+        "root-properties-secret",
+    ] {
+        assert!(!dump.contains(secret), "{} in {}", secret, dump);
+    }
+    assert!(!listing.contains(".env.local"), "{}", listing);
+    assert!(!listing.contains("secret.json"), "{}", listing);
+    assert!(!listing.contains("models.json.bak"), "{}", listing);
+    for name in [
+        ".envrc",
+        "credentials.yaml",
+        "token.txt",
+        "auth.json.old",
+        "models.json~",
+        "models.json.orig",
+        "config/credentials",
+        "config/token",
+        "oauth.json",
+        "settings.toml",
+    ] {
+        assert!(!listing.contains(name), "{} in {}", name, listing);
+    }
+    // Manifest berskop, bukan klaim absolut; non-JSON disebut.
+    assert!(
+        dump.contains("known-credential-files-and-fields"),
+        "{}",
+        dump
+    );
+    assert_eq!(
+        created["data"]["nonJsonConfigExcluded"],
+        json!([
+            "settings.properties",
+            "system/notes.txt",
+            "system/settings.cfg",
+            "system/settings.properties",
+            "system/settings.toml",
+            "system/settings.xml"
+        ]),
+        "{}",
+        created
+    );
+    assert!(listing.contains("system/keep.md"), "{}", listing);
+    let _ = std::fs::remove_dir_all(&root_dir);
+}
+
+#[test]
+fn credential_stage1_restore_purges_conflicts_links_and_preserves_legacy_only() {
+    let root_dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_restore2_{}_{}",
+        std::process::id(),
+        epoch_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&root_dir);
+    let config_dir = root_dir.join("config");
+    std::fs::create_dir_all(config_dir.join("system")).unwrap();
+    // Live legacy-only key: restore must migrate it to auth, not delete it.
+    std::fs::write(
+        config_dir.join("system/models.json"),
+        r#"{"providers":{"custom":{"apiKey":"legacy-only-secret"}}}"#,
+    )
+    .unwrap();
+
+    // Old backup carrying conflicts, nested auth, a symlink and a hardlink.
+    let stage = root_dir.join("stage");
+    std::fs::create_dir_all(stage.join("config/system/conflicts")).unwrap();
+    std::fs::create_dir_all(stage.join("config/nested")).unwrap();
+    std::fs::write(
+        stage.join("manifest.json"),
+        r#"{"format":"oopbot-config-backup","version":1}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stage.join("config/system/conflicts/auth.json.corrupt-1"),
+        r#"{"apiKey":"quarantine-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stage.join("config/nested/auth.json"),
+        r#"{"k":"nested-secret"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stage.join("config/system/settings.json"),
+        r#"{"webSearch":{"tavilyApiKey":"tavily-secret"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stage.join("config/system/settings.properties"),
+        "apiKey=restore-properties-secret\n",
+    )
+    .unwrap();
+    std::fs::write(
+        stage.join("config/system/real.json"),
+        r#"{"apiKey":"hardlink-secret"}"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc/hostname", stage.join("config/system/linked.json"))
+            .unwrap();
+        std::fs::hard_link(
+            stage.join("config/system/real.json"),
+            stage.join("config/system/hard.json"),
+        )
+        .unwrap();
+    }
+    let backups = backups_dir(&config_dir);
+    std::fs::create_dir_all(&backups).unwrap();
+    let tar = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(backups.join("oopbot-config-old.tar.gz"))
+        .arg("-C")
+        .arg(&stage)
+        .arg("manifest.json")
+        .arg("config")
+        .output()
+        .unwrap();
+    assert!(
+        tar.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tar.stderr)
+    );
+
+    let restored = handle_backup_restore(
+        &config_dir,
+        &json!({ "name": "oopbot-config-old.tar.gz" }),
+        &mut |_, _, _| {},
+    );
+    assert_eq!(restored["ok"], true, "{}", restored);
+    assert!(!config_dir.join("system/conflicts").exists());
+    assert!(!config_dir.join("nested/auth.json").exists());
+    assert!(!config_dir.join("system/linked.json").exists());
+    assert!(!config_dir.join("system/hard.json").exists());
+    let settings_raw = std::fs::read_to_string(config_dir.join("system/settings.json")).unwrap();
+    assert!(!settings_raw.contains("tavily-secret"), "{}", settings_raw);
+    assert!(!config_dir.join("system/settings.properties").exists());
+    // Legacy-only live key survived in auth.json.
+    let auth = read_json_file(&config_dir.join("system/auth.json"));
+    assert_eq!(
+        crate::config::extract_auth_credentials(&auth, "custom"),
+        Some(("legacy-only-secret".to_string(), "api_key"))
+    );
+    let _ = std::fs::remove_dir_all(&root_dir);
+}
+
+#[test]
+fn credential_stage1_stale_backup_staging_swept() {
+    let root_dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_sweep_{}_{}",
+        std::process::id(),
+        epoch_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&root_dir);
+    let config_dir = root_dir.join(".oopbot");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    // Staging proses hidup (pid sendiri) segar dipertahankan.
+    let live = root_dir.join(format!(
+        ".oopbot.restore-1-{}-3",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&live).unwrap();
+    std::fs::write(live.join("auth.json"), "secret").unwrap();
+    super::backups::sweep_stale_backup_staging(&config_dir);
+    assert!(live.exists());
+    // Staging pid mati disapu seketika, tidak menunggu 1 jam.
+    let dead = root_dir.join(".oopbot.restore-1-2147483647-3");
+    std::fs::create_dir_all(&dead).unwrap();
+    std::fs::write(dead.join("auth.json"), "secret").unwrap();
+    super::backups::sweep_stale_backup_staging(&config_dir);
+    assert!(!dead.exists());
+    assert!(live.exists());
+    // Nama tanpa pid terparse jatuh ke ambang umur.
+    let stale = root_dir.join(".staging-bukan-pid");
+    std::fs::create_dir_all(&stale).unwrap();
+    super::backups::sweep_stale_backup_staging(&config_dir);
+    assert!(stale.exists());
+    super::backups::sweep_stale_backup_staging_older_than(&config_dir, std::time::Duration::ZERO);
+    assert!(!stale.exists());
+    // Deteksi link tar gagal = Err fail-closed, bukan kosong.
+    assert!(
+        super::backups::tar_link_entries(&root_dir.join("tidak-ada.tar.gz")).is_err()
+    );
+    let _ = std::fs::remove_dir_all(&root_dir);
 }

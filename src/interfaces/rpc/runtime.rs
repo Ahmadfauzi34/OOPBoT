@@ -443,6 +443,7 @@ impl RpcRuntime {
         // Migrasi entri mesin root -> system/ sebelum auth/settings
         // dibaca; siapa pun start duluan (host, RPC, CLI) hasilnya sama.
         migrate_machine_entries_best_effort(&config_dir);
+        crate::config::store::cleanup_legacy_credential_copies_best_effort(&config_dir);
 
         let mut tools = ToolRegistry::with_defaults();
         let mut plugins = PluginRegistry::with_defaults();
