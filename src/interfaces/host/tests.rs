@@ -3230,3 +3230,46 @@ fn credential_stage1_stale_backup_staging_swept() {
     );
     let _ = std::fs::remove_dir_all(&root_dir);
 }
+
+// Karakterisasi seam staging (Fase A PR1) sebelum pindah ke
+// backups/staging.rs: semua bentuk nama staging pid-mati disapu
+// di folder backups maupun induk, non-staging + pid sendiri utuh.
+#[test]
+fn staging_sweep_name_shapes_characterization() {
+    let root_dir = std::env::temp_dir().join(format!(
+        "oopbot_staging_shapes_{}_{}",
+        std::process::id(),
+        epoch_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&root_dir);
+    let config_dir = root_dir.join(".oopbot");
+    let backups = root_dir.join("backups");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    std::fs::create_dir_all(&backups).unwrap();
+    let dead = [
+        backups.join(".staging-2147483647-9"),
+        backups.join(".x.tar.gz.partial-2147483647"),
+        root_dir.join(".oopbot.old-1-2147483647-3"),
+        root_dir.join(".staging-2147483647-1"),
+    ];
+    for p in &dead {
+        std::fs::create_dir_all(p).unwrap();
+        std::fs::write(p.join("auth.json"), "secret").unwrap();
+    }
+    let keep = [
+        backups.join("biasa.tar.gz"),
+        root_dir.join(format!(".staging-{}-1", std::process::id())),
+        root_dir.join(".oopbot.restore-bukan-angka"),
+    ];
+    std::fs::write(&keep[0], "arsip").unwrap();
+    std::fs::create_dir_all(&keep[1]).unwrap();
+    std::fs::create_dir_all(&keep[2]).unwrap();
+    super::backups::sweep_stale_backup_staging(&config_dir);
+    for p in &dead {
+        assert!(!p.exists(), "staging pid mati harus disapu: {:?}", p);
+    }
+    for p in &keep {
+        assert!(p.exists(), "bukan staging basi harus utuh: {:?}", p);
+    }
+    let _ = std::fs::remove_dir_all(&root_dir);
+}
