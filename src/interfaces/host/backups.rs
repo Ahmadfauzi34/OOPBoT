@@ -1,8 +1,9 @@
 use super::TMP_SEQ;
-use crate::common::time::{civil_from_days, epoch_ms};
+use crate::common::time::epoch_ms;
 use serde_json::{json, Value};
 use std::path::Path;
 
+mod copy;
 mod create;
 mod policy;
 mod staged_guard;
@@ -23,119 +24,7 @@ pub(super) use policy::{
 };
 use policy::is_credential_file_name;
 pub(super) use create::handle_backup_create;
-
-
-pub(super) fn compact_iso_stamp() -> String {
-    let ms = epoch_ms();
-    let secs = ms / 1000;
-    let days = secs / 86_400;
-    let rem = secs % 86_400;
-    let hours = rem / 3600;
-    let minutes = (rem % 3600) / 60;
-    let seconds = rem % 60;
-    let (year, month, day) = civil_from_days(days as i64);
-    format!(
-        "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
-        year, month, day, hours, minutes, seconds
-    )
-}
-
-#[derive(Default)]
-struct CopyState {
-    count: usize,
-    skipped_links: Vec<String>,
-    skipped_credentials: Vec<String>,
-}
-
-fn copy_config_tree(
-    src_dir: &Path,
-    dst_dir: &Path,
-    rel_dir: &Path,
-    depth: usize,
-    state: &mut CopyState,
-    progress_cb: &mut dyn FnMut(&str, &str, usize),
-) -> Result<(), String> {
-    std::fs::create_dir_all(dst_dir).map_err(|e| e.to_string())?;
-    set_mode(dst_dir, 0o700)?;
-    let entries = std::fs::read_dir(src_dir).map_err(|e| e.to_string())?;
-    let mut items: Vec<_> = entries.flatten().collect();
-    items.sort_by_key(|e| e.file_name());
-    for entry in items {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if depth == 0
-            && (BACKUP_EXCLUDED.contains(&name.as_str())
-                || BACKUP_CREDENTIAL_EXCLUDED.contains(&name.as_str()))
-        {
-            continue;
-        }
-        if depth == 1
-            && src_dir.file_name().is_some_and(|n| n == "system")
-            && BACKUP_SYSTEM_EXCLUDED.contains(&name.as_str())
-        {
-            continue;
-        }
-        // Kredensial dan karantina dikecualikan di kedalaman
-        // berapa pun: conflicts/ akar maupun bersarang berisi
-        // config korup yang mungkin memuat kunci plaintext.
-        let child_rel = rel_dir.join(&name);
-        if is_credential_file_name(&name) || name == "conflicts" {
-            state.skipped_credentials.push(child_rel.to_string_lossy().to_string());
-            continue;
-        }
-        let src_path = entry.path();
-        let dst_path = dst_dir.join(&name);
-        let Ok(meta) = std::fs::symlink_metadata(&src_path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            // Symlink tidak pernah disalin: targetnya bisa berkas
-            // kredensial di luar pohon config.
-            state.skipped_links.push(child_rel.to_string_lossy().to_string());
-        } else if meta.is_dir() {
-            state.count += 1;
-            if state.count == 1 || state.count.is_multiple_of(25) {
-                let verb_noun = if state.count == 1 { "item" } else { "items" };
-                progress_cb(
-                    &format!("Backed up {} {}", state.count, verb_noun),
-                    "backup_progress_backed_up",
-                    state.count,
-                );
-            }
-            copy_config_tree(
-                &src_path,
-                &dst_path,
-                &child_rel,
-                depth + 1,
-                state,
-                progress_cb,
-            )?;
-        } else if meta.is_file() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                if meta.nlink() > 1 {
-                    // Hardlink bisa menunjuk berkas kredensial di
-                    // luar pohon; isinya tidak disalin.
-                    state.skipped_links.push(child_rel.to_string_lossy().to_string());
-                    continue;
-                }
-            }
-            std::fs::copy(&src_path, &dst_path).map_err(|e| e.to_string())?;
-            set_mode(&dst_path, 0o600)?;
-            state.count += 1;
-            if state.count == 1 || state.count.is_multiple_of(25) {
-                let verb_noun = if state.count == 1 { "item" } else { "items" };
-                progress_cb(
-                    &format!("Backed up {} {}", state.count, verb_noun),
-                    "backup_progress_backed_up",
-                    state.count,
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
+use copy::{compact_iso_stamp, copy_config_tree, CopyState};
 
 pub(super) fn handle_backup_restore(
     config_dir: &Path,
