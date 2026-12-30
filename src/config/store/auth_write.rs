@@ -1,9 +1,13 @@
 //! Tulis auth (Fase B langkah auth PR kedua C3): simpan/hapus
 //! kunci provider, default settings, model hasil scan, dan
-//! override model. Pindahan apa adanya dari store.rs tanpa
-//! perubahan perilaku; baca/purge di auth_read.rs — satu
-//! auth.rs akhir 377 baris Red, wajib dua berkas (koreksi C3).
+//! override model. Baca/purge di auth_read.rs — satu auth.rs
+//! akhir 377 baris Red, wajib dua berkas (koreksi C3). Debt
+//! logout variabel `.env` kustom: nama variabel cermin dicatat
+//! di entri auth (`envMirrorVars`) supaya rotasi/logout ikut
+//! membersihkannya, digerbang nilai == kunci lama di
+//! env_mirror.
 
+use super::env_mirror::{env_vars_holding_key, is_env_var_name};
 use super::{
     extract_auth_credentials, key_fingerprint, legacy_provider_old_key,
     purge_provider_model_copies, purge_provider_root_auth, quarantine_corrupt_config,
@@ -14,6 +18,24 @@ use crate::common::system_dir::{machine_read_path, machine_write_path};
 use crate::config::catalog::ModelInfo;
 use serde_json::{json, Value};
 use std::path::Path;
+
+/// Variabel `.env` kustom tercatat di entri auth provider ini
+/// (`envMirrorVars`, hanya nama — bukan rahasia). Entri lama
+/// tanpa catatan = daftar kosong; logout tetap memindai kunci
+/// lama (kandidat formal #65), jadi salinan kustom entri lama
+/// ikut terhapus. Nama aneh dari auth.json suntingan tangan
+/// disaring bentuk nama lingkungan biasa.
+fn recorded_env_vars(auth_json: &Value, provider_id: &str) -> Vec<String> {
+    let mut vars: Vec<String> = Vec::new();
+    if let Some(list) = auth_json[provider_id]["envMirrorVars"].as_array() {
+        for name in list.iter().filter_map(Value::as_str) {
+            if is_env_var_name(name) && !vars.iter().any(|v| v == name) {
+                vars.push(name.to_string());
+            }
+        }
+    }
+    vars
+}
 
 /// Simpan API key provider ke `auth.json` atomik 0o600, sinkronkan
 /// cermin `.env`, buang salinan legacy provider ini. Kunci kosong
@@ -38,11 +60,32 @@ pub(crate) fn save_auth_key(
         let old_key = extract_auth_credentials(&auth_json, provider_id)
             .map(|(k, _)| k)
             .or_else(|| legacy_provider_old_key(config_dir, provider_id));
+        // Variabel .env kustom cermin kunci ini: catatan lama
+        // dipertahankan lintas rotasi, digabung pindai berkas
+        // cermin untuk kunci lama (cermin ditambah sesudah save
+        // sebelumnya / entri lama tanpa catatan) dan kunci baru
+        // (cermin sudah memuat kunci yang baru disimpan).
+        let mut recorded_vars = recorded_env_vars(&auth_json, provider_id);
+        for found in old_key
+            .as_deref()
+            .map(|old| env_vars_holding_key(config_dir, old))
+            .unwrap_or_default()
+            .into_iter()
+            .chain(env_vars_holding_key(config_dir, key))
+        {
+            if !recorded_vars.contains(&found) {
+                recorded_vars.push(found);
+            }
+        }
         // Rotasi mengganti seluruh kredensial lama (termasuk
-        // refresh/access OAuth), hanya sidik scan yang dipertahankan.
+        // refresh/access OAuth), hanya sidik scan dan catatan
+        // variabel cermin yang dipertahankan.
         let mut entry = serde_json::Map::new();
         if let Some(fp) = auth_json[provider_id]["scannedKeyFingerprint"].clone().as_str() {
             entry.insert("scannedKeyFingerprint".to_string(), json!(fp));
+        }
+        if !recorded_vars.is_empty() {
+            entry.insert("envMirrorVars".to_string(), json!(recorded_vars));
         }
         entry.insert("type".to_string(), json!("api_key"));
         entry.insert("apiKey".to_string(), json!(key));
@@ -52,6 +95,7 @@ pub(crate) fn save_auth_key(
             provider_id,
             old_key.as_deref(),
             Some(key),
+            &recorded_vars,
             || {
                 // Purge models dulu, baru auth, terakhir auth
                 // root: gagal sebelum auth tertulis me-rollback
@@ -100,20 +144,42 @@ pub(crate) fn remove_auth_key(config_dir: &Path, provider_id: &str) -> std::io::
     let old_key = extract_auth_credentials(&auth_json, provider_id)
         .map(|(k, _)| k)
         .or_else(|| legacy_provider_old_key(config_dir, provider_id));
+    // Catatan variabel cermin dibaca sebelum entri dihapus,
+    // digabung pindai kunci lama: variabel kustom yang ditambah
+    // sesudah save terakhir (atau entri lama tanpa catatan)
+    // belum tercatat, logout langsung tidak boleh
+    // meninggalkannya hidup (kandidat formal #65). Gerbang
+    // nilai == kunci lama di sinkron tetap menjaga variabel
+    // yang nilainya sudah diganti pengguna.
+    let mut recorded_vars = recorded_env_vars(&auth_json, provider_id);
+    if let Some(old) = old_key.as_deref() {
+        for found in env_vars_holding_key(config_dir, old) {
+            if !recorded_vars.contains(&found) {
+                recorded_vars.push(found);
+            }
+        }
+    }
     if let Some(obj) = auth_json.as_object_mut() {
         obj.remove(provider_id);
     }
-    with_env_mirror_synced(config_dir, provider_id, old_key.as_deref(), None, || {
-        // Urutan sama dengan save_auth_key (re-audit delta5 M3).
-        purge_provider_model_copies(config_dir, provider_id).map_err(|e| (false, e))?;
-        write_json_atomic(
-            &machine_write_path(config_dir, "auth.json"),
-            &auth_json,
-            Some(0o600),
-        )
-        .map_err(|e| (false, e))?;
-        purge_provider_root_auth(config_dir, provider_id).map_err(|e| (true, e))
-    })
+    with_env_mirror_synced(
+        config_dir,
+        provider_id,
+        old_key.as_deref(),
+        None,
+        &recorded_vars,
+        || {
+            // Urutan sama dengan save_auth_key (re-audit delta5 M3).
+            purge_provider_model_copies(config_dir, provider_id).map_err(|e| (false, e))?;
+            write_json_atomic(
+                &machine_write_path(config_dir, "auth.json"),
+                &auth_json,
+                Some(0o600),
+            )
+            .map_err(|e| (false, e))?;
+            purge_provider_root_auth(config_dir, provider_id).map_err(|e| (true, e))
+        },
+    )
 }
 
 /// Perbarui default provider, model, dan thinking level di `settings.json` secara atomik.

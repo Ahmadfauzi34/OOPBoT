@@ -946,6 +946,219 @@ fn env_mirror_non_utf8_sync_fails_and_files_unchanged() {
 }
 
 #[test]
+fn credential_stage1_custom_env_var_recorded_rotation_and_logout() {
+    // Debt logout .env kustom: variabel kustom bernilai kunci
+    // dicatat namanya di entri auth (envMirrorVars), ikut
+    // rotasi, dan terhapus saat logout hanya bila nilainya
+    // masih kunci lama. Katalog/OOPBOT_API_KEY tidak tercatat.
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_custom_env_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(
+        dir.join("system/.env"),
+        "CUSTOM_KEY=key-one\nOOPBOT_API_KEY=key-one\nGEMINI_API_KEY=key-one\nOTHER=1\n",
+    )
+    .unwrap();
+    store::save_auth_key(&dir, "custom-provider", "key-one", None).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        auth["custom-provider"]["envMirrorVars"],
+        json!(["CUSTOM_KEY"]),
+        "{}",
+        auth
+    );
+    // Rotasi: variabel tercatat + OOPBOT ikut kunci baru,
+    // katalog provider lain tidak disentuh.
+    store::save_auth_key(&dir, "custom-provider", "key-two", None).unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(env.contains("CUSTOM_KEY=key-two"), "{}", env);
+    assert!(env.contains("OOPBOT_API_KEY=key-two"), "{}", env);
+    assert!(env.contains("GEMINI_API_KEY=key-one"), "{}", env);
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        auth["custom-provider"]["envMirrorVars"],
+        json!(["CUSTOM_KEY"])
+    );
+    // Nilai diganti pengguna sebelum logout: tidak dihapus.
+    std::fs::write(
+        dir.join("system/.env"),
+        "CUSTOM_KEY=user-value\nOOPBOT_API_KEY=key-two\nOTHER=1\n",
+    )
+    .unwrap();
+    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(env.contains("CUSTOM_KEY=user-value"), "{}", env);
+    assert!(!env.contains("key-two"), "{}", env);
+    assert!(env.contains("OTHER=1"), "{}", env);
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(extract_auth_credentials(&auth, "custom-provider"), None);
+
+    // Logout menghapus variabel tercatat yang masih kunci lama.
+    std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=key-a\nOTHER=1\n").unwrap();
+    store::save_auth_key(&dir, "custom-provider", "key-a", None).unwrap();
+    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(!env.contains("CUSTOM_KEY"), "{}", env);
+    assert!(env.contains("OTHER=1"), "{}", env);
+
+    // Entri lama tanpa catatan: logout memindai kunci lama
+    // (kandidat formal #65), variabel kustom ikut terhapus;
+    // save baru di atas entri lama mencatat + memperbaruinya.
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"custom-provider":{"type":"api_key","apiKey":"legacy-key"}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=legacy-key\nOTHER=1\n").unwrap();
+    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(extract_auth_credentials(&auth, "custom-provider"), None);
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(!env.contains("CUSTOM_KEY"), "{}", env);
+    assert!(!env.contains("legacy-key"), "{}", env);
+    assert!(env.contains("OTHER=1"), "{}", env);
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"custom-provider":{"type":"api_key","apiKey":"legacy-key"}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=legacy-key\n").unwrap();
+    store::save_auth_key(&dir, "custom-provider", "fresh-key", None).unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(env.contains("CUSTOM_KEY=fresh-key"), "{}", env);
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        auth["custom-provider"]["envMirrorVars"],
+        json!(["CUSTOM_KEY"])
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn credential_stage1_custom_env_inline_comment_recorded_and_logout() {
+    // Medium @review #199: variabel kustom berkomentar sebaris
+    // harus tercatat dan terhapus saat logout; `#` di dalam
+    // nilai berkutip bukan komentar dan utuh; komentar
+    // pengguna dipertahankan penulisan ulang sinkron; katalog
+    // berkomentar sebaris berperilaku sama.
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_custom_env_comment_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(
+        dir.join("system/.env"),
+        "CUSTOM_KEY=key#one # catatan saya\nQUOTED=\"ke#y\" # berkutip\nOTHER=\"x # y\"\nGEMINI_API_KEY=gem-old # katalog\n",
+    )
+    .unwrap();
+    store::save_auth_key(&dir, "custom-provider", "key#one", None).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        auth["custom-provider"]["envMirrorVars"],
+        json!(["CUSTOM_KEY"]),
+        "{}",
+        auth
+    );
+    // Rotasi memperbarui variabel tercatat, komentar utuh,
+    // nilai berkutip `#` tidak disentuh.
+    store::save_auth_key(&dir, "custom-provider", "key-two", None).unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(env.contains("CUSTOM_KEY=key-two # catatan saya"), "{}", env);
+    assert!(env.contains("QUOTED=\"ke#y\" # berkutip"), "{}", env);
+    assert!(env.contains("OTHER=\"x # y\""), "{}", env);
+    // Logout menghapus variabel tercatat beserta komentarnya,
+    // kunci tidak tertinggal hidup.
+    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(!env.contains("CUSTOM_KEY"), "{}", env);
+    assert!(!env.contains("key-two"), "{}", env);
+    assert!(env.contains("OTHER=\"x # y\""), "{}", env);
+
+    // Nilai berkutip mengandung `#` dan sama dengan kunci:
+    // tercatat persis, logout menghapusnya.
+    std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=\"ke#y\" # catatan\n").unwrap();
+    store::save_auth_key(&dir, "custom-provider", "ke#y", None).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        auth["custom-provider"]["envMirrorVars"],
+        json!(["CUSTOM_KEY"])
+    );
+    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(!env.contains("CUSTOM_KEY"), "{}", env);
+    assert!(!env.contains("ke#y"), "{}", env);
+
+    // Katalog berkomentar sebaris: rotasi memperbarui +
+    // komentar utuh, logout menghapus.
+    std::fs::write(
+        dir.join("system/.env"),
+        "GEMINI_API_KEY=gem-old # katalog saya\nOTHER=1\n",
+    )
+    .unwrap();
+    store::save_auth_key(&dir, "google", "gem-new", None).unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(
+        env.contains("GEMINI_API_KEY=gem-new # katalog saya"),
+        "{}",
+        env
+    );
+    store::remove_auth_key(&dir, "google").unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(!env.contains("GEMINI_API_KEY"), "{}", env);
+    assert!(env.contains("OTHER=1"), "{}", env);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn credential_stage1_custom_env_added_after_save_logout_scans_old_key() {
+    // Kandidat formal #65: variabel kustom ditambah sesudah
+    // save terakhir belum tercatat di envMirrorVars; logout
+    // langsung memindai kunci lama dan menghapusnya, gerbang
+    // nilai == kunci lama tetap menjaga nilai yang diganti.
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_custom_env_late_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(dir.join("system/.env"), "OTHER=1\n").unwrap();
+    store::save_auth_key(&dir, "custom-provider", "key-one", None).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(auth["custom-provider"]["envMirrorVars"], json!(null));
+    // Cermin kustom ditambah sesudah save, tanpa save lagi.
+    std::fs::write(
+        dir.join("system/.env"),
+        "CUSTOM2=key-one\nCUSTOM3=user-value\nOTHER=1\n",
+    )
+    .unwrap();
+    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(!env.contains("CUSTOM2"), "{}", env);
+    assert!(!env.contains("key-one"), "{}", env);
+    assert!(env.contains("CUSTOM3=user-value"), "{}", env);
+    assert!(env.contains("OTHER=1"), "{}", env);
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(extract_auth_credentials(&auth, "custom-provider"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn credential_fields_seam_characterization() {
     // Karakterisasi seam credential_fields (Fase B langkah 2):
     // nama sah ber-sufiks key netral tidak strip, objek auth
