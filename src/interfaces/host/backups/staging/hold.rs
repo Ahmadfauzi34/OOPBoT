@@ -29,21 +29,17 @@ enum Assessment {
     NoCredential,
 }
 
-/// Pola nama sama dengan strip/migrasi store.rs: sufiks
-/// token/secret/password/credential(s) + jamak + daftar
-/// eksplisit *Key, bukan generik `*key` (monkey aman).
+/// Pola nama kanonik strip/migrasi store
+/// (`is_credential_field`), satu pengecualian konteks yang
+/// disengaja: `scannedKeyFingerprint` bukan kredensial bagi
+/// hold — berkas sidik-saja bukan salinan kunci satu-satunya,
+/// walau strip membuang sidik dari models. Bukan drift:
+/// perbedaan ini dinyatakan, grid nama dipaku tes di bawah.
 fn credential_field(name: &str) -> bool {
     let n: String = name.chars().filter(|c| *c != '_' && *c != '-')
         .flat_map(|c| c.to_lowercase()).collect();
-    if n == "scannedkeyfingerprint" { return false; }
-    ["apikey", "apikeys", "token", "tokens", "secret", "secrets",
-     "password", "passwords", "passwd", "credential", "credentials",
-     "privatekey", "privatekeys", "secretkey", "accesskey",
-     "accesskeyid", "encryptionkey", "signingkey", "sessionkey",
-     "passphrase", "passphrases", "cookie", "cookies", "sessionid",
-     "pwd"].iter().any(|suffix| n.ends_with(suffix))
-        || matches!(n.as_str(), "access" | "key" | "bearer" | "session"
-            | "auth" | "authorization" | "oauth" | "refresh")
+    n != "scannedkeyfingerprint"
+        && crate::config::store::is_credential_field(name)
 }
 fn usable_secret(text: &str) -> bool {
     let text = text.trim();
@@ -240,4 +236,40 @@ pub(super) fn hold_reason(entry: &Path, config_dir: &Path) -> Option<&'static st
     if needed.is_subset(&active) { None }
     else if active_corrupt { Some("padanan-aktif-korup") }
     else { Some("salinan-kredensial-satu-satunya") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::credential_field;
+
+    /// Grid 55 nama: penilaian hold lama dipaku persis —
+    /// kanonik strip sama kecuali sidik, yang di sini false.
+    #[test]
+    fn credential_field_grid_matches_hold_semantics() {
+        let credential = [
+            "apiKey", "api_key", "ApiKey", "tavilyApiKey", "apiKeys",
+            "scannedApiKey", "token", "bearerToken", "access_token",
+            "accessToken", "refreshToken", "tokens", "secret",
+            "clientSecret", "secrets", "password", "passwords",
+            "passwd", "userPwd", "pwd", "credential", "credentials",
+            "privateKey", "privateKeys", "secretKey", "accessKey",
+            "accessKeyId", "aws_secret_access_key", "encryptionKey",
+            "signingKey", "sessionKey", "passphrase", "passphrases",
+            "cookie", "sessionCookie", "cookies", "sessionId",
+            "session_id", "session", "access", "key", "bearer",
+            "auth", "authorization", "oauth", "refresh",
+        ];
+        assert_eq!(credential.len(), 46);
+        for name in credential {
+            assert!(credential_field(name), "{name} harus kredensial");
+        }
+        let safe = [
+            "primaryKey", "sortKey", "monkey", "keyboard", "note",
+            "type", "baseUrl", "scannedKeyFingerprint",
+            "scanned_key_fingerprint",
+        ];
+        for name in safe {
+            assert!(!credential_field(name), "{name} harus aman");
+        }
+    }
 }
