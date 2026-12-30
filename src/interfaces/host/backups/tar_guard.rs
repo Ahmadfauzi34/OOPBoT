@@ -1,8 +1,8 @@
 //! Seam tar backup/restore (Fase A PR3): baca manifest +
 //! daftar entri arsip, validasi path entri, deteksi entri
-//! link, dan escape pola --exclude. Pindahan apa adanya dari
-//! backups.rs tanpa perubahan perilaku; perbaikan fail-closed
-//! parse tar (Major 2 Lina) PR terpisah sesudah seam ini.
+//! link, dan escape pola --exclude. Fase A PR4 (C2 Pilihan B):
+//! nama link/config-mesin ambigu ditolak fail-closed sebelum
+//! ekstrak; nama workspace/memori non-link yang sah lolos.
 
 use super::{
     BACKUP_CREDENTIAL_EXCLUDED, BACKUP_EXCLUDED, BACKUP_FORMAT,
@@ -184,14 +184,121 @@ pub(super) fn tar_exclude_escape(rel: &str) -> String {
     out
 }
 
-/// Entri link (symlink/hardlink) di arsip, dari `tar -tvzf`.
-/// Hardlink hasil ekstrak tampak berkas biasa, jadi daftar ini
-/// satu-satunya cara mengenalinya sebelum mendarat. Deteksi
-/// gagal = Err dan restore berhenti (fail-closed, Major Lina):
-/// daftar kosong karena tar gagal bukan bukti tanpa link.
-pub(in crate::interfaces::host) fn tar_link_entries(archive: &Path) -> Result<Vec<String>, String> {
+/// Nama yang tidak bisa dibaca balik persis dari listing tar
+/// teks: spasi ganda/tepi runtuh atau ter-trim di parse lama,
+/// backslash adalah bentuk ter-escape GNU untuk newline/tab/
+/// non-UTF8 (dan nama backslash sah ikut tertolak, dinyatakan),
+/// ` -> `/` link to ` adalah pemisah target di baris verbose.
+fn ambiguous_name(name: &str) -> bool {
+    name.contains('\\')
+        || name.contains("  ")
+        || name.contains(" -> ")
+        || name.contains(" link to ")
+        || name.chars().any(|c| c.is_control() || c == '\u{fffd}')
+        || name
+            .split('/')
+            .any(|seg| seg.starts_with(' ') || seg.ends_with(' '))
+}
+
+fn ambiguous_err(name: &str) -> String {
+    format!(
+        "ambiguous backup entry name {:?}: restore stopped before \
+         extraction; extract the archive manually outside the app \
+         and import the files you need",
+        name
+    )
+}
+
+fn is_entry_line(line: &str) -> bool {
+    let mode = line.split(' ').next().unwrap_or("");
+    mode.len() == 10
+        && "-dlhbcps".contains(mode.chars().next().unwrap_or(' '))
+        && mode[1..].chars().all(|c| "rwxstST-".contains(c))
+}
+
+/// Keputusan murni atas dua listing mentah (tanpa trim): nama
+/// `-tzf` dan baris `-tvzf`. Nama link dicari sebagai sufiks
+/// yang cocok persis nama mentah, bukan posisi field, agar
+/// gramatika verbose varian tar perangkat tidak dikunci.
+fn parse_link_entries(raw: &[String], verbose: &[String]) -> Result<Vec<String>, String> {
+    // Hitungan global: newline di nama (varian tanpa quoting)
+    // memecah satu entri jadi baris kelanjutan non-entri.
+    if raw.len() != verbose.len() || verbose.iter().any(|l| !is_entry_line(l)) {
+        return Err(format!(
+            "ambiguous backup archive listing ({} names, {} entries): \
+             restore stopped before extraction; extract the archive \
+             manually outside the app and import the files you need",
+            raw.len(),
+            verbose.len()
+        ));
+    }
+    // Area config mesin tidak pernah sah ambigu; workspace/
+    // memori non-link ber-spasi ganda/tepi tidak dihukum.
+    for name in raw {
+        let name = name.strip_prefix("./").unwrap_or(name);
+        if name.starts_with("config/")
+            && !name.starts_with("config/workspace/")
+            && !name.starts_with("config/memori/")
+            && ambiguous_name(name)
+        {
+            return Err(ambiguous_err(name));
+        }
+    }
+    let mut links = Vec::new();
+    for line in verbose {
+        let kind = line.chars().next().unwrap_or('-');
+        if kind != 'l' && kind != 'h' {
+            continue;
+        }
+        // Sufiks-cocok terpanjang: nama mentah persis, diikuti
+        // pemisah target. Tak ada yang cocok = ambigu.
+        let mut best: Option<(&str, &str)> = None;
+        for candidate in raw {
+            for sep in [" -> ", " link to "] {
+                let needle = format!(" {}{}", candidate, sep);
+                if let Some(at) = line.find(&needle) {
+                    let target = &line[at + needle.len()..];
+                    if best.is_none_or(|(b, _)| candidate.len() > b.len()) {
+                        best = Some((candidate, target));
+                    }
+                }
+            }
+        }
+        let Some((name, target)) = best else {
+            return Err(ambiguous_err(line));
+        };
+        let name = name.strip_prefix("./").unwrap_or(name);
+        if ambiguous_name(name) {
+            return Err(ambiguous_err(name));
+        }
+        // Symlink: hanya rel nama link yang di-exclude, target
+        // sah (mis. settings.json) tidak ikut terbuang.
+        // Hardlink beda: dua nama satu inode, nama regular
+        // pertamanya membawa isi yang sama, jadi kedua nama
+        // config/ di-exclude seperti perilaku base — berkas
+        // sah yang di-hardlink ikut terbuang, dinyatakan.
+        let target = target.strip_prefix("./").unwrap_or(target);
+        if target.starts_with("config/") && ambiguous_name(target) {
+            return Err(ambiguous_err(target));
+        }
+        let Some(rel) = name.strip_prefix("config/") else {
+            return Err(format!("link entry outside config/: {:?}", line));
+        };
+        links.push(rel.to_string());
+        if kind == 'h' {
+            if let Some(target_rel) = target.strip_prefix("config/") {
+                if target_rel != rel {
+                    links.push(target_rel.to_string());
+                }
+            }
+        }
+    }
+    Ok(links)
+}
+
+fn tar_listing(archive: &Path, flag: &str) -> Result<Vec<String>, String> {
     let out = std::process::Command::new("tar")
-        .arg("-tvzf")
+        .arg(flag)
         .arg(archive)
         .output()
         .map_err(|e| format!("tar failed: {}", e))?;
@@ -201,143 +308,25 @@ pub(in crate::interfaces::host) fn tar_link_entries(archive: &Path) -> Result<Ve
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    let mut links = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let kind = line.chars().next().unwrap_or('-');
-        if kind != 'l' && kind != 'h' {
-            continue;
-        }
-        // mode owner size YYYY-MM-DD HH:MM name [-> target|link to target]
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        let name_owned = parts.get(5..).map(|p| p.join(" ")).unwrap_or_default();
-        let name = name_owned.trim();
-        if name.is_empty() {
-            return Err(format!("unparseable link entry: {}", line));
-        }
-        let (name, target) = match name.split_once(" link to ") {
-            Some((n, t)) => (n, Some(t)),
-            None => (name.split(" -> ").next().unwrap_or(name), None),
-        };
-        let mut recognized = false;
-        for candidate in [Some(name), target].into_iter().flatten() {
-            let candidate = candidate.trim().trim_start_matches("./");
-            if let Some(rel) = candidate.strip_prefix("config/") {
-                links.push(rel.to_string());
-                recognized = true;
-            }
-        }
-        if !recognized {
-            return Err(format!("link entry outside config/: {}", line));
-        }
+    // Baris mentah tanpa trim: spasi tepi nama adalah bukti
+    // ambiguitas, bukan sampah format.
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines: Vec<String> = text.split('\n').map(|l| l.to_string()).collect();
+    if lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
     }
-    Ok(links)
+    Ok(lines)
+}
+
+/// Entri link (symlink/hardlink) di arsip. Hardlink hasil
+/// ekstrak tampak berkas biasa, jadi daftar ini satu-satunya
+/// cara mengenalinya sebelum mendarat. Deteksi gagal atau
+/// nama ambigu = Err dan restore berhenti (fail-closed).
+pub(in crate::interfaces::host) fn tar_link_entries(archive: &Path) -> Result<Vec<String>, String> {
+    let raw = tar_listing(archive, "-tzf")?;
+    let verbose = tar_listing(archive, "-tvzf")?;
+    parse_link_entries(&raw, &verbose)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entries(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
-
-    // Karakterisasi seam tar_guard (Fase A PR3): perilaku yang
-    // sama sebelum/sesudah pindah dari backups.rs, termasuk
-    // batas fail-open parse tar yang belum diperbaiki di PR ini.
-    #[test]
-    fn validate_entries_characterization() {
-        assert!(validate_backup_entries(&entries(&[
-            "manifest.json",
-            "config/",
-            "config/settings.json",
-            "config/system/models.json",
-            "config/system/auth.json",
-        ]))
-        .is_ok());
-        for bad in [
-            vec!["manifest.json", "lain.txt"],
-            vec!["manifest.json", "config/../keluar"],
-            vec!["manifest.json", "config//ganda"],
-            vec!["manifest.json", "config/sessions/x"],
-            vec!["manifest.json", "config/system/conflicts/x"],
-            vec!["manifest.json", "config/a", "config/a"],
-        ] {
-            // conflicts di system/ lolos validasi (dipurga saat
-            // restore); sisanya ditolak.
-            let ok = validate_backup_entries(&entries(&bad)).is_ok();
-            assert_eq!(ok, bad[1].contains("conflicts"), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn exclude_escape_characterization() {
-        assert_eq!(tar_exclude_escape("biasa/link"), "biasa/link");
-        assert_eq!(tar_exclude_escape("[x]"), "\\[x\\]");
-        assert_eq!(tar_exclude_escape("star*"), "star\\*");
-        assert_eq!(tar_exclude_escape("q?"), "q\\?");
-        assert_eq!(tar_exclude_escape("a\\b"), "a\\\\b");
-        // Spasi tidak di-escape: pola exclude nama satu-spasi
-        // tetap mengenai entrinya (kontrol negatif C2).
-        assert_eq!(tar_exclude_escape("my link"), "my link");
-    }
-
-    #[test]
-    fn manifest_and_link_entries_characterization() {
-        let root = std::env::temp_dir().join(format!(
-            "oopbot_tar_guard_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let stage = root.join("stage");
-        std::fs::create_dir_all(stage.join("config")).unwrap();
-        std::fs::write(
-            stage.join("manifest.json"),
-            format!(
-                "{{\"format\":\"{}\",\"version\":{}}}",
-                BACKUP_FORMAT, BACKUP_VERSION
-            ),
-        )
-        .unwrap();
-        std::fs::write(stage.join("config/settings.json"), "{}").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink("/etc", stage.join("config/tautan")).unwrap();
-        let archive = root.join("backup.tar.gz");
-        let status = std::process::Command::new("tar")
-            .arg("-czf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&stage)
-            .arg("manifest.json")
-            .arg("config")
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let (manifest, listed) = read_backup_manifest_from_tar(&archive).unwrap();
-        assert_eq!(manifest["format"], BACKUP_FORMAT);
-        assert!(listed.iter().any(|e| e == "config/settings.json"));
-        assert!(validate_backup_entries(&listed).is_ok());
-        #[cfg(unix)]
-        assert_eq!(
-            tar_link_entries(&archive).unwrap(),
-            vec!["tautan".to_string()]
-        );
-        // Arsip bukan OOPBoT dan arsip hilang ditolak jujur.
-        let asing = root.join("asing.tar.gz");
-        std::fs::write(stage.join("manifest.json"), "{}").unwrap();
-        assert!(std::process::Command::new("tar")
-            .arg("-czf")
-            .arg(&asing)
-            .arg("-C")
-            .arg(&stage)
-            .arg("manifest.json")
-            .status()
-            .unwrap()
-            .success());
-        assert!(read_backup_manifest_from_tar(&asing).is_err());
-        assert!(tar_link_entries(&root.join("tidak-ada.tar.gz")).is_err());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
+mod tests;
