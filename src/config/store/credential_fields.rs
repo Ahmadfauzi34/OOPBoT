@@ -7,7 +7,7 @@
 use serde_json::Value;
 
 /// Nama field kredensial dinilai dari pola nama ternormalisasi
-/// (huruf kecil, `_`/`-` dibuang), bukan daftar persis saja:
+/// (huruf kecil, `_`/`-`/`.` dibuang), bukan daftar persis saja:
 /// sufiks `apikey` menangkap `tavilyApiKey`/`api_key`/`ApiKey`,
 /// sufiks token/secret/password/credential menangkap varian
 /// `bearerToken`/`clientSecret`/`credentials`. Batas jujurnya:
@@ -17,7 +17,7 @@ use serde_json::Value;
 pub(super) fn is_credential_field(name: &str) -> bool {
     let n: String = name
         .chars()
-        .filter(|c| *c != '_' && *c != '-')
+        .filter(|c| *c != '_' && *c != '-' && *c != '.')
         .flat_map(|c| c.to_lowercase())
         .collect();
     matches!(
@@ -71,7 +71,32 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("sessionkey")
         || n.ends_with("passphrase")
         || n.ends_with("passphrases")
-        || matches!(n.as_str(), "oauth" | "refresh")
+        // Nama rahasia plausibel formal #68: masterKey,
+        // passcode, myBearer, header otorisasi, nilai
+        // cookie, jawaban rahasia, path berkas kunci/
+        // kredensial. Bukan generik header/cookie-awalan:
+        // contentTypeHeader/cookieJar tetap netral.
+        || n.ends_with("masterkey")
+        || n.ends_with("masterkeys")
+        || n.ends_with("passcode")
+        || n.ends_with("passcodes")
+        || n.ends_with("bearer")
+        || n.ends_with("authheader")
+        || n.ends_with("authorizationheader")
+        || n.ends_with("cookievalue")
+        || n.ends_with("secretanswer")
+        || n.ends_with("securityanswer")
+        || n.ends_with("credentialsfile")
+        || n.ends_with("credentialfile")
+        || n.ends_with("keyfile")
+        // Ambigu diputuskan sempit (persis + sufiks):
+        // pin/otp/jwt/oauth2 rahasia, metadata
+        // pinnedVersion/jwtExpiry/oauth2Enabled aman.
+        || matches!(n.as_str(), "oauth" | "refresh" | "pin" | "otp" | "jwt" | "oauth2")
+        || n.ends_with("pin")
+        || n.ends_with("otp")
+        || n.ends_with("jwt")
+        || n.ends_with("oauth2")
 }
 
 /// URL config bisa membawa kredensial tertanam
@@ -228,5 +253,64 @@ pub(crate) fn strip_credential_fields(value: &mut Value) {
             *text = sanitize_url_string(text);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_credential_field;
+
+    #[test]
+    fn credential_field_pattern_formal68_grid() {
+        // Kandidat formal #68 + pemisah titik: semua kredensial.
+        for name in [
+            "masterKey",
+            "passcode",
+            "pin",
+            "otp",
+            "myBearer",
+            "authHeader",
+            "authorizationHeader",
+            "cookieValue",
+            "jwt",
+            "oauth2",
+            "secretAnswer",
+            "credentialsFile",
+            "keyFile",
+            "api.key",
+            // Varian persis/sufiks keputusan ambigu.
+            "userPin",
+            "totp",
+            "accessJwt",
+            "providerOauth2",
+            "securityAnswer",
+            "credentialFile",
+        ] {
+            assert!(is_credential_field(name), "{name} harus kredensial");
+        }
+        // Nama aman + metadata penangkal: semua tetap aman.
+        for name in [
+            "primaryKey",
+            "sortKey",
+            "monkey",
+            "keyboard",
+            "publicKey",
+            "tokenCount",
+            "passwordHash",
+            "apiKeyId",
+            "secretId",
+            "clientId",
+            "keyFingerprint",
+            "scannedKeyFingerprint2",
+            "pinnedVersion",
+            "pinCount",
+            "jwtExpiry",
+            "oauth2Enabled",
+            "keyFileName",
+            "cookieJar",
+            "contentTypeHeader",
+        ] {
+            assert!(!is_credential_field(name), "{name} harus aman");
+        }
     }
 }
