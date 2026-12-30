@@ -3211,6 +3211,15 @@ fn credential_stage1_stale_backup_staging_swept() {
     super::backups::sweep_stale_backup_staging(&config_dir);
     assert!(live.exists());
     // Staging pid mati disapu seketika, tidak menunggu 1 jam.
+    // Padanan aktif sehat: kandidat auth di restore tidak menahan
+    // (tahan salinan satu-satunya diuji di staging.rs).
+    std::fs::create_dir_all(config_dir.join("system")).unwrap();
+    std::fs::write(
+        config_dir.join("system/auth.json"),
+        "{\"g\":{\"apiKey\":\"aktif\"}}",
+    )
+    .unwrap();
+    std::fs::write(config_dir.join("auth.json"), "{\"g\":{\"apiKey\":\"aktif\"}}").unwrap();
     let dead = root_dir.join(".oopbot.restore-1-2147483647-3");
     std::fs::create_dir_all(&dead).unwrap();
     std::fs::write(dead.join("auth.json"), "secret").unwrap();
@@ -3258,7 +3267,10 @@ fn staging_sweep_name_shapes_characterization() {
     ];
     for p in &dead {
         std::fs::create_dir_all(p).unwrap();
-        std::fs::write(p.join("auth.json"), "secret").unwrap();
+        // Tanpa kandidat kredensial: .restore-/.old- berisi
+        // kandidat dengan padanan aktif tak sehat ditahan
+        // (Major 1, diuji di staging.rs), bukan disapu.
+        std::fs::write(p.join("biasa.txt"), "isi").unwrap();
     }
     let keep = [
         backups.join("biasa.tar.gz"),
