@@ -22,8 +22,15 @@ mod credential_fields;
 mod env_mirror;
 mod legacy;
 
-use credential_fields::{is_credential_field, sanitize_url_string};
+use credential_fields::{is_credential_field as canonical_credential_field, sanitize_url_string};
 pub(crate) use credential_fields::strip_credential_fields;
+
+/// Kanonik klasifikasi field kredensial untuk pemanggil di
+/// luar store (hold staging): delegasi, bukan salinan pola.
+pub(crate) fn is_credential_field(name: &str) -> bool {
+    canonical_credential_field(name)
+}
+
 use auth_read::{legacy_provider_old_key, purge_provider_model_copies, purge_provider_root_auth};
 pub use auth_read::extract_auth_credentials;
 pub(crate) use auth_write::{
