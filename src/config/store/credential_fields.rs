@@ -1,8 +1,5 @@
-//! Policy field kredensial + sanitasi URL (Fase B langkah 2 C3):
-//! pola nama ternormalisasi, strip rekursif, buang userinfo/query
-//! sensitif. Pindahan apa adanya dari store.rs tanpa perubahan
-//! perilaku; duplikat credential_field di backups/staging/hold.rs
-//! tidak disatukan di seam ini.
+//! Policy field kredensial + sanitasi URL: pola nama
+//! ternormalisasi, strip rekursif, buang userinfo/query sensitif.
 
 use serde_json::Value;
 
@@ -15,7 +12,10 @@ use serde_json::Value;
 /// karena itu backup juga mengecualikan berkas kredensial dan
 /// `conflicts/` di kedalaman berapa pun, bukan hanya strip ini.
 pub(super) fn is_credential_field(name: &str) -> bool {
-    let n: String = name
+    // Nama ter-encode berlapis dinilai bentuk akhirnya:
+    // `%2561piKey` adalah apiKey, bukan nama netral.
+    let decoded = percent_decode_repeated(name);
+    let n: String = decoded
         .chars()
         .filter(|c| *c != '_' && *c != '-' && *c != '.')
         .flat_map(|c| c.to_lowercase())
@@ -132,6 +132,20 @@ fn sanitize_param_pairs(raw: &str) -> String {
         }
     }
     out
+}
+
+/// Decode sampai stabil, bound 8 lapis: tiap decode yang
+/// mengubah memperpendek nama, malformed stabil apa adanya.
+fn percent_decode_repeated(raw: &str) -> String {
+    let mut cur = raw.to_string();
+    for _ in 0..8 {
+        let next = percent_decode(&cur);
+        if next == cur {
+            break;
+        }
+        cur = next;
+    }
+    cur
 }
 
 fn percent_decode(raw: &str) -> String {
@@ -258,7 +272,7 @@ pub(crate) fn strip_credential_fields(value: &mut Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::is_credential_field;
+    use super::{is_credential_field, sanitize_url_string, strip_credential_fields};
 
     #[test]
     fn credential_field_pattern_formal68_grid() {
@@ -312,5 +326,24 @@ mod tests {
         ] {
             assert!(!is_credential_field(name), "{name} harus aman");
         }
+    }
+    #[test]
+    fn credential_field_percent_decode_repeated() {
+        // Encode 1/2/3 lapis nama kredensial: semua terstrip.
+        for name in ["%61piKey", "%2561piKey", "%252561piKey", "api%252Dkey", "api%25252Dkey"] {
+            assert!(is_credential_field(name), "{name} harus kredensial");
+        }
+        // Nama aman ter-encode + malformed: tetap aman/utuh.
+        for name in ["%70rimaryKey", "%6donkey", "%zz", "%2", "100%", "note%25"] {
+            assert!(!is_credential_field(name), "{name} harus aman");
+        }
+        // Field JSON + parameter URL ganda terstrip, nilai sah utuh.
+        let mut v = serde_json::json!({"%2561piKey": "x", "note": "y"});
+        strip_credential_fields(&mut v);
+        assert_eq!(v, serde_json::json!({"note": "y"}));
+        assert_eq!(
+            sanitize_url_string("https://h/?%2561piKey=x&note=a%2520b"),
+            "https://h/?note=a%2520b"
+        );
     }
 }
