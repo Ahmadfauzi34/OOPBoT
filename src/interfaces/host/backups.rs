@@ -431,7 +431,10 @@ pub(super) fn handle_list_backups(config_dir: &Path) -> Value {
         "ok": true,
         "data": {
             "dir": dir.to_string_lossy(),
-            "backups": backups
+            "backups": backups,
+            // Pembaca permukaan retensi staging (formal #62):
+            // baris sebab+path entri tertahan untuk UI backup.
+            "stagingHold": staging::held_surface_lines(config_dir)
         }
     })
 }

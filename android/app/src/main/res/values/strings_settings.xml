@@ -92,6 +92,7 @@
     <string name="backups_loading">Loading backups…</string>
     <string name="backups_retry">Retry</string>
     <string name="backups_empty">No backups yet</string>
+    <string name="backups_staging_hold">Held staging needs attention</string>
     <string name="backups_unreadable">%1$s can\'t be restored: %2$s</string>
     <string name="backups_restore">Restore</string>
     <string name="backups_delete">Delete</string>
