@@ -101,6 +101,18 @@ fn json_providers(bytes: &[u8], models: bool, active: bool) -> Assessment {
         _ => obj,
     };
     let mut providers = BTreeSet::new();
+    // Models campuran: field kredensial tingkat atas di
+    // samping `providers` tetap ember "" (kandidat maupun
+    // aktif) — bentuk tanpa wadah menuntut padanan sama.
+    if wrapped.is_some() {
+        for (name, entry) in obj {
+            if name != "providers" && credential_field(name)
+                && value_has_credential(entry, true)
+            {
+                providers.insert(String::new());
+            }
+        }
+    }
     for (name, entry) in entries {
         if credential_field(name) && value_has_credential(entry, true) {
             providers.insert(String::new());
@@ -127,8 +139,9 @@ fn env_providers(bytes: &[u8]) -> Assessment {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Assessment::Corrupt;
     };
-    // Baris terakhir per variabel menang (dotenv/shell):
-    // nilai nyata yang ditimpa kosong/placeholder bukan sehat.
+    // Kemunculan pertama per variabel menang (dotenvy:
+    // set_var hanya bila nama belum ada) — kosong-dulu
+    // berarti nilai efektif kosong walau baris berikut nyata.
     let mut vars: BTreeMap<String, bool> = BTreeMap::new();
     for line in text.lines() {
         let line = line.trim();
@@ -142,7 +155,8 @@ fn env_providers(bytes: &[u8]) -> Assessment {
             Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or(""),
             _ => value.split('#').next().unwrap_or("").trim(),
         };
-        vars.insert(format!("env:{}", name), usable_secret(value));
+        vars.entry(format!("env:{}", name))
+            .or_insert_with(|| usable_secret(value));
     }
     let providers: BTreeSet<String> = vars.into_iter()
         .filter(|(_, usable)| *usable).map(|(name, _)| name).collect();

@@ -62,9 +62,32 @@ fn sweep_receipts(config_dir: &Path, max_age: std::time::Duration) -> Vec<String
     let mut removed = 0usize;
     let mut receipts = Vec::new();
     let mut held: Vec<String> = Vec::new();
+    let mut enumeration_failed = false;
     for dir in [backups_dir(config_dir), parent.to_path_buf()] {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // Enumerasi gagal bukan "tak ada tertahan":
+            // permukaan lama dipertahankan di bawah.
+            Err(error) => {
+                enumeration_failed = true;
+                receipts.push(format!(
+                    "guard: staging permukaan-retensi-gagal sebab=enumerasi path={} error={}",
+                    dir.display(), error));
+                continue;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    enumeration_failed = true;
+                    receipts.push(format!(
+                        "guard: staging permukaan-retensi-gagal sebab=enumerasi path={} error={}",
+                        dir.display(), error));
+                    continue;
+                }
+            };
             let name = entry.file_name().to_string_lossy().to_string();
             let protected = name.starts_with(&format!("{}.restore-", base))
                 || name.starts_with(&format!("{}.old-", base));
@@ -117,7 +140,11 @@ fn sweep_receipts(config_dir: &Path, max_age: std::time::Duration) -> Vec<String
     // (kandidat #62): daftar tertahan ditulis ulang atomik
     // tiap sapuan; tak ada tertahan = berkas dihapus.
     let surface = config_dir.join("data/log/staging-hold.txt");
-    let written: Result<(), String> = if held.is_empty() {
+    // Enumerasi gagal: daftar tertahan tak terbukti lengkap,
+    // permukaan lama tidak disentuh (receipt sudah di atas).
+    let written: Result<(), String> = if enumeration_failed {
+        Ok(())
+    } else if held.is_empty() {
         match std::fs::remove_file(&surface) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

@@ -166,15 +166,29 @@ fn cross_path_union_and_fake_healthy_active_not_freeing() {
         sweep(&config);
         assert!(held.exists(), "sehat-palsu {} tidak membebaskan", fake.1);
     }
-    // .env aktif: baris terakhir kosong menimpa nyata.
+    // .env aktif dotenvy: kemunculan pertama menang —
+    // kosong-dulu nilai efektif kosong, bukan sehat.
     let env_held = root.join(".oopbot.old-3-2147483647-3");
     write(&env_held.join(".env"), "GEMINI_API_KEY=k\n");
-    write(&config.join(".env"), "GEMINI_API_KEY=nyata\nGEMINI_API_KEY=\n");
-    sweep(&config);
-    assert!(env_held.exists(), "override kosong bukan sehat");
     write(&config.join(".env"), "GEMINI_API_KEY=\nGEMINI_API_KEY=nyata\n");
     sweep(&config);
-    assert!(!env_held.exists());
+    assert!(env_held.exists(), "kosong-dulu bukan sehat");
+    write(&config.join(".env"), "GEMINI_API_KEY=nyata\nGEMINI_API_KEY=\n");
+    sweep(&config);
+    assert!(!env_held.exists(), "berisi-dulu sehat");
+    // Models campuran: kunci tingkat atas di samping
+    // providers menuntut padanan tanpa wadah aktif.
+    let mixed = root.join(".oopbot.old-5-2147483647-3");
+    write(&mixed.join("system/models.json"),
+          "{\"providers\":{\"a\":{\"apiKey\":\"ka\"}},\"apiKey\":\"rootkey\"}");
+    write(&config.join("system/models.json"),
+          "{\"providers\":{\"a\":{\"apiKey\":\"baru\"}}}" );
+    sweep(&config);
+    assert!(mixed.exists(), "rootkey campuran satu-satunya tertahan");
+    write(&config.join("system/models.json"),
+          "{\"providers\":{\"a\":{\"apiKey\":\"baru\"}},\"apiKey\":\"rootbaru\"}");
+    sweep(&config);
+    assert!(!mixed.exists(), "aktif ber-root membebaskan");
     // Kandidat pola lebar (myToken/clientSecret/jamak)
     // menahan walau aktif provider lain sehat.
     let broad = root.join(".oopbot.old-4-2147483647-3");
@@ -238,6 +252,29 @@ fn hold_surface_durable_and_delete_failure_receipt() {
             assert!(receipts.iter().any(|l| l.contains(
                 "guard: staging gagal-hapus path=")
                 && l.contains(" sisa=ada ")), "{receipts:?}");
+        }
+    }
+    // Enumerasi gagal: permukaan lama dipertahankan +
+    // receipt, bukan dihapus seolah tak ada tertahan.
+    // (root melewati izin: sel hanya dinilai bila folder
+    // benar-benar tak terbaca.)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        write(&surface, "sebab=lama path=/tetap\n");
+        let backups = backups_dir(&config);
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::set_permissions(
+            &backups, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = std::fs::read_dir(&backups).is_err();
+        let receipts = sweep(&config);
+        std::fs::set_permissions(
+            &backups, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if unreadable {
+            assert_eq!(std::fs::read_to_string(&surface).unwrap(),
+                       "sebab=lama path=/tetap\n");
+            assert!(receipts.iter().any(|l| l.contains(
+                "permukaan-retensi-gagal sebab=enumerasi")), "{receipts:?}");
         }
     }
     let _ = std::fs::remove_dir_all(&root);
