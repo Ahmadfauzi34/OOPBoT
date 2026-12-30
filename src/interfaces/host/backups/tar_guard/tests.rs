@@ -126,6 +126,28 @@ fn parse_link_entries_scope_and_suffix() {
         parse_link_entries(&raw, &verbose).unwrap(),
         vec!["my link".to_string()]
     );
+    // Target link di config/ sah tidak ikut exclude: yang
+    // terdaftar hanya rel nama link, symlink dan hardlink.
+    for verbose_link in [
+        "lrwxrwxrwx 0/0 0 Jan 1 00:00 1970 config/tautan -> config/settings.json",
+        "hrw-r--r-- 0/0 0 Jan 1 00:00 1970 config/tautan link to config/settings.json",
+    ] {
+        let raw = listing(&[
+            "manifest.json",
+            "config/settings.json",
+            "config/tautan",
+        ]);
+        let verbose = listing(&[
+            "-rw-r--r-- 0/0 2 Jan 1 00:00 1970 manifest.json",
+            "-rw-r--r-- 0/0 2 Jan 1 00:00 1970 config/settings.json",
+            verbose_link,
+        ]);
+        assert_eq!(
+            parse_link_entries(&raw, &verbose).unwrap(),
+            vec!["tautan".to_string()],
+            "{verbose_link}"
+        );
+    }
     // Link workspace ambigu tetap ditolak walau non-link lolos.
     let raw = listing(&["manifest.json", "config/workspace/a  b"]);
     let verbose = listing(&[

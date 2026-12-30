@@ -271,20 +271,17 @@ fn parse_link_entries(raw: &[String], verbose: &[String]) -> Result<Vec<String>,
         if ambiguous_name(name) {
             return Err(ambiguous_err(name));
         }
-        let mut recognized = false;
-        for candidate in [name, target] {
-            let candidate = candidate.strip_prefix("./").unwrap_or(candidate);
-            if let Some(rel) = candidate.strip_prefix("config/") {
-                if ambiguous_name(candidate) {
-                    return Err(ambiguous_err(candidate));
-                }
-                links.push(rel.to_string());
-                recognized = true;
-            }
+        // Target config ambigu ikut menolak, tapi yang masuk
+        // daftar exclude hanya rel NAMA link: target sah
+        // (mis. settings.json) tidak boleh ikut terbuang.
+        let target = target.strip_prefix("./").unwrap_or(target);
+        if target.starts_with("config/") && ambiguous_name(target) {
+            return Err(ambiguous_err(target));
         }
-        if !recognized {
+        let Some(rel) = name.strip_prefix("config/") else {
             return Err(format!("link entry outside config/: {:?}", line));
-        }
+        };
+        links.push(rel.to_string());
     }
     Ok(links)
 }
