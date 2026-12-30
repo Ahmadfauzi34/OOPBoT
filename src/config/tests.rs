@@ -944,3 +944,26 @@ fn env_mirror_non_utf8_sync_fails_and_files_unchanged() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn credential_fields_seam_characterization() {
+    // Karakterisasi seam credential_fields (Fase B langkah 2):
+    // nama sah ber-sufiks key netral tidak strip, objek auth
+    // ber-isi non-kredensial dipertahankan bersih, array
+    // bersarang ikut dibersihkan.
+    let mut value = json!({
+        "primaryKey": "primary-keep",
+        "sortKey": "sort-keep",
+        "monkey": "monkey-keep",
+        "auth": { "type": "oauth", "refreshToken": "refresh-secret" },
+        "items": [{ "clientSecret": "nested-secret", "label": "keep" }]
+    });
+    store::strip_credential_fields(&mut value);
+    assert_eq!(value["primaryKey"], "primary-keep");
+    assert_eq!(value["sortKey"], "sort-keep");
+    assert_eq!(value["monkey"], "monkey-keep");
+    assert_eq!(value["auth"]["type"], "oauth");
+    assert!(value["auth"].get("refreshToken").is_none());
+    assert!(value["items"][0].get("clientSecret").is_none());
+    assert_eq!(value["items"][0]["label"], "keep");
+}
