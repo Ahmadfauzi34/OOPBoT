@@ -1,8 +1,9 @@
-use super::{write_json_file, TMP_SEQ};
-use crate::common::time::{civil_from_days, epoch_ms, iso_now};
+use super::TMP_SEQ;
+use crate::common::time::{civil_from_days, epoch_ms};
 use serde_json::{json, Value};
 use std::path::Path;
 
+mod create;
 mod policy;
 mod staged_guard;
 mod staging;
@@ -21,6 +22,7 @@ pub(super) use policy::{
     BACKUP_SYSTEM_EXCLUDED, BACKUP_VERSION,
 };
 use policy::is_credential_file_name;
+pub(super) use create::handle_backup_create;
 
 
 pub(super) fn compact_iso_stamp() -> String {
@@ -132,211 +134,6 @@ fn copy_config_tree(
         }
     }
     Ok(())
-}
-
-
-pub(super) fn handle_backup_create(
-    config_dir: &Path,
-    progress_cb: &mut dyn FnMut(&str, &str, usize),
-) -> Value {
-    // Normalize legacy root entries into system/ first, so the backup
-    // holds one authoritative copy of each machine entry.
-    crate::common::system_dir::migrate_machine_entries_best_effort(config_dir);
-    sweep_stale_backup_staging(config_dir);
-    if let Err(e) = crate::config::store::cleanup_legacy_credential_copies(config_dir) {
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to migrate legacy credentials before backup: {}", e),
-            "data": {}
-        });
-    }
-    let dir = backups_dir(config_dir);
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to create backups directory: {}", e),
-            "data": {}
-        });
-    }
-
-    let stamp = compact_iso_stamp();
-    let mut candidate_name = format!("oopbot-config-{}.tar.gz", stamp);
-    let mut counter = 2u32;
-    while dir.join(&candidate_name).exists() {
-        candidate_name = format!("oopbot-config-{}-{}.tar.gz", stamp, counter);
-        counter += 1;
-    }
-
-    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let staging = dir.join(format!(".staging-{}-{}", std::process::id(), seq));
-    let partial = dir.join(format!(
-        ".{}.partial-{}",
-        candidate_name,
-        std::process::id()
-    ));
-    let final_path = dir.join(&candidate_name);
-
-    let cleanup = |staging: &Path, partial: &Path| {
-        let _ = std::fs::remove_dir_all(staging);
-        let _ = std::fs::remove_file(partial);
-    };
-
-    if let Err(e) = std::fs::create_dir_all(staging.join("config"))
-        .and_then(|_| set_mode(&staging, 0o700).map_err(std::io::Error::other))
-        .and_then(|_| set_mode(&staging.join("config"), 0o700).map_err(std::io::Error::other))
-    {
-        cleanup(&staging, &partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to stage backup: {}", e),
-            "data": {}
-        });
-    }
-
-    let created_at = iso_now();
-    let manifest = json!({
-        "format": BACKUP_FORMAT,
-        "version": BACKUP_VERSION,
-        "createdAt": created_at,
-        "oopbotVersion": env!("CARGO_PKG_VERSION"),
-        // Bukan klaim absolut (formal #60): yang dikecualikan
-        // berkas kredensial dikenal + field pola-nama di JSON
-        // config mesin; rahasia bernama netral di berkas
-        // pengguna (workspace/memori/data) di luar bukti ini.
-        "credentialsExcluded": "known-credential-files-and-fields",
-    });
-    if let Err(e) = write_json_file(&staging.join("manifest.json"), &manifest) {
-        cleanup(&staging, &partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to write backup manifest: {}", e),
-            "data": {}
-        });
-    }
-
-    let mut copy_state = CopyState::default();
-    if let Err(e) = copy_config_tree(
-        config_dir,
-        &staging.join("config"),
-        Path::new(""),
-        0,
-        &mut copy_state,
-        progress_cb,
-    ) {
-        cleanup(&staging, &partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to copy configuration: {}", e),
-            "data": {}
-        });
-    }
-
-    // Semua JSON config staged (root + system/**, termasuk
-    // engines/custom) dibersihkan field kredensialnya sebelum
-    // diarsipkan. Staged korup dikecualikan dan disebut di hasil.
-    // Kegagalan strip/hapus = backup berhenti jujur, bukan
-    // mengarsipkan berkas yang mungkin berkunci.
-    let (corrupt_config_excluded, non_json_config_excluded) =
-        match strip_staged_tree(&staging.join("config")) {
-        Ok(v) => v,
-        Err(e) => {
-            cleanup(&staging, &partial);
-            return json!({
-                "type": "oopbot_result",
-                "ok": false,
-                "code": "io_error",
-                "error": format!("Failed to strip credentials from staged backup: {}", e),
-                "data": {}
-            });
-        }
-    };
-
-    let tar_out = std::process::Command::new("tar")
-        .arg("-czf")
-        .arg(&partial)
-        .arg("-C")
-        .arg(&staging)
-        .arg("manifest.json")
-        .arg("config")
-        .output();
-
-    if let Err(e) = std::fs::remove_dir_all(&staging) {
-        let _ = std::fs::remove_file(&partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to remove backup staging {}: {}", staging.display(), e),
-            "data": {}
-        });
-    }
-    match tar_out {
-        Ok(o) if o.status.success() => {}
-        Ok(o) => {
-            let _ = std::fs::remove_file(&partial);
-            return json!({
-                "type": "oopbot_result",
-                "ok": false,
-                "code": "io_error",
-                "error": format!("tar failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
-                "data": {}
-            });
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&partial);
-            return json!({
-                "type": "oopbot_result",
-                "ok": false,
-                "code": "io_error",
-                "error": format!("tar not available: {}", e),
-                "data": {}
-            });
-        }
-    }
-
-    if let Err(e) = set_mode(&partial, 0o600) {
-        let _ = std::fs::remove_file(&partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to secure backup archive: {}", e),
-            "data": {}
-        });
-    }
-    if let Err(e) = std::fs::rename(&partial, &final_path) {
-        let _ = std::fs::remove_file(&partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to finalize backup: {}", e),
-            "data": {}
-        });
-    }
-
-    let info = backup_info_json(&final_path, &candidate_name);
-    json!({
-        "type": "oopbot_result",
-        "ok": true,
-        "data": {
-            "backup": info,
-            "corruptConfigExcluded": corrupt_config_excluded,
-            "nonJsonConfigExcluded": non_json_config_excluded,
-            "skippedLinks": copy_state.skipped_links,
-            "skippedCredentials": copy_state.skipped_credentials
-        }
-    })
 }
 
 
