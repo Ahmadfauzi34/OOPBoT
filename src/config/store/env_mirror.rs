@@ -1,27 +1,96 @@
 //! Seam cermin `.env` (Fase B seam pertama, C3): variabel
 //! provider, snapshot/rollback, dan sinkron cermin 0o600.
-//! Pindahan apa adanya dari store.rs tanpa perubahan perilaku;
-//! debt logout variabel kustom + rollback menyebut path PR
-//! terpisah. `env_vars_for_provider` katalog provider ikut
-//! karena hanya dipakai sinkron — utang kohesi tercatat.
+//! Debt logout variabel kustom diperbaiki di sini + auth_write
+//! (pengecualian dua berkas Ahmad): variabel kustom yang
+//! tercatat di entri auth ikut rotasi/logout hanya bila
+//! nilainya masih kunci lama. `env_vars_for_provider` katalog
+//! provider ikut karena hanya dipakai sinkron — utang kohesi
+//! tercatat.
 
 use crate::common::fs::write_text_atomic;
 use std::path::{Path, PathBuf};
 
-/// Variabel `.env` cermin satu provider dikenal. `.env` adalah
-/// cermin tersinkron 0o600 untuk CLI lean, bukan sumber kedua
-/// yang tertinggal: rotasi memperbaruinya, logout menghapusnya.
+/// Variabel `.env` cermin provider dikenal, satu tabel supaya
+/// daftar katalog untuk pengecualian pindai tidak drift dari
+/// daftar sinkron. `.env` adalah cermin tersinkron 0o600 untuk
+/// CLI lean, bukan sumber kedua yang tertinggal: rotasi
+/// memperbaruinya, logout menghapusnya.
+const PROVIDER_ENV_VARS: &[(&str, &[&str])] = &[
+    ("google", &["GEMINI_API_KEY", "GOOGLE_API_KEY"]),
+    ("anthropic", &["ANTHROPIC_API_KEY"]),
+    ("openai", &["OPENAI_API_KEY"]),
+    ("openai-codex", &["OPENAI_API_KEY"]),
+    ("openrouter", &["OPENROUTER_API_KEY"]),
+    ("zai", &["ZAI_API_KEY"]),
+    ("kimi", &["KIMI_API_KEY"]),
+    ("kimi-coding", &["KIMI_API_KEY"]),
+    ("deepseek", &["DEEPSEEK_API_KEY"]),
+];
+
 fn env_vars_for_provider(provider_id: &str) -> &'static [&'static str] {
-    match provider_id {
-        "google" => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-        "anthropic" => &["ANTHROPIC_API_KEY"],
-        "openai" | "openai-codex" => &["OPENAI_API_KEY"],
-        "openrouter" => &["OPENROUTER_API_KEY"],
-        "zai" => &["ZAI_API_KEY"],
-        "kimi" | "kimi-coding" => &["KIMI_API_KEY"],
-        "deepseek" => &["DEEPSEEK_API_KEY"],
-        _ => &[],
+    PROVIDER_ENV_VARS
+        .iter()
+        .find(|(id, _)| *id == provider_id)
+        .map(|(_, vars)| *vars)
+        .unwrap_or(&[])
+}
+
+fn is_catalog_env_var(var: &str) -> bool {
+    PROVIDER_ENV_VARS
+        .iter()
+        .any(|(_, vars)| vars.contains(&var))
+}
+
+/// Nama variabel `.env` yang masuk akal dicatat: bentuk nama
+/// lingkungan biasa, bukan sisa parsing baris komentar/aneh.
+pub(super) fn is_env_var_name(var: &str) -> bool {
+    let mut chars = var.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Pasangan nama/nilai satu baris `.env`, parsing yang sama
+/// untuk sinkron dan pindai (`export `, kutip) supaya yang
+/// tercatat persis yang nanti disinkronkan.
+fn parse_env_line(line: &str) -> Option<(&str, &str)> {
+    let (name, value) = line.trim().split_once('=')?;
+    Some((
+        name.trim().trim_start_matches("export ").trim(),
+        value.trim().trim_matches('"').trim_matches('\''),
+    ))
+}
+
+/// Nama variabel kustom di berkas cermin yang nilainya sama
+/// dengan `key`, di luar katalog provider dan
+/// `OOPBOT_API_KEY` (keduanya sudah ditangani sinkron).
+/// Nama variabel kustom tidak ada di konfigurasi provider;
+/// pindai nilai ini satu-satunya sumbernya. Batas: variabel
+/// lain yang kebetulan bernilai sama ikut tercatat sebagai
+/// cermin kunci ini — gerbang nilai == kunci lama di sinkron
+/// yang menjaga penghapusan/pembaruannya. Berkas tak terbaca
+/// dilewati di sini; sinkron sesudahnya gagal keras seperti
+/// sekarang.
+pub(super) fn env_vars_holding_key(config_dir: &Path, key: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for path in env_file_paths(config_dir) {
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in content.lines() {
+            let Some((var, value)) = parse_env_line(line) else {
+                continue;
+            };
+            if value == key
+                && var != "OOPBOT_API_KEY"
+                && !is_catalog_env_var(var)
+                && is_env_var_name(var)
+                && !found.iter().any(|f| f == var)
+            {
+                found.push(var.to_string());
+            }
+        }
     }
+    found
 }
 
 fn env_file_paths(config_dir: &Path) -> Vec<PathBuf> {
@@ -34,11 +103,6 @@ fn env_file_paths(config_dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// Sinkronkan cermin `.env`: `Some(key)` menulis variabel
-/// provider dikenal (hanya berkas yang sudah ada), `None`
-/// menghapusnya. Provider kustom hanya menyentuh
-/// `OOPBOT_API_KEY` bila nilainya sama dengan kunci lama —
-/// variabel itu bisa milik provider lain.
 /// Snapshot cermin `.env` yang ada, untuk rollback bila langkah
 /// sesudah sinkron (tulis auth/purge) gagal: auth dan cermin
 /// tidak boleh berpisah diam-diam (Major Lina).
@@ -79,6 +143,9 @@ pub(super) fn with_env_mirror_synced<T>(
     provider_id: &str,
     old_key: Option<&str>,
     new_key: Option<&str>,
+    // Variabel kustom tercatat di entri auth (envMirrorVars):
+    // diperlakukan seperti OOPBOT_API_KEY di sinkron.
+    recorded_vars: &[String],
     // Err((committed, e)): committed=true berarti auth otoritatif
     // sudah tertulis — cermin .env yang sudah sinkron TIDAK
     // di-rollback ke kunci lama (re-audit delta5 M3: auth/cermin
@@ -86,7 +153,7 @@ pub(super) fn with_env_mirror_synced<T>(
     step: impl FnOnce() -> Result<T, (bool, std::io::Error)>,
 ) -> std::io::Result<T> {
     let snapshot = env_mirror_snapshot(config_dir);
-    if let Err(e) = sync_env_mirror(config_dir, provider_id, old_key, new_key) {
+    if let Err(e) = sync_env_mirror(config_dir, provider_id, old_key, new_key, recorded_vars) {
         env_mirror_restore(&snapshot);
         return Err(e);
     }
@@ -100,11 +167,18 @@ pub(super) fn with_env_mirror_synced<T>(
     }
 }
 
+/// Sinkronkan cermin `.env`: `Some(key)` menulis variabel
+/// provider dikenal (hanya berkas yang sudah ada), `None`
+/// menghapusnya. `OOPBOT_API_KEY` dan variabel kustom
+/// tercatat hanya disentuh bila nilainya sama dengan kunci
+/// lama — variabel itu bisa milik provider lain, dan nilai
+/// yang sudah diganti pengguna bukan cermin kunci ini lagi.
 fn sync_env_mirror(
     config_dir: &Path,
     provider_id: &str,
     old_key: Option<&str>,
     new_key: Option<&str>,
+    recorded_vars: &[String],
 ) -> std::io::Result<()> {
     let known = env_vars_for_provider(provider_id);
     for path in env_file_paths(config_dir) {
@@ -119,14 +193,7 @@ fn sync_env_mirror(
         let mut lines: Vec<String> = Vec::new();
         let mut wrote_known = false;
         for line in content.lines() {
-            let trimmed = line.trim();
-            let var = trimmed
-                .split_once('=')
-                .map(|(k, _)| k.trim().trim_start_matches("export ").trim());
-            let value = trimmed
-                .split_once('=')
-                .map(|(_, v)| v.trim().trim_matches('"').trim_matches('\''));
-            if let Some(var) = var {
+            if let Some((var, value)) = parse_env_line(line) {
                 if known.contains(&var) {
                     if let Some(key) = new_key {
                         if !wrote_known {
@@ -136,9 +203,12 @@ fn sync_env_mirror(
                     }
                     continue;
                 }
-                if var == "OOPBOT_API_KEY" && old_key.is_some() && value == old_key {
+                if (var == "OOPBOT_API_KEY" || recorded_vars.iter().any(|r| r == var))
+                    && old_key.is_some()
+                    && Some(value) == old_key
+                {
                     if let Some(key) = new_key {
-                        lines.push(format!("OOPBOT_API_KEY={}", key));
+                        lines.push(format!("{}={}", var, key));
                     }
                     continue;
                 }
