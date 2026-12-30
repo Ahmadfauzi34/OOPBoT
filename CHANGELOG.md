@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Changed
+- **Staging hold assessment split into its own module (formal #62 seam, no behavior change):** the fixed credential-candidate list, active-counterpart health assessment, and hold-reason decision moved with bodies unchanged (visibility only) from `host/backups/staging.rs` (349 lines, one line under the size hard gate) into `host/backups/staging/hold.rs` (140 lines), leaving the sweep, receipts, and filesystem helpers in `staging.rs` (218 lines). Per-provider health assessment and the remaining formal #62 candidates land in later one-file PRs on top of this seam; no behavior fix rides this PR.
 - **Backup staging seam split into its own module (Fase A PR1, no behavior change):** the stale-staging sweep (`sweep_stale_backup_staging{,_older_than}`, owner-pid parsing, process-alive check) and its filesystem helpers (`set_mode`, `remove_any`) moved with bodies unchanged (visibility only) from `host/backups.rs` (1,397 lines) into `host/backups/staging.rs` (120 lines), with the sweep re-exported and the helpers imported back so callers are unchanged; a characterization test covers dead-owner directory entries for the four staging name shapes (`.staging-`, `.partial-`, `.restore-`, `.old-`) in both swept folders, plus non-staging, own-pid, and fresh unparseable-name entries kept. Remaining `backups.rs` seams (tar, policy, restore) split in later Fase A PRs; no debt fix rides this PR.
 
 ### Fixed
