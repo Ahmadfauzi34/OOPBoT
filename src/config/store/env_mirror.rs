@@ -155,21 +155,54 @@ fn env_mirror_snapshot(config_dir: &Path) -> Vec<(PathBuf, bool, Option<String>)
         .collect()
 }
 
-fn env_mirror_restore(snapshot: &[(PathBuf, bool, Option<String>)]) {
+/// Error sinkron/rollback menyebut path berkas cermin yang
+/// gagal (debt C3 rollback-menyebut-path), tanpa nilai kunci:
+/// receipt kegagalan harus bisa ditindaklanjuti pengguna.
+fn env_path_error(path: &Path, e: std::io::Error) -> std::io::Error {
+    std::io::Error::new(
+        e.kind(),
+        format!("cermin .env {} gagal: {}", path.display(), e),
+    )
+}
+
+/// Kembalikan cermin ke snapshot; path yang gagal dikembalikan
+/// supaya receipt error asal menyebutnya, bukan ditelan diam.
+fn env_mirror_restore(snapshot: &[(PathBuf, bool, Option<String>)]) -> Vec<PathBuf> {
+    let mut failed = Vec::new();
     for (path, existed, content) in snapshot {
-        match content {
-            Some(text) => {
-                let _ = write_text_atomic(path, text, Some(0o600));
-            }
+        let result = match content {
+            Some(text) => write_text_atomic(path, text, Some(0o600)),
             // Hanya hapus yang memang tidak ada saat snapshot;
             // berkas ada tapi tak terbaca tidak boleh dihapus
             // rollback.
-            None if !existed => {
-                let _ = std::fs::remove_file(path);
-            }
-            None => {}
+            None if !existed => match std::fs::remove_file(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            },
+            None => Ok(()),
+        };
+        if result.is_err() {
+            failed.push(path.clone());
         }
     }
+    failed
+}
+
+/// Tempel path rollback yang gagal ke error asal; error asal
+/// tetap yang utama, receipt-nya yang dilengkapi.
+fn with_rollback_receipt(e: std::io::Error, failed: Vec<PathBuf>) -> std::io::Error {
+    if failed.is_empty() {
+        return e;
+    }
+    let paths: Vec<String> = failed.iter().map(|p| p.display().to_string()).collect();
+    std::io::Error::new(
+        e.kind(),
+        format!(
+            "{}; rollback cermin .env gagal untuk: {}",
+            e,
+            paths.join(", ")
+        ),
+    )
 }
 
 /// Sinkron cermin dulu, baru langkah otoritatif `step`; gagal di
@@ -192,15 +225,15 @@ pub(super) fn with_env_mirror_synced<T>(
 ) -> std::io::Result<T> {
     let snapshot = env_mirror_snapshot(config_dir);
     if let Err(e) = sync_env_mirror(config_dir, provider_id, old_key, new_key, recorded_vars) {
-        env_mirror_restore(&snapshot);
-        return Err(e);
+        let failed = env_mirror_restore(&snapshot);
+        return Err(with_rollback_receipt(e, failed));
     }
     match step() {
         Ok(v) => Ok(v),
         Err((true, e)) => Err(e),
         Err((false, e)) => {
-            env_mirror_restore(&snapshot);
-            Err(e)
+            let failed = env_mirror_restore(&snapshot);
+            Err(with_rollback_receipt(e, failed))
         }
     }
 }
@@ -226,7 +259,7 @@ fn sync_env_mirror(
         let content = match std::fs::read_to_string(&path) {
             Ok(c) => c,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e),
+            Err(e) => return Err(env_path_error(&path, e)),
         };
         let mut lines: Vec<String> = Vec::new();
         let mut wrote_known = false;
@@ -262,7 +295,8 @@ fn sync_env_mirror(
         if !out.is_empty() {
             out.push('\n');
         }
-        write_text_atomic(&path, &out, Some(0o600))?;
+        write_text_atomic(&path, &out, Some(0o600))
+            .map_err(|e| env_path_error(&path, e))?;
     }
     Ok(())
 }
