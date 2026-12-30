@@ -278,7 +278,11 @@ internal class HostClient(
   /** The backups folder in Termux and its backups, newest first. */
   suspend fun backups(): Backups {
     val data = utilityCall("backups", JSONObject())
-    return Backups(data.optString("dir"), data.optJSONArray("backups").objects().map(BackupInfo::from))
+    return Backups(
+      data.optString("dir"),
+      data.optJSONArray("backups").objects().map(BackupInfo::from),
+      data.optJSONArray("stagingHold").strings(),
+    )
   }
 
   /** Backs up the configuration (OOPBoT's config folder without sessions, caches and logs); returns the new backup. */

@@ -3203,7 +3203,8 @@ fn credential_stage1_stale_backup_staging_swept() {
     std::fs::create_dir_all(&config_dir).unwrap();
     // Staging proses hidup (pid sendiri) segar dipertahankan.
     let live = root_dir.join(format!(
-        ".oopbot.restore-1-{}-3",
+        ".oopbot.restore-{}-{}-3",
+        epoch_ms(),
         std::process::id()
     ));
     std::fs::create_dir_all(&live).unwrap();

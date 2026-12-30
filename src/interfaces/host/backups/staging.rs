@@ -6,7 +6,10 @@ use super::backups_dir;
 use std::path::Path;
 
 mod hold;
+mod owner;
 use hold::hold_reason;
+use owner::{entry_age, owner_alive};
+pub(super) use owner::held_surface_lines;
 
 pub(super) fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
     #[cfg(unix)]
@@ -36,13 +39,6 @@ fn staging_owner_pid(name: &str, base: &str) -> Option<u32> {
         return None;
     };
     tail.parse().ok()
-}
-
-fn process_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    { Path::new(&format!("/proc/{}", pid)).exists() }
-    #[cfg(not(unix))]
-    { let _ = pid; true }
 }
 
 pub(in crate::interfaces::host) fn sweep_stale_backup_staging(config_dir: &Path) {
@@ -75,21 +71,20 @@ fn sweep_receipts(config_dir: &Path, max_age: std::time::Duration) -> Vec<String
             let is_staging = name.starts_with(".staging-")
                 || (name.starts_with('.') && name.contains(".partial-")) || protected;
             if !is_staging { continue; }
-            // Pid pemilik staging tertanam di nama: proses mati
-            // disapu seketika (plaintext tidak menunggu 1 jam),
-            // proses hidup dipertahankan berapa pun umurnya.
+            // Pid pemilik tertanam di nama: pemilik mati/pid
+            // dipakai ulang proses bukan-oopbot disapu seketika
+            // (plaintext tidak menunggu 1 jam). Pemilik hidup
+            // dipertahankan, tapi cap keras 24 jam tetap menyapu
+            // (pid dipakai ulang oopbot lain / non-unix / operasi
+            // ditinggal proses panjang); `.old-`/`.restore-` yang
+            // masih salinan satu-satunya tetap ditahan di bawah.
             // Nama tak terparse pid jatuh ke ambang umur.
-            let owner = staging_owner_pid(&name, base);
-            let stale = match owner {
-                Some(pid) if pid == std::process::id() => false,
-                Some(pid) => !process_alive(pid),
-                None => entry
-                    .path()
-                    .symlink_metadata()
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age >= max_age),
+            let age = entry_age(&name, base, &entry.path());
+            let over_cap = age.is_some_and(|a| a >= std::time::Duration::from_secs(24 * 3600));
+            let stale = match staging_owner_pid(&name, base) {
+                Some(pid) if pid == std::process::id() => over_cap,
+                Some(pid) => !owner_alive(pid) || over_cap,
+                None => age.is_some_and(|a| a >= max_age),
             };
             if !stale { continue; }
             // Major 1: tahan ber-receipt, tanpa paksa-hapus umur.
@@ -105,9 +100,13 @@ fn sweep_receipts(config_dir: &Path, max_age: std::time::Duration) -> Vec<String
             }
             match remove_any(&entry.path()) {
                 Ok(()) => removed += 1,
+                // Hapus parsial dinyatakan: sisa masih ada atau
+                // entri ternyata hilang walau error dilaporkan.
                 Err(error) => receipts.push(format!(
-                    "guard: staging gagal-hapus path={} error={}",
-                    entry.path().display(), error)),
+                    "guard: staging gagal-hapus path={} sisa={} error={}",
+                    entry.path().display(),
+                    if entry.path().symlink_metadata().is_ok() { "ada" } else { "hilang" },
+                    error)),
             }
         }
     }
@@ -118,22 +117,26 @@ fn sweep_receipts(config_dir: &Path, max_age: std::time::Duration) -> Vec<String
     // (kandidat #62): daftar tertahan ditulis ulang atomik
     // tiap sapuan; tak ada tertahan = berkas dihapus.
     let surface = config_dir.join("data/log/staging-hold.txt");
-    let written = if held.is_empty() {
+    let written: Result<(), String> = if held.is_empty() {
         match std::fs::remove_file(&surface) {
-            Ok(()) => true,
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
         }
     } else {
         let dir = surface.parent().unwrap();
         let tmp = dir.join(format!(".staging-hold.tmp-{}", std::process::id()));
-        std::fs::create_dir_all(dir).is_ok()
-            && std::fs::write(&tmp, held.join("\n") + "\n").is_ok()
-            && std::fs::rename(&tmp, &surface).is_ok()
+        let attempt = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&tmp, held.join("\n") + "\n"))
+            .and_then(|()| set_mode(&tmp, 0o600).map_err(std::io::Error::other))
+            .and_then(|()| std::fs::rename(&tmp, &surface));
+        if attempt.is_err() { let _ = std::fs::remove_file(&tmp); }
+        attempt.map_err(|e| e.to_string())
     };
-    if !written {
+    if let Err(error) = written {
         receipts.push(format!(
-            "guard: staging permukaan-retensi-gagal path={}",
-            surface.display()));
+            "guard: staging permukaan-retensi-gagal path={} error={}",
+            surface.display(), error));
     }
     receipts
 }
@@ -288,10 +291,14 @@ mod tests {
         let body = std::fs::read_to_string(&surface).unwrap();
         assert!(body.contains(&format!(
             "sebab=salinan-kredensial-satu-satunya path={}", old.display())));
+        // Pembaca daftar backup melihat baris yang sama.
+        assert_eq!(held_surface_lines(&config), vec![format!(
+            "sebab=salinan-kredensial-satu-satunya path={}", old.display())]);
         write(&config.join("system/auth.json"), "{\"a\":{\"apiKey\":\"baru\"}}");
         sweep(&config);
         assert!(!old.exists() && !surface.exists(),
                 "terlepas: permukaan ikut hilang");
+        assert!(held_surface_lines(&config).is_empty());
         // Gagal hapus ber-receipt (root melewati izin: sel
         // hanya dinilai bila entri benar-benar bertahan).
         let stuck = root.join(".staging-2147483647-9");
@@ -306,7 +313,8 @@ mod tests {
                 &root, std::fs::Permissions::from_mode(0o700)).unwrap();
             if stuck.exists() {
                 assert!(receipts.iter().any(|l| l.contains(
-                    "guard: staging gagal-hapus path=")), "{receipts:?}");
+                    "guard: staging gagal-hapus path=")
+                    && l.contains(" sisa=ada ")), "{receipts:?}");
             }
         }
         let _ = std::fs::remove_dir_all(&root);

@@ -223,6 +223,14 @@ private fun SavedSection(
           if (index > 0) SettingsDivider()
           BackupRow(backup, enabled, onRestore = { onRestore(backup) }, onDelete = { onDelete(backup) })
         }
+        if (list.backups.stagingHold.isNotEmpty()) {
+          if (list.backups.backups.isNotEmpty()) SettingsDivider()
+          SettingsRow(
+            title = stringResource(R.string.backups_staging_hold),
+            subtitle = list.backups.stagingHold.joinToString("\n"),
+            titleColor = oopbotColors.destructive,
+          )
+        }
       }
     }
   }

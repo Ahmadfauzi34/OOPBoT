@@ -47,8 +47,8 @@ internal data class BackupInfo(
   }
 }
 
-/** The backups folder and the backups in it, newest first. */
-internal data class Backups(val dir: String, val backups: List<BackupInfo>)
+/** The backups folder, the backups in it (newest first), and held staging lines needing attention. */
+internal data class Backups(val dir: String, val backups: List<BackupInfo>, val stagingHold: List<String> = emptyList())
 
 /**
  * One engine session file; times are epoch milliseconds. [cwdExists] is false once its workspace folder is gone.
