@@ -291,15 +291,29 @@ mod tests {
             sweep(&config);
             assert!(held.exists(), "sehat-palsu {} tidak membebaskan", fake.1);
         }
-        // .env aktif: baris terakhir kosong menimpa nyata.
+        // .env aktif dotenvy: kemunculan pertama menang —
+        // kosong-dulu nilai efektif kosong, bukan sehat.
         let env_held = root.join(".oopbot.old-3-2147483647-3");
         write(&env_held.join(".env"), "GEMINI_API_KEY=k\n");
-        write(&config.join(".env"), "GEMINI_API_KEY=nyata\nGEMINI_API_KEY=\n");
-        sweep(&config);
-        assert!(env_held.exists(), "override kosong bukan sehat");
         write(&config.join(".env"), "GEMINI_API_KEY=\nGEMINI_API_KEY=nyata\n");
         sweep(&config);
-        assert!(!env_held.exists());
+        assert!(env_held.exists(), "kosong-dulu bukan sehat");
+        write(&config.join(".env"), "GEMINI_API_KEY=nyata\nGEMINI_API_KEY=\n");
+        sweep(&config);
+        assert!(!env_held.exists(), "berisi-dulu sehat");
+        // Models campuran: kunci tingkat atas di samping
+        // providers menuntut padanan tanpa wadah aktif.
+        let mixed = root.join(".oopbot.old-5-2147483647-3");
+        write(&mixed.join("system/models.json"),
+              "{\"providers\":{\"a\":{\"apiKey\":\"ka\"}},\"apiKey\":\"rootkey\"}");
+        write(&config.join("system/models.json"),
+              "{\"providers\":{\"a\":{\"apiKey\":\"baru\"}}}");
+        sweep(&config);
+        assert!(mixed.exists(), "rootkey campuran satu-satunya tertahan");
+        write(&config.join("system/models.json"),
+              "{\"providers\":{\"a\":{\"apiKey\":\"baru\"}},\"apiKey\":\"rootbaru\"}");
+        sweep(&config);
+        assert!(!mixed.exists(), "aktif ber-root membebaskan");
         // Kandidat pola lebar (myToken/clientSecret/jamak)
         // menahan walau aktif provider lain sehat.
         let broad = root.join(".oopbot.old-4-2147483647-3");
