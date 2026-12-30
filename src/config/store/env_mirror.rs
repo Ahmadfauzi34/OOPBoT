@@ -49,15 +49,53 @@ pub(super) fn is_env_var_name(var: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Pasangan nama/nilai satu baris `.env`, parsing yang sama
-/// untuk sinkron dan pindai (`export `, kutip) supaya yang
-/// tercatat persis yang nanti disinkronkan.
-fn parse_env_line(line: &str) -> Option<(&str, &str)> {
-    let (name, value) = line.trim().split_once('=')?;
+/// Nama/nilai/komentar-sebaris satu baris `.env`, parsing yang
+/// sama untuk sinkron dan pindai (`export `, kutip, komentar
+/// sebaris) supaya yang tercatat persis yang nanti
+/// disinkronkan. Komentar sebaris hanya sesudah spasi
+/// (`KEY=nilai # catatan`) atau sesudah kutip penutup; `#`
+/// di dalam nilai berkutip atau menempel nilai bukan komentar.
+/// Komentar dikembalikan supaya penulisan ulang sinkron tidak
+/// menghapus catatan pengguna.
+fn parse_env_line(line: &str) -> Option<(&str, &str, Option<&str>)> {
+    let line = line.trim();
+    if line.starts_with('#') {
+        return None;
+    }
+    let (name, raw) = line.split_once('=')?;
+    let name = name.trim().trim_start_matches("export ").trim();
+    let raw = raw.trim();
+    if let Some(quote) = raw.chars().next().filter(|c| *c == '"' || *c == '\'') {
+        if let Some(end) = raw[quote.len_utf8()..].find(quote) {
+            let value = &raw[quote.len_utf8()..quote.len_utf8() + end];
+            let rest = raw[quote.len_utf8() + end + quote.len_utf8()..].trim();
+            let comment = rest.starts_with('#').then_some(rest);
+            return Some((name, value, comment));
+        }
+    }
+    let mut value = raw;
+    let mut comment = None;
+    for (i, c) in raw.char_indices() {
+        if c == '#' && i > 0 && raw[..i].ends_with(|p: char| p.is_whitespace()) {
+            value = raw[..i].trim_end();
+            comment = Some(&raw[i..]);
+            break;
+        }
+    }
     Some((
-        name.trim().trim_start_matches("export ").trim(),
-        value.trim().trim_matches('"').trim_matches('\''),
+        name,
+        value.trim_matches('"').trim_matches('\''),
+        comment,
     ))
+}
+
+/// Baris tulis-ulang sinkron: nilai baru, komentar sebaris
+/// pengguna dipertahankan.
+fn env_line(var: &str, key: &str, comment: Option<&str>) -> String {
+    match comment {
+        Some(comment) => format!("{}={} {}", var, key, comment),
+        None => format!("{}={}", var, key),
+    }
 }
 
 /// Nama variabel kustom di berkas cermin yang nilainya sama
@@ -77,7 +115,7 @@ pub(super) fn env_vars_holding_key(config_dir: &Path, key: &str) -> Vec<String> 
             continue;
         };
         for line in content.lines() {
-            let Some((var, value)) = parse_env_line(line) else {
+            let Some((var, value, _)) = parse_env_line(line) else {
                 continue;
             };
             if value == key
@@ -193,11 +231,11 @@ fn sync_env_mirror(
         let mut lines: Vec<String> = Vec::new();
         let mut wrote_known = false;
         for line in content.lines() {
-            if let Some((var, value)) = parse_env_line(line) {
+            if let Some((var, value, comment)) = parse_env_line(line) {
                 if known.contains(&var) {
                     if let Some(key) = new_key {
                         if !wrote_known {
-                            lines.push(format!("{}={}", known[0], key));
+                            lines.push(env_line(known[0], key, comment));
                             wrote_known = true;
                         }
                     }
@@ -208,7 +246,7 @@ fn sync_env_mirror(
                     && Some(value) == old_key
                 {
                     if let Some(key) = new_key {
-                        lines.push(format!("{}={}", var, key));
+                        lines.push(env_line(var, key, comment));
                     }
                     continue;
                 }
