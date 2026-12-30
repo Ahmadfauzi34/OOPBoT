@@ -910,3 +910,37 @@ fn credential_stage1_root_models_cleanup_and_env_sync_failure() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn env_mirror_non_utf8_sync_fails_and_files_unchanged() {
+    // Tes seam Fase B env_mirror (C3 penyempitan 4): .env
+    // non-UTF8 membuat snapshot None dan sinkron gagal sebelum
+    // step; berkas byte-identik, auth tidak berubah. Sel dedup
+    // HOME diterima tak teruji tertulis (mutasi HOME
+    // process-global balapan tes paralel).
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_env_mirror_nonutf8_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"google":{"apiKey":"before-secret"}}"#,
+    )
+    .unwrap();
+    let bad_env: &[u8] = b"GEMINI_API_KEY=\xff\xfe\n";
+    std::fs::write(dir.join("system/.env"), bad_env).unwrap();
+    assert!(store::save_auth_key(&dir, "google", "after-secret", None).is_err());
+    assert_eq!(std::fs::read(dir.join("system/.env")).unwrap(), bad_env);
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "google"),
+        Some(("before-secret".to_string(), "api_key"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
