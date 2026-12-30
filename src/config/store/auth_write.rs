@@ -21,8 +21,9 @@ use std::path::Path;
 
 /// Variabel `.env` kustom tercatat di entri auth provider ini
 /// (`envMirrorVars`, hanya nama — bukan rahasia). Entri lama
-/// tanpa catatan = daftar kosong = perilaku sebelum debt ini
-/// diperbaiki. Nama aneh dari auth.json suntingan tangan
+/// tanpa catatan = daftar kosong; logout tetap memindai kunci
+/// lama (kandidat formal #65), jadi salinan kustom entri lama
+/// ikut terhapus. Nama aneh dari auth.json suntingan tangan
 /// disaring bentuk nama lingkungan biasa.
 fn recorded_env_vars(auth_json: &Value, provider_id: &str) -> Vec<String> {
     let mut vars: Vec<String> = Vec::new();
@@ -143,9 +144,21 @@ pub(crate) fn remove_auth_key(config_dir: &Path, provider_id: &str) -> std::io::
     let old_key = extract_auth_credentials(&auth_json, provider_id)
         .map(|(k, _)| k)
         .or_else(|| legacy_provider_old_key(config_dir, provider_id));
-    // Catatan variabel cermin dibaca sebelum entri dihapus;
-    // entri lama tanpa catatan = perilaku sekarang.
-    let recorded_vars = recorded_env_vars(&auth_json, provider_id);
+    // Catatan variabel cermin dibaca sebelum entri dihapus,
+    // digabung pindai kunci lama: variabel kustom yang ditambah
+    // sesudah save terakhir (atau entri lama tanpa catatan)
+    // belum tercatat, logout langsung tidak boleh
+    // meninggalkannya hidup (kandidat formal #65). Gerbang
+    // nilai == kunci lama di sinkron tetap menjaga variabel
+    // yang nilainya sudah diganti pengguna.
+    let mut recorded_vars = recorded_env_vars(&auth_json, provider_id);
+    if let Some(old) = old_key.as_deref() {
+        for found in env_vars_holding_key(config_dir, old) {
+            if !recorded_vars.contains(&found) {
+                recorded_vars.push(found);
+            }
+        }
+    }
     if let Some(obj) = auth_json.as_object_mut() {
         obj.remove(provider_id);
     }

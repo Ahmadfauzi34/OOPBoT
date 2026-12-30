@@ -1008,26 +1008,28 @@ fn credential_stage1_custom_env_var_recorded_rotation_and_logout() {
     assert!(!env.contains("CUSTOM_KEY"), "{}", env);
     assert!(env.contains("OTHER=1"), "{}", env);
 
-    // Entri lama tanpa catatan: logout bersih, cermin perilaku
-    // sekarang (variabel kustom tertinggal, dinyatakan); save
-    // baru di atas entri lama mencatat + memperbaruinya.
+    // Entri lama tanpa catatan: logout memindai kunci lama
+    // (kandidat formal #65), variabel kustom ikut terhapus;
+    // save baru di atas entri lama mencatat + memperbaruinya.
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"custom-provider":{"type":"api_key","apiKey":"legacy-key"}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=legacy-key\nOTHER=1\n").unwrap();
+    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(extract_auth_credentials(&auth, "custom-provider"), None);
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(!env.contains("CUSTOM_KEY"), "{}", env);
+    assert!(!env.contains("legacy-key"), "{}", env);
+    assert!(env.contains("OTHER=1"), "{}", env);
     std::fs::write(
         dir.join("system/auth.json"),
         r#"{"custom-provider":{"type":"api_key","apiKey":"legacy-key"}}"#,
     )
     .unwrap();
     std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=legacy-key\n").unwrap();
-    store::remove_auth_key(&dir, "custom-provider").unwrap();
-    let auth = read_json_file(&dir.join("system/auth.json"));
-    assert_eq!(extract_auth_credentials(&auth, "custom-provider"), None);
-    assert!(std::fs::read_to_string(dir.join("system/.env"))
-        .unwrap()
-        .contains("CUSTOM_KEY=legacy-key"));
-    std::fs::write(
-        dir.join("system/auth.json"),
-        r#"{"custom-provider":{"type":"api_key","apiKey":"legacy-key"}}"#,
-    )
-    .unwrap();
     store::save_auth_key(&dir, "custom-provider", "fresh-key", None).unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(env.contains("CUSTOM_KEY=fresh-key"), "{}", env);
@@ -1116,6 +1118,43 @@ fn credential_stage1_custom_env_inline_comment_recorded_and_logout() {
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(!env.contains("GEMINI_API_KEY"), "{}", env);
     assert!(env.contains("OTHER=1"), "{}", env);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn credential_stage1_custom_env_added_after_save_logout_scans_old_key() {
+    // Kandidat formal #65: variabel kustom ditambah sesudah
+    // save terakhir belum tercatat di envMirrorVars; logout
+    // langsung memindai kunci lama dan menghapusnya, gerbang
+    // nilai == kunci lama tetap menjaga nilai yang diganti.
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_custom_env_late_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(dir.join("system/.env"), "OTHER=1\n").unwrap();
+    store::save_auth_key(&dir, "custom-provider", "key-one", None).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(auth["custom-provider"]["envMirrorVars"], json!(null));
+    // Cermin kustom ditambah sesudah save, tanpa save lagi.
+    std::fs::write(
+        dir.join("system/.env"),
+        "CUSTOM2=key-one\nCUSTOM3=user-value\nOTHER=1\n",
+    )
+    .unwrap();
+    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
+    assert!(!env.contains("CUSTOM2"), "{}", env);
+    assert!(!env.contains("key-one"), "{}", env);
+    assert!(env.contains("CUSTOM3=user-value"), "{}", env);
+    assert!(env.contains("OTHER=1"), "{}", env);
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(extract_auth_credentials(&auth, "custom-provider"), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
