@@ -14,6 +14,17 @@ use crate::common::time::iso_now;
 use serde_json::{json, Value};
 use std::path::Path;
 
+/// Batas klaim backup-tanpa-kunci, satu kata untuk manifest
+/// dan hasil create agar dua permukaan tidak berpisah:
+/// yang dikecualikan berkas kredensial dikenal + field
+/// pola-nama di JSON config mesin; area pengguna
+/// workspace/memori/data disalin verbatim dan rahasia
+/// bernama netral di luar pola tidak dikenali
+/// (formal #60/#61, debt klaim permukaan).
+const CREDENTIALS_EXCLUDED: &str = "known-credential-files-and-fields";
+const CREDENTIALS_BOUND: &str =
+    "known patterns only; workspace/memori/data copied verbatim, neutral-named secrets not recognized";
+
 pub(in crate::interfaces::host) fn handle_backup_create(
     config_dir: &Path,
     progress_cb: &mut dyn FnMut(&str, &str, usize),
@@ -84,11 +95,11 @@ pub(in crate::interfaces::host) fn handle_backup_create(
         "version": BACKUP_VERSION,
         "createdAt": created_at,
         "oopbotVersion": env!("CARGO_PKG_VERSION"),
-        // Bukan klaim absolut (formal #60): yang dikecualikan
-        // berkas kredensial dikenal + field pola-nama di JSON
-        // config mesin; rahasia bernama netral di berkas
-        // pengguna (workspace/memori/data) di luar bukti ini.
-        "credentialsExcluded": "known-credential-files-and-fields",
+        // Bukan klaim absolut (formal #60): batas yang sama
+        // persis dinyatakan di hasil create, bukan hanya di
+        // dalam arsip.
+        "credentialsExcluded": CREDENTIALS_EXCLUDED,
+        "credentialsBound": CREDENTIALS_BOUND,
     });
     if let Err(e) = write_json_file(&staging.join("manifest.json"), &manifest) {
         cleanup(&staging, &partial);
@@ -210,6 +221,11 @@ pub(in crate::interfaces::host) fn handle_backup_create(
         "ok": true,
         "data": {
             "backup": info,
+            // Hasil backup menampilkan batasnya (debt Lina):
+            // tanpa ini "ok" + daftar skip terbaca seolah
+            // backup tanpa kunci absolut.
+            "credentialsExcluded": CREDENTIALS_EXCLUDED,
+            "credentialsBound": CREDENTIALS_BOUND,
             "corruptConfigExcluded": corrupt_config_excluded,
             "nonJsonConfigExcluded": non_json_config_excluded,
             "skippedLinks": copy_state.skipped_links,
@@ -241,8 +257,31 @@ mod tests {
         std::fs::write(config.join("system/auth.json"), r#"{"p":{"apiKey":"kunci-rahasia"}}"#).unwrap();
         std::fs::write(config.join(".env"), "CUSTOM_KEY=kunci-rahasia\n").unwrap();
         std::fs::write(config.join("workspace/catatan.txt"), "isi pengguna").unwrap();
+        // Falsifier klaim vs batas: area pengguna verbatim,
+        // termasuk berkas bernama rahasia dan apiKey di
+        // workspace/models.json.
+        std::fs::write(config.join("workspace/passwords.txt"), "sandi-verbatim").unwrap();
+        std::fs::write(
+            config.join("workspace/models.json"),
+            r#"{"apiKey":"kunci-workspace"}"#,
+        )
+        .unwrap();
         let result = handle_backup_create(&config, &mut |_, _, _| {});
         assert_eq!(result["ok"], true, "{}", result);
+        // Hasil create menampilkan batas yang sama persis
+        // dengan manifest, bukan klaim absolut.
+        assert_eq!(
+            result["data"]["credentialsExcluded"],
+            "known-credential-files-and-fields",
+            "{}",
+            result
+        );
+        assert_eq!(
+            result["data"]["credentialsBound"],
+            "known patterns only; workspace/memori/data copied verbatim, neutral-named secrets not recognized",
+            "{}",
+            result
+        );
         let name = result["data"]["backup"]["name"].as_str().unwrap().to_string();
         let archive = root.join("backups").join(&name);
         assert!(archive.is_file(), "{}", archive.display());
@@ -268,6 +307,26 @@ mod tests {
             "{}",
             manifest
         );
+        assert!(
+            manifest.contains("workspace/memori/data copied verbatim"),
+            "{}",
+            manifest
+        );
+        // Verbatim yang dinyatakan batas memang verbatim di
+        // arsip: klaim tidak melebihi bukti dua arah.
+        for (entry, needle) in [
+            ("config/workspace/passwords.txt", "sandi-verbatim"),
+            ("config/workspace/models.json", "kunci-workspace"),
+        ] {
+            let out = std::process::Command::new("tar")
+                .arg("-xzOf")
+                .arg(&archive)
+                .arg(entry)
+                .output()
+                .unwrap();
+            let body = String::from_utf8_lossy(&out.stdout).to_string();
+            assert!(body.contains(needle), "{entry}: {body}");
+        }
         let settings = std::process::Command::new("tar")
             .arg("-xzOf")
             .arg(&archive)
