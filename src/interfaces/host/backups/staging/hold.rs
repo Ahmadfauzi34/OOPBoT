@@ -1,9 +1,16 @@
 //! Penilaian tahan staging (seam kandidat #62): kandidat
 //! kredensial tetap, keadaan padanan aktif, sebab tahan.
-//! Dipindah apa adanya dari staging.rs, nol perubahan perilaku;
-//! penilaian per-provider masuk file ini di PR berikutnya.
+//! Sehat per-provider lintas 6 jalur: kandidat hanya bebas
+//! bila union provider aktif (auth/models/.env, system/ +
+//! root) menutup semua provider kandidat. Kandidat dinilai
+//! pola lebar (bentuk apa pun yang strip/migrasi kenali
+//! menahan), aktif dinilai ketat bentuk yang pembaca nyata
+//! pakai — aktif sehat-palsu tidak membebaskan salinan
+//! satu-satunya. Kandidat korup ditahan: isinya tak terbukti
+//! tanpa kunci. Symlink kandidat/aktif tidak diikuti.
 
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Kandidat kredensial tetap di entri + padanan aktifnya.
@@ -13,40 +20,42 @@ const CREDENTIAL_CANDIDATES: [&str; 6] = ["system/auth.json", "auth.json",
     "system/.env", ".env", "system/models.json", "models.json"];
 
 /// Penilaian satu berkas: provider ber-kredensial nyata
-/// (ember "" = tanpa wadah provider), korup, atau tanpa
-/// kredensial nyata (kosong/sidik/type/note saja).
+/// (ember "" = tanpa wadah provider, "env:<VAR>" = variabel
+/// .env), korup, atau tanpa kredensial nyata (kosong/sidik/
+/// type/note saja).
 enum Assessment {
-    Providers(std::collections::BTreeSet<String>),
+    Providers(BTreeSet<String>),
     Corrupt,
     NoCredential,
 }
+
+/// Pola nama sama dengan strip/migrasi store.rs: sufiks
+/// token/secret/password/credential(s) + jamak + daftar
+/// eksplisit *Key, bukan generik `*key` (monkey aman).
 fn credential_field(name: &str) -> bool {
-    let normalized: String = name
-        .chars()
-        .filter(|c| *c != '_' && *c != '-')
-        .flat_map(|c| c.to_lowercase())
-        .collect();
-    if normalized == "scannedkeyfingerprint" {
-        return false;
-    }
-    ["apikey", "accesstoken", "refreshtoken", "secretkey", "privatekey",
-     "encryptionkey", "signingkey", "sessionkey", "accesskeyid", "accesskey",
-     "passphrase", "password", "passwd", "credentials", "credential",
-     "token", "secret", "cookies", "cookie", "sessionid"]
-    .iter()
-    .any(|suffix| normalized.ends_with(suffix))
-        || matches!(normalized.as_str(),
-            "access" | "key" | "bearer" | "pwd" | "session"
+    let n: String = name.chars().filter(|c| *c != '_' && *c != '-')
+        .flat_map(|c| c.to_lowercase()).collect();
+    if n == "scannedkeyfingerprint" { return false; }
+    ["apikey", "apikeys", "token", "tokens", "secret", "secrets",
+     "password", "passwords", "passwd", "credential", "credentials",
+     "privatekey", "privatekeys", "secretkey", "accesskey",
+     "accesskeyid", "encryptionkey", "signingkey", "sessionkey",
+     "passphrase", "passphrases", "cookie", "cookies", "sessionid",
+     "pwd"].iter().any(|suffix| n.ends_with(suffix))
+        || matches!(n.as_str(), "access" | "key" | "bearer" | "session"
             | "auth" | "authorization" | "oauth" | "refresh")
 }
 fn usable_secret(text: &str) -> bool {
     let text = text.trim();
-    !text.is_empty() && text != "no-api-key" }
+    !text.is_empty() && !matches!(text.to_lowercase().as_str(),
+        "no-api-key" | "none" | "null" | "changeme" | "placeholder"
+        | "your-api-key" | "your_api_key" | "xxx" | "***" | "todo")
+        && !(text.starts_with('<') && text.ends_with('>')) }
 
-/// Turun ke semua nilai objek (wadah `auth.*` reader nyata
-/// ikut dinilai); string hanya dihitung di bawah nama
-/// kredensial, jadi type-only/note-only/sidik tetap bukan
-/// sehat dan metadata wadah tidak menyamar jadi kunci.
+/// Kandidat (pola lebar): turun ke semua nilai objek; string
+/// hanya dihitung di bawah nama kredensial, jadi type-only/
+/// note-only/sidik bukan kredensial dan metadata wadah tidak
+/// menyamar jadi kunci.
 fn value_has_credential(value: &Value, parent_credential: bool) -> bool {
     match value {
         Value::String(text) => parent_credential && usable_secret(text),
@@ -60,28 +69,54 @@ fn value_has_credential(value: &Value, parent_credential: bool) -> bool {
     }
 }
 
-fn json_providers(bytes: &[u8], models: bool) -> Assessment {
+/// Aktif auth.json (ketat, bentuk pembaca nyata): entri
+/// string, atau apiKey/key/access/token/bearer string di
+/// entri atau wadah `auth.*`. `auth:"oauth"`, refresh-only,
+/// scannedApiKey-only bukan sehat — pembaca tidak memakainya.
+fn strict_auth_entry(entry: &Value) -> bool {
+    if entry.as_str().is_some_and(usable_secret) { return true; }
+    let Some(obj) = entry.as_object() else { return false };
+    let fields = ["apiKey", "key", "access", "accessToken",
+        "access_token", "token", "bearer"];
+    let hit = |o: &serde_json::Map<String, Value>| fields.iter()
+        .any(|f| o.get(*f).and_then(|v| v.as_str()).is_some_and(usable_secret));
+    hit(obj) || obj.get("auth").and_then(|a| a.as_object()).is_some_and(hit)
+}
+
+fn json_providers(bytes: &[u8], models: bool, active: bool) -> Assessment {
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
         return Assessment::Corrupt;
     };
     let Some(obj) = value.as_object() else {
         return Assessment::Corrupt;
     };
-    let entries = models
-        .then(|| obj.get("providers").and_then(|p| p.as_object()))
-        .flatten()
-        .unwrap_or(obj);
-    let mut providers = std::collections::BTreeSet::new();
+    // Aktif models tanpa wadah `providers` bukan bentuk yang
+    // pembaca/migrasi pakai: hanya field kredensial tingkat
+    // atas (ember "") yang dinilai, bukan provider semu.
+    let wrapped = models.then(|| obj.get("providers")
+        .and_then(|p| p.as_object())).flatten();
+    let entries = match (models, active, wrapped) {
+        (true, true, None) => obj,
+        (_, _, Some(providers)) => providers,
+        _ => obj,
+    };
+    let mut providers = BTreeSet::new();
     for (name, entry) in entries {
         if credential_field(name) && value_has_credential(entry, true) {
             providers.insert(String::new());
+        } else if models && active && wrapped.is_none() {
+            continue;
+        } else if active && !models {
+            if strict_auth_entry(entry) { providers.insert(name.clone()); }
         } else if entry.as_str().is_some_and(usable_secret)
             || value_has_credential(entry, false)
         {
             providers.insert(name.clone());
         }
     }
-    if providers.is_empty() && value_has_credential(&value, false) {
+    // Kandidat bersarang dalam tanpa wadah provider tetap
+    // menahan (ember ""); aktif bentuk itu sehat-palsu.
+    if providers.is_empty() && !active && value_has_credential(&value, false) {
         providers.insert(String::new());
     }
     if providers.is_empty() { Assessment::NoCredential }
@@ -92,31 +127,56 @@ fn env_providers(bytes: &[u8]) -> Assessment {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Assessment::Corrupt;
     };
-    let mut providers = std::collections::BTreeSet::new();
+    // Baris terakhir per variabel menang (dotenv/shell):
+    // nilai nyata yang ditimpa kosong/placeholder bukan sehat.
+    let mut vars: BTreeMap<String, bool> = BTreeMap::new();
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('#') { continue; }
         let line = line.strip_prefix("export ").unwrap_or(line);
         let Some((name, value)) = line.split_once('=') else { continue };
+        let name = name.trim();
+        if !credential_field(name) { continue; }
         let value = value.trim();
         let value = match value.chars().next() {
             Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or(""),
             _ => value.split('#').next().unwrap_or("").trim(),
         };
-        if credential_field(name.trim()) && usable_secret(value) {
-            providers.insert(name.trim().to_string());
-        }
+        vars.insert(format!("env:{}", name), usable_secret(value));
     }
+    let providers: BTreeSet<String> = vars.into_iter()
+        .filter(|(_, usable)| *usable).map(|(name, _)| name).collect();
     if providers.is_empty() { Assessment::NoCredential }
     else { Assessment::Providers(providers) }
 }
 
+/// Symlink di komponen `system/` atau berkasnya sendiri:
+/// tidak diikuti — aktif yang menunjuk kandidat sendiri
+/// adalah sehat-palsu, kandidat lewat symlink tak dinilai.
+fn symlinked(base: &Path, relative: &str) -> Result<bool, std::io::Error> {
+    let mut path = base.to_path_buf();
+    for part in relative.split('/') {
+        path.push(part);
+        match path.symlink_metadata() {
+            Ok(meta) if meta.file_type().is_symlink() => return Ok(true),
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound
+                | std::io::ErrorKind::NotADirectory) => return Ok(false),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
+}
+
 /// Nilai satu jalur; tidak ada = tanpa kredensial, error
 /// baca lain diteruskan (fail-closed di pemanggil).
-fn assess(path: &Path, relative: &str) -> Result<Assessment, std::io::Error> {
-    let bytes = match std::fs::read(path) {
+fn assess(base: &Path, relative: &str, active: bool)
+    -> Result<Assessment, std::io::Error>
+{
+    let bytes = match std::fs::read(base.join(relative)) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound =>
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::NotADirectory) =>
             return Ok(Assessment::NoCredential),
         Err(e) => return Err(e),
     };
@@ -124,37 +184,46 @@ fn assess(path: &Path, relative: &str) -> Result<Assessment, std::io::Error> {
         return Ok(Assessment::NoCredential);
     }
     Ok(if relative.ends_with(".env") { env_providers(&bytes) }
-       else { json_providers(&bytes, relative.ends_with("models.json")) })
+       else { json_providers(&bytes, relative.ends_with("models.json"), active) })
 }
 
-/// Sebab tahan, atau None bila boleh disapu (kandidat #62
-/// per-provider): kandidat tanpa kredensial nyata tidak
-/// menahan; kandidat ber-kredensial hanya dibebaskan padanan
-/// aktif ber-provider sama persis. Symlink kandidat tidak
-/// diikuti dan menahan; error lain fail-closed.
+/// Sebab tahan, atau None bila boleh disapu (kandidat #62):
+/// union provider kandidat lintas 6 jalur harus tertutup
+/// union provider aktif lintas 6 jalur. Kandidat korup/
+/// symlink/tidak terbaca menahan; kandidat tanpa kredensial
+/// nyata tidak. Aktif korup/symlink/tidak terbaca hanya
+/// menahan bila provider kandidat belum tertutup jalur lain.
 pub(super) fn hold_reason(entry: &Path, config_dir: &Path) -> Option<&'static str> {
-    let mut sole_copy = false;
+    let mut needed = BTreeSet::new();
     for relative in CREDENTIAL_CANDIDATES {
-        let candidate = entry.join(relative);
-        match candidate.symlink_metadata() {
-            Ok(meta) if meta.file_type().is_symlink() =>
-                return Some("kandidat-symlink"),
-            Ok(_) => {}
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound
-                | std::io::ErrorKind::NotADirectory) => continue,
+        match symlinked(entry, relative) {
+            Ok(true) => return Some("kandidat-symlink"),
+            Ok(false) => {}
             Err(_) => return Some("kandidat-tidak-terbaca"),
         }
-        let needed = match assess(&candidate, relative) {
-            Ok(Assessment::Providers(providers)) => providers,
-            Ok(_) => continue,
+        match assess(entry, relative, false) {
+            Ok(Assessment::Providers(providers)) => needed.extend(providers),
+            Ok(Assessment::Corrupt) => return Some("kandidat-korup"),
+            Ok(Assessment::NoCredential) => {}
             Err(_) => return Some("kandidat-tidak-terbaca"),
-        };
-        match assess(&config_dir.join(relative), relative) {
-            Ok(Assessment::Providers(active)) if needed.is_subset(&active) => {}
-            Ok(Assessment::Corrupt) | Err(_) =>
-                return Some("padanan-aktif-korup"),
-            _ => sole_copy = true,
         }
     }
-    sole_copy.then_some("salinan-kredensial-satu-satunya")
+    if needed.is_empty() { return None; }
+    let mut active = BTreeSet::new();
+    let mut active_corrupt = false;
+    for relative in CREDENTIAL_CANDIDATES {
+        match symlinked(config_dir, relative) {
+            Ok(true) => { active_corrupt = true; continue; }
+            Ok(false) => {}
+            Err(_) => { active_corrupt = true; continue; }
+        }
+        match assess(config_dir, relative, true) {
+            Ok(Assessment::Providers(providers)) => active.extend(providers),
+            Ok(Assessment::Corrupt) | Err(_) => active_corrupt = true,
+            Ok(Assessment::NoCredential) => {}
+        }
+    }
+    if needed.is_subset(&active) { None }
+    else if active_corrupt { Some("padanan-aktif-korup") }
+    else { Some("salinan-kredensial-satu-satunya") }
 }

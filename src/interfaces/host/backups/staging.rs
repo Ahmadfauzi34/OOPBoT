@@ -212,7 +212,9 @@ mod tests {
               "{\"g\":{\"auth\":{\"apiKey\":\"k\"}}}" );
         write(&config.join("system/.env"), "GEMINI_API_KEY=nyata\n");
         sweep(&config);
-        assert!(!held[0].exists() && !held[2].exists() && held[1].exists());
+        // Lintas 6 jalur: aktif auth provider g juga menutup
+        // kandidat models legacy provider g yang sama.
+        assert!(held.iter().all(|p| !p.exists()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -231,20 +233,98 @@ mod tests {
               "{\"a\":{\"apiKey\":\"x\"},\"b\":{\"apiKey\":\"y\"}}");
         sweep(&config);
         assert!(!old.exists(), "kedua provider aktif: tersapu");
-        // Kandidat kosong/korup/tanpa kredensial tidak ditahan.
+        // Kandidat kosong tidak ditahan; korup ditahan —
+        // isinya tak terbukti tanpa kunci terbaca manusia.
         let empty = root.join(".oopbot.old-2-2147483647-3");
         write(&empty.join("system/auth.json"), "");
         let corrupt = root.join(".oopbot.restore-3-2147483647-3");
-        write(&corrupt.join("system/auth.json"), "{rusak");
+        write(&corrupt.join("system/auth.json"), "{rusak \"apiKey\":\"k\"");
         let env_old = root.join(".oopbot.old-4-2147483647-3");
         write(&env_old.join("system/.env"), "GEMINI_API_KEY=k\n");
         write(&config.join("system/.env"), "OPENAI_API_KEY=k\n");
-        sweep(&config);
-        assert!(!empty.exists() && !corrupt.exists());
+        let receipts = sweep(&config);
+        assert!(!empty.exists());
+        assert!(corrupt.exists(), "kandidat korup tertahan");
+        assert!(receipts.iter().any(|l| l.contains("sebab=kandidat-korup")));
         assert!(env_old.exists(), "variabel .env beda tertahan");
         write(&config.join("system/.env"), "GEMINI_API_KEY=baru\n");
         sweep(&config);
-        assert!(!env_old.exists());
+        assert!(!env_old.exists() && corrupt.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_path_union_and_fake_healthy_active_not_freeing() {
+        let root = root("lintas");
+        let config = root.join(".oopbot");
+        // Kandidat tersebar 3 jalur; aktif menutupnya dari
+        // jalur lain: auth a <- models aktif, models b <-
+        // auth root aktif, system/.env <- .env root aktif.
+        let old = root.join(".oopbot.old-1-2147483647-3");
+        write(&old.join("system/auth.json"), "{\"a\":{\"apiKey\":\"ka\"}}");
+        write(&old.join("system/models.json"),
+              "{\"providers\":{\"b\":{\"apiKey\":\"kb\"}}}");
+        write(&old.join("system/.env"), "GEMINI_API_KEY=k\n");
+        write(&config.join("system/models.json"),
+              "{\"providers\":{\"a\":{\"apiKey\":\"baru\"}}}");
+        write(&config.join("auth.json"), "{\"b\":{\"apiKey\":\"baru\"}}");
+        sweep(&config);
+        assert!(old.exists(), ".env belum tertutup: tertahan");
+        write(&config.join(".env"), "GEMINI_API_KEY=baru\n");
+        sweep(&config);
+        assert!(!old.exists(), "union lintas 6 jalur membebaskan");
+        // Sehat-palsu aktif tidak membebaskan kandidat a:
+        // auth string oauth, refresh-only, scanned-only,
+        // models tanpa wadah providers, placeholder.
+        let held = root.join(".oopbot.old-2-2147483647-3");
+        write(&held.join("system/auth.json"), "{\"a\":{\"apiKey\":\"ka\"}}");
+        for fake in [
+            ("system/auth.json", "{\"a\":{\"auth\":\"oauth\"}}"),
+            ("system/auth.json", "{\"a\":{\"refreshToken\":\"r\"}}"),
+            ("system/auth.json", "{\"a\":{\"scannedApiKey\":\"k\"}}"),
+            ("system/auth.json", "{\"a\":{\"apiKey\":\"changeme\"}}"),
+            ("system/models.json", "{\"a\":{\"apiKey\":\"k\"}}"),
+        ] {
+            let _ = std::fs::remove_file(config.join("system/models.json"));
+            let _ = std::fs::remove_file(config.join("auth.json"));
+            write(&config.join(fake.0), fake.1);
+            sweep(&config);
+            assert!(held.exists(), "sehat-palsu {} tidak membebaskan", fake.1);
+        }
+        // .env aktif: baris terakhir kosong menimpa nyata.
+        let env_held = root.join(".oopbot.old-3-2147483647-3");
+        write(&env_held.join(".env"), "GEMINI_API_KEY=k\n");
+        write(&config.join(".env"), "GEMINI_API_KEY=nyata\nGEMINI_API_KEY=\n");
+        sweep(&config);
+        assert!(env_held.exists(), "override kosong bukan sehat");
+        write(&config.join(".env"), "GEMINI_API_KEY=\nGEMINI_API_KEY=nyata\n");
+        sweep(&config);
+        assert!(!env_held.exists());
+        // Kandidat pola lebar (myToken/clientSecret/jamak)
+        // menahan walau aktif provider lain sehat.
+        let broad = root.join(".oopbot.old-4-2147483647-3");
+        write(&broad.join("system/auth.json"),
+              "{\"c\":{\"myToken\":\"k\"},\"d\":{\"clientSecret\":\"k\"}}");
+        write(&config.join("system/auth.json"), "{\"c\":{\"apiKey\":\"baru\"}}");
+        sweep(&config);
+        assert!(broad.exists(), "provider d pola lebar tertahan");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn active_symlink_to_candidate_is_not_healthy() {
+        let root = root("symlink");
+        let config = root.join(".oopbot");
+        let old = root.join(".oopbot.old-1-2147483647-3");
+        write(&old.join("system/auth.json"), "{\"a\":{\"apiKey\":\"ka\"}}");
+        std::fs::create_dir_all(config.join("system")).unwrap();
+        std::os::unix::fs::symlink(
+            old.join("system/auth.json"), config.join("system/auth.json"))
+            .unwrap();
+        let receipts = sweep(&config);
+        assert!(old.exists(), "symlink aktif ke kandidat bukan sehat");
+        assert!(receipts.iter().any(|l| l.contains("padanan-aktif-korup")));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
