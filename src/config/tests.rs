@@ -1068,3 +1068,30 @@ fn auth_read_seam_extract_and_purge_characterization() {
     assert_eq!(models["providers"]["p"]["label"], "keep");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn auth_write_seam_empty_key_logout_and_override_noop() {
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_auth_write_seam_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"p":{"type":"api_key","apiKey":"live-p"}}"#,
+    )
+    .unwrap();
+    // Kunci kosong = logout, bukan membiarkan kunci lama hidup.
+    store::save_auth_key(&dir, "p", "  ", None).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert!(auth.get("p").is_none());
+    // Patch override bukan objek = no-op, models tidak dibuat.
+    store::save_model_override(&dir, "p", "m", &serde_json::json!("bukan-objek")).unwrap();
+    assert!(!dir.join("system/models.json").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
