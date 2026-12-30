@@ -1010,3 +1010,61 @@ fn legacy_seam_cleanup_idempotent_and_exclude() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn auth_read_seam_extract_and_purge_characterization() {
+    // Karakterisasi seam auth_read (Fase B langkah auth PR1):
+    // token fallback mengikuti type terdeklarasi, apiKey menang
+    // atas access tanpa type oauth, dan remove mempurge salinan
+    // models + auth root provider itu saja.
+    let doc = json!({
+        "oauth-tok": { "type": "oauth", "token": "tok-oauth" },
+        "plain-tok": { "token": "tok-plain" },
+        "both": { "access": "acc-1", "apiKey": "key-1" }
+    });
+    assert_eq!(
+        extract_auth_credentials(&doc, "oauth-tok"),
+        Some(("tok-oauth".to_string(), "oauth"))
+    );
+    assert_eq!(
+        extract_auth_credentials(&doc, "plain-tok"),
+        Some(("tok-plain".to_string(), "api_key"))
+    );
+    assert_eq!(
+        extract_auth_credentials(&doc, "both"),
+        Some(("key-1".to_string(), "api_key"))
+    );
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_auth_read_seam_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"p":{"apiKey":"live-p"},"q":{"apiKey":"live-q"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("auth.json"),
+        r#"{"p":{"apiKey":"root-p"},"q":{"apiKey":"root-q"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("system/models.json"),
+        r#"{"providers":{"p":{"apiKey":"models-p","label":"keep"}}}"#,
+    )
+    .unwrap();
+    store::remove_auth_key(&dir, "p").unwrap();
+    let root = read_json_file(&dir.join("auth.json"));
+    assert!(root.get("p").is_none());
+    assert_eq!(root["q"]["apiKey"], "root-q");
+    let models = read_json_file(&dir.join("system/models.json"));
+    assert!(models["providers"]["p"].get("apiKey").is_none());
+    assert_eq!(models["providers"]["p"]["label"], "keep");
+    let _ = std::fs::remove_dir_all(&dir);
+}
