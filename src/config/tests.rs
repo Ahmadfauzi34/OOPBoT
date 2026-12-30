@@ -967,3 +967,46 @@ fn credential_fields_seam_characterization() {
     assert!(value["items"][0].get("clientSecret").is_none());
     assert_eq!(value["items"][0]["label"], "keep");
 }
+
+#[test]
+fn legacy_seam_cleanup_idempotent_and_exclude() {
+    // Karakterisasi seam legacy (Fase B langkah 3): cleanup
+    // tunak idempoten (jalan kedua nol perubahan), dan
+    // migrate dengan exclude tidak menyentuh provider itu.
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_legacy_seam_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(
+        dir.join("system/models.json"),
+        r#"{"providers":{"a":{"apiKey":"legacy-a"},"b":{"apiKey":"legacy-b"}}}"#,
+    )
+    .unwrap();
+    let models = read_json_file(&dir.join("system/models.json"));
+    store::migrate_legacy_models_keys(&dir, &models, Some("b")).unwrap();
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "a"),
+        Some(("legacy-a".to_string(), "api_key"))
+    );
+    assert!(extract_auth_credentials(&auth, "b").is_none());
+    store::cleanup_legacy_credential_copies(&dir).unwrap();
+    let auth_once = std::fs::read(dir.join("system/auth.json")).unwrap();
+    let models_once = std::fs::read(dir.join("system/models.json")).unwrap();
+    store::cleanup_legacy_credential_copies(&dir).unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("system/auth.json")).unwrap(),
+        auth_once
+    );
+    assert_eq!(
+        std::fs::read(dir.join("system/models.json")).unwrap(),
+        models_once
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
