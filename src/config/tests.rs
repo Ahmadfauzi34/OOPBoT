@@ -1308,3 +1308,46 @@ fn auth_write_seam_empty_key_logout_and_override_noop() {
     assert!(!dir.join("system/models.json").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn credential_stage1_env_sync_failure_error_names_mirror_path() {
+    // Debt C3 rollback-menyebut-path: sinkron cermin gagal,
+    // error menyebut path berkas cermin yang gagal (tanpa nilai
+    // kunci), auth tidak berubah, berkas utuh.
+    let dir = std::env::temp_dir().join(format!(
+        "oopbot_cred_envpath_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("system")).unwrap();
+    std::fs::write(
+        dir.join("system/auth.json"),
+        r#"{"google":{"apiKey":"before-secret"}}"#,
+    )
+    .unwrap();
+    // .env non-UTF8: baca sinkron gagal keras.
+    std::fs::write(dir.join("system/.env"), [0xff, 0xfe, b'\n']).unwrap();
+    let err = store::save_auth_key(&dir, "google", "after-secret", None).unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains(&dir.join("system/.env").display().to_string()),
+        "error harus menyebut path cermin gagal: {}",
+        msg
+    );
+    assert!(!msg.contains("before-secret"), "{}", msg);
+    assert!(!msg.contains("after-secret"), "{}", msg);
+    let auth = read_json_file(&dir.join("system/auth.json"));
+    assert_eq!(
+        extract_auth_credentials(&auth, "google"),
+        Some(("before-secret".to_string(), "api_key"))
+    );
+    assert_eq!(
+        std::fs::read(dir.join("system/.env")).unwrap(),
+        vec![0xff, 0xfe, b'\n']
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
