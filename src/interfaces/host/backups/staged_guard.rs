@@ -8,6 +8,25 @@ use super::{is_credential_file_name, remove_any};
 use serde_json::Value;
 use std::path::Path;
 
+/// Entri direktori yang gagal dibaca adalah Err berpath,
+/// bukan dilewati `flatten()`: entri yang terlewat di purge/
+/// strip bisa mendarat, dan di preserve bisa terhapus cleanup
+/// sesudah `ok` palsu (Medium1 audit #211).
+fn collect_entries<T>(
+    dir: &Path,
+    entries: impl Iterator<Item = std::io::Result<T>>,
+) -> Result<Vec<T>, String> {
+    entries
+        .collect::<std::io::Result<Vec<T>>>()
+        .map_err(|e| format!("read entry in {}: {}", dir.display(), e))
+}
+
+fn read_entries(dir: &Path) -> Result<Vec<std::fs::DirEntry>, String> {
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
+    collect_entries(dir, entries)
+}
+
 /// Buang dari staged restore: auth.json/.env/conflicts di
 /// kedalaman berapa pun, symlink/non-reguler, dan entri link
 /// arsip. Kegagalan hapus = Err (restore berhenti), bukan
@@ -30,9 +49,7 @@ pub(super) fn purge_staged_credentials(
         credentials: &mut Vec<String>,
         links: &mut Vec<String>,
     ) -> Result<(), String> {
-        let entries = std::fs::read_dir(dir)
-            .map_err(|e| format!("{}: {}", dir.display(), e))?;
-        for entry in entries.flatten() {
+        for entry in read_entries(dir)? {
             let name = entry.file_name().to_string_lossy().to_string();
             let path = entry.path();
             let child_rel = rel.join(&name);
@@ -86,9 +103,7 @@ pub(super) fn strip_staged_tree(
         corrupt: &mut Vec<String>,
         non_json: &mut Vec<String>,
     ) -> Result<(), String> {
-        let entries = std::fs::read_dir(dir)
-            .map_err(|e| format!("{}: {}", dir.display(), e))?;
-        for entry in entries.flatten() {
+        for entry in read_entries(dir)? {
             let name = entry.file_name().to_string_lossy().to_string();
             let path = entry.path();
             let child_rel = rel.join(&name);
@@ -176,19 +191,21 @@ fn strip_staged_credentials(path: &Path) -> Result<bool, String> {
 /// preserve_dir — pemanggil tidak menghapusnya.
 pub(super) fn restore_preserved_system(config_dir: &Path, preserve_dir: &Path) -> Result<(), String> {
     let entries = match std::fs::read_dir(preserve_dir) {
-        Ok(e) => e,
+        Ok(e) => collect_entries(preserve_dir, e)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(format!("{}: {}", preserve_dir.display(), e)),
     };
     let system_dir = crate::common::system_dir::effective_machine_dir(config_dir);
-    std::fs::create_dir_all(&system_dir).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
+    std::fs::create_dir_all(&system_dir)
+        .map_err(|e| format!("{}: {}", system_dir.display(), e))?;
+    for entry in entries {
         let target = system_dir.join(entry.file_name());
         if target.symlink_metadata().is_ok() {
             remove_any(&target)?;
         }
-        std::fs::rename(entry.path(), &target)
-            .map_err(|e| format!("{}: {}", entry.file_name().to_string_lossy(), e))?;
+        std::fs::rename(entry.path(), &target).map_err(|e| {
+            format!("{} -> {}: {}", entry.path().display(), target.display(), e)
+        })?;
     }
     Ok(())
 }
@@ -239,5 +256,44 @@ mod tests {
             "halo"
         );
         let _ = std::fs::remove_dir_all(&staged);
+    }
+
+    #[test]
+    fn entry_read_error_is_named_not_skipped_and_preserve_returns() {
+        // Medium1 audit #211: entri gagal dibaca = Err berpath,
+        // bukan ok palsu yang membiarkan cleanup menghapus auth.
+        let dir = Path::new("/preserve/.system-preserve");
+        let err = collect_entries(
+            dir,
+            [
+                Ok(1),
+                Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied")),
+            ]
+            .into_iter(),
+        )
+        .unwrap_err();
+        assert!(err.contains("/preserve/.system-preserve"), "{}", err);
+        assert!(err.contains("denied"), "{}", err);
+        assert_eq!(
+            collect_entries(dir, [Ok(1), Ok(2)].into_iter()).unwrap(),
+            vec![1, 2]
+        );
+
+        // Sukses tetap: preserve kembali ke system/, target lama
+        // diganti; preserve hilang = Ok (tidak ada yang kembali).
+        let root = temp_dir("preserve-return");
+        let (config, preserve) = (root.join("config"), root.join("preserve"));
+        std::fs::create_dir_all(config.join("system")).unwrap();
+        std::fs::create_dir_all(&preserve).unwrap();
+        std::fs::write(config.join("system/auth.json"), "baru").unwrap();
+        std::fs::write(preserve.join("auth.json"), "aktif").unwrap();
+        restore_preserved_system(&config, &preserve).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(config.join("system/auth.json")).unwrap(),
+            "aktif"
+        );
+        assert!(!preserve.join("auth.json").exists());
+        restore_preserved_system(&config, &root.join("tidak-ada")).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
