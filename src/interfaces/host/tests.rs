@@ -3223,7 +3223,9 @@ fn credential_stage1_stale_backup_staging_swept() {
     std::fs::write(config_dir.join("auth.json"), "{\"g\":{\"apiKey\":\"aktif\"}}").unwrap();
     let dead = root_dir.join(".oopbot.restore-1-2147483647-3");
     std::fs::create_dir_all(&dead).unwrap();
-    std::fs::write(dead.join("auth.json"), "secret").unwrap();
+    // Kandidat JSON sah provider g (korup kini ditahan
+    // kandidat-korup, diuji di staging.rs).
+    std::fs::write(dead.join("auth.json"), "{\"g\":{\"apiKey\":\"lama\"}}").unwrap();
     super::backups::sweep_stale_backup_staging(&config_dir);
     assert!(!dead.exists());
     assert!(live.exists());
