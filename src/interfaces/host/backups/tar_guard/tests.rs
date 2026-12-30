@@ -126,11 +126,18 @@ fn parse_link_entries_scope_and_suffix() {
         parse_link_entries(&raw, &verbose).unwrap(),
         vec!["my link".to_string()]
     );
-    // Target link di config/ sah tidak ikut exclude: yang
-    // terdaftar hanya rel nama link, symlink dan hardlink.
-    for verbose_link in [
-        "lrwxrwxrwx 0/0 0 Jan 1 00:00 1970 config/tautan -> config/settings.json",
-        "hrw-r--r-- 0/0 0 Jan 1 00:00 1970 config/tautan link to config/settings.json",
+    // Symlink ber-target config/ sah: hanya rel nama link
+    // yang exclude, settings tidak terbuang. Hardlink beda:
+    // dua nama satu inode, kedua nama exclude seperti base.
+    for (verbose_link, expected) in [
+        (
+            "lrwxrwxrwx 0/0 0 Jan 1 00:00 1970 config/tautan -> config/settings.json",
+            vec!["tautan"],
+        ),
+        (
+            "hrw-r--r-- 0/0 0 Jan 1 00:00 1970 config/tautan link to config/settings.json",
+            vec!["tautan", "settings.json"],
+        ),
     ] {
         let raw = listing(&[
             "manifest.json",
@@ -144,7 +151,7 @@ fn parse_link_entries_scope_and_suffix() {
         ]);
         assert_eq!(
             parse_link_entries(&raw, &verbose).unwrap(),
-            vec!["tautan".to_string()],
+            expected,
             "{verbose_link}"
         );
     }

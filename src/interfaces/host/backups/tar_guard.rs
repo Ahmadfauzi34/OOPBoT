@@ -271,9 +271,12 @@ fn parse_link_entries(raw: &[String], verbose: &[String]) -> Result<Vec<String>,
         if ambiguous_name(name) {
             return Err(ambiguous_err(name));
         }
-        // Target config ambigu ikut menolak, tapi yang masuk
-        // daftar exclude hanya rel NAMA link: target sah
-        // (mis. settings.json) tidak boleh ikut terbuang.
+        // Symlink: hanya rel nama link yang di-exclude, target
+        // sah (mis. settings.json) tidak ikut terbuang.
+        // Hardlink beda: dua nama satu inode, nama regular
+        // pertamanya membawa isi yang sama, jadi kedua nama
+        // config/ di-exclude seperti perilaku base — berkas
+        // sah yang di-hardlink ikut terbuang, dinyatakan.
         let target = target.strip_prefix("./").unwrap_or(target);
         if target.starts_with("config/") && ambiguous_name(target) {
             return Err(ambiguous_err(target));
@@ -282,6 +285,13 @@ fn parse_link_entries(raw: &[String], verbose: &[String]) -> Result<Vec<String>,
             return Err(format!("link entry outside config/: {:?}", line));
         };
         links.push(rel.to_string());
+        if kind == 'h' {
+            if let Some(target_rel) = target.strip_prefix("config/") {
+                if target_rel != rel {
+                    links.push(target_rel.to_string());
+                }
+            }
+        }
     }
     Ok(links)
 }
