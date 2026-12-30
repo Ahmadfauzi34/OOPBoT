@@ -215,4 +215,36 @@ mod tests {
         assert!(!held[0].exists() && !held[2].exists() && held[1].exists());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn per_provider_health_and_empty_candidate_not_held() {
+        let root = root("provider");
+        let config = root.join(".oopbot");
+        // Aktif provider B tidak membebaskan kandidat A (#62).
+        let old = root.join(".oopbot.old-1-2147483647-3");
+        write(&old.join("system/auth.json"),
+              "{\"a\":{\"apiKey\":\"ka\"},\"b\":{\"apiKey\":\"kb\"}}");
+        write(&config.join("system/auth.json"), "{\"b\":{\"apiKey\":\"baru\"}}");
+        sweep(&config);
+        assert!(old.exists(), "provider a satu-satunya tertahan");
+        write(&config.join("system/auth.json"),
+              "{\"a\":{\"apiKey\":\"x\"},\"b\":{\"apiKey\":\"y\"}}");
+        sweep(&config);
+        assert!(!old.exists(), "kedua provider aktif: tersapu");
+        // Kandidat kosong/korup/tanpa kredensial tidak ditahan.
+        let empty = root.join(".oopbot.old-2-2147483647-3");
+        write(&empty.join("system/auth.json"), "");
+        let corrupt = root.join(".oopbot.restore-3-2147483647-3");
+        write(&corrupt.join("system/auth.json"), "{rusak");
+        let env_old = root.join(".oopbot.old-4-2147483647-3");
+        write(&env_old.join("system/.env"), "GEMINI_API_KEY=k\n");
+        write(&config.join("system/.env"), "OPENAI_API_KEY=k\n");
+        sweep(&config);
+        assert!(!empty.exists() && !corrupt.exists());
+        assert!(env_old.exists(), "variabel .env beda tertahan");
+        write(&config.join("system/.env"), "GEMINI_API_KEY=baru\n");
+        sweep(&config);
+        assert!(!env_old.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
