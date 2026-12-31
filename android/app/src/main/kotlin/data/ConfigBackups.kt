@@ -247,9 +247,11 @@ internal class ConfigBackups(
       sessions.refresh()
       null
     } catch (failure: IOException) {
-      failure.message
+      // Null message must not read as success (audit #228 L2):
+      // null is the success value of refreshFailure.
+      failure.message ?: "refresh failed"
     } catch (rejected: HostRejected) {
-      rejected.error
+      rejected.error.ifBlank { "refresh failed" }
     }
     restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, refreshFailure)
   }

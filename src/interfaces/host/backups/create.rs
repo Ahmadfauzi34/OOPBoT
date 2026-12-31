@@ -22,8 +22,9 @@ use std::path::Path;
 /// bernama netral di luar pola tidak dikenali
 /// (formal #60/#61, debt klaim permukaan).
 const CREDENTIALS_EXCLUDED: &str = "known-credential-files-and-fields";
-const CREDENTIALS_BOUND: &str =
-    "known patterns only; workspace/memori/data copied verbatim, neutral-named secrets not recognized";
+// Bound text is the one shared definition in policy.rs
+// (KAMBUHAN gate, audit #228); create only writes it.
+use super::policy::KNOWN_CREDENTIALS_BOUND as CREDENTIALS_BOUND;
 
 /// Coded create error: staging/partial that failed cleanup
 /// and still exists carries staging_retained +
@@ -221,129 +222,4 @@ pub(in crate::interfaces::host) fn handle_backup_create(
 
 
 #[cfg(test)]
-mod tests {
-    use super::{create_error, handle_backup_create};
-
-    #[test]
-    fn create_seam_archive_excludes_credentials_and_names_skips() {
-        let root = std::env::temp_dir().join(format!(
-            "oopbot-create-seam-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let config = root.join("config");
-        std::fs::create_dir_all(config.join("system")).unwrap();
-        std::fs::create_dir_all(config.join("workspace")).unwrap();
-        std::fs::write(config.join("system/settings.json"), r#"{"theme":"dark","apiKey":"kunci-rahasia"}"#).unwrap();
-        std::fs::write(config.join("system/auth.json"), r#"{"p":{"apiKey":"kunci-rahasia"}}"#).unwrap();
-        std::fs::write(config.join(".env"), "CUSTOM_KEY=kunci-rahasia\n").unwrap();
-        std::fs::write(config.join("workspace/catatan.txt"), "isi pengguna").unwrap();
-        // Falsifier klaim vs batas: area pengguna verbatim,
-        // termasuk berkas bernama rahasia dan apiKey di
-        // workspace/models.json.
-        std::fs::write(config.join("workspace/passwords.txt"), "sandi-verbatim").unwrap();
-        std::fs::write(
-            config.join("workspace/models.json"),
-            r#"{"apiKey":"kunci-workspace"}"#,
-        )
-        .unwrap();
-        let result = handle_backup_create(&config, &mut |_, _, _| {});
-        assert_eq!(result["ok"], true, "{}", result);
-        // Hasil create menampilkan batas yang sama persis
-        // dengan manifest, bukan klaim absolut.
-        assert_eq!(
-            result["data"]["credentialsExcluded"],
-            "known-credential-files-and-fields",
-            "{}",
-            result
-        );
-        assert_eq!(
-            result["data"]["credentialsBound"],
-            "known patterns only; workspace/memori/data copied verbatim, neutral-named secrets not recognized",
-            "{}",
-            result
-        );
-        let name = result["data"]["backup"]["name"].as_str().unwrap().to_string();
-        let archive = root.join("backups").join(&name);
-        assert!(archive.is_file(), "{}", archive.display());
-        let listing = std::process::Command::new("tar")
-            .arg("-tzf")
-            .arg(&archive)
-            .output()
-            .unwrap();
-        let listing = String::from_utf8_lossy(&listing.stdout).to_string();
-        assert!(listing.contains("manifest.json"), "{}", listing);
-        assert!(listing.contains("config/workspace/catatan.txt"), "{}", listing);
-        assert!(!listing.contains("auth.json"), "{}", listing);
-        assert!(!listing.contains(".env"), "{}", listing);
-        let manifest = std::process::Command::new("tar")
-            .arg("-xzOf")
-            .arg(&archive)
-            .arg("manifest.json")
-            .output()
-            .unwrap();
-        let manifest = String::from_utf8_lossy(&manifest.stdout).to_string();
-        assert!(
-            manifest.contains("known-credential-files-and-fields"),
-            "{}",
-            manifest
-        );
-        assert!(
-            manifest.contains("workspace/memori/data copied verbatim"),
-            "{}",
-            manifest
-        );
-        // Verbatim yang dinyatakan batas memang verbatim di
-        // arsip: klaim tidak melebihi bukti dua arah.
-        for (entry, needle) in [
-            ("config/workspace/passwords.txt", "sandi-verbatim"),
-            ("config/workspace/models.json", "kunci-workspace"),
-        ] {
-            let out = std::process::Command::new("tar")
-                .arg("-xzOf")
-                .arg(&archive)
-                .arg(entry)
-                .output()
-                .unwrap();
-            let body = String::from_utf8_lossy(&out.stdout).to_string();
-            assert!(body.contains(needle), "{entry}: {body}");
-        }
-        let settings = std::process::Command::new("tar")
-            .arg("-xzOf")
-            .arg(&archive)
-            .arg("config/system/settings.json")
-            .output()
-            .unwrap();
-        let settings = String::from_utf8_lossy(&settings.stdout).to_string();
-        assert!(!settings.contains("kunci-rahasia"), "{}", settings);
-        assert!(settings.contains("dark"), "{}", settings);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn create_error_codes_only_real_retention() {
-        let root = std::env::temp_dir().join(format!(
-            "oopbot-create-error-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let retained = root.join("staging");
-        std::fs::create_dir_all(&retained).unwrap();
-        let coded = create_error("failed".into(), vec![retained.clone(), root.join("gone")]);
-        assert_eq!(coded["data"]["receiptCodes"][0], "staging_retained");
-        assert_eq!(
-            coded["data"]["retainedPaths"],
-            serde_json::json!([retained.to_string_lossy()])
-        );
-        let clean = create_error("failed".into(), vec![root.join("gone")]);
-        assert_eq!(clean["data"], serde_json::json!({}));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
+mod tests;
