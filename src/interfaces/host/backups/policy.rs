@@ -38,6 +38,8 @@ pub(in crate::interfaces::host) const BACKUP_SYSTEM_EXCLUDED: &[&str] = &[
     ".env",
 ];
 
+mod names;
+
 pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     // pubring.gpg publik: pengecualian eksplisit dari
@@ -46,78 +48,7 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
         return false;
     }
     BACKUP_CREDENTIAL_EXCLUDED.contains(&lower.as_str())
-        || matches!(
-            lower.as_str(),
-            "credentials.json"
-                | "credentials"
-                | "token.json"
-                | "token"
-                | "oauth.json"
-                | "oauth_creds.json"
-                | "id_ed25519"
-                | "id_rsa"
-                // Debt berkas policy: keluarga kunci SSH lain
-                // dan nama berkas kredensial lazim. id_rsa.pub
-                // dan sertifikat .crt/.cer publik tetap lolos.
-                | "id_ecdsa"
-                | "id_dsa"
-                | "id_ecdsa_sk"
-                | "id_ed25519_sk"
-                | "passwords.txt"
-                | "password.txt"
-                | ".netrc"
-                | ".npmrc"
-                | ".pypirc"
-                | ".git-credentials"
-                | "kubeconfig"
-                // Kandidat formal #81: service-account JSON
-                // dan nama kredensial lazim lain.
-                | "service-account.json"
-                | "service_account.json"
-                | "google-credentials.json"
-                | "keystore.json"
-                | "dockerconfig.json"
-                | ".dockerconfigjson"
-                | "aws-credentials"
-                | ".aws-credentials"
-                | "azure-credentials"
-                | "htpasswd"
-                | ".htpasswd"
-                | "shadow"
-                | "passwd"
-                | "vault.yaml"
-                | "vault.yml"
-                | "ssh_config"
-                | "wallet.dat"
-                | "keystore.dat"
-                | "private.der"
-                | "backup.tar.gz"
-                // Kandidat formal #82: GnuPG lain, cloud/DB,
-                // materi bernama. pubring.kbx publik lolos.
-                | "random_seed"
-                | "gpg.conf"
-                | "agent.conf"
-                | "application_default_credentials.json"
-                | "adc.json"
-                | "keyfile.json"
-                | "wallet.json"
-                | ".pgpass"
-                | ".my.cnf"
-                | "my.cnf"
-                | "redis.conf"
-                | ".authinfo"
-                | "authinfo"
-                | "netrc"
-                | "seed.txt"
-                | "mnemonic.txt"
-                | "recovery.txt"
-                | "keystore-password.txt"
-                | "archive.tar"
-                | "data.sql"
-                | "dump.sql"
-                | "database.sql"
-                | "aws-config"
-        )
+        || names::CREDENTIAL_FILE_NAMES.contains(&lower.as_str())
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
         // Wadah kunci/arsip kredensial dan env bernama
@@ -125,7 +56,7 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
         // .env.* lama (templat terisi lazim bocor).
         || [
             ".p12", ".pfx", ".kdbx", ".keystore", ".jks", ".keytab", ".ppk", ".env", ".envrc",
-            ".asc", ".gpg", "-key.json",
+            ".asc", ".gpg", "-key.json", ".tfstate",
         ]
         .iter()
         .any(|suffix| lower.ends_with(suffix))
