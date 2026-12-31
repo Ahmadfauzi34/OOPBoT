@@ -91,11 +91,12 @@ class BackupReceiptStoreTest {
     assertEquals(BackupBoundState.UNREADABLE, degraded.boundState)
     assertEquals(null, degraded.skipCount)
     assertEquals(
-      setOf(BackupReceiptField.BOUND_STATE, BackupReceiptField.SKIP_COUNT),
+      setOf(BackupReceiptField.BOUND_STATE, BackupReceiptField.SKIP_COUNT, BackupReceiptField.BACKUP_NAME),
       degraded.degradedFields,
     )
     assertTrue(degraded.prominent)
     assertEquals(listOf("/ab"), degraded.retainedPaths)
+    assertEquals(null, degraded.backupName)
 
     val future = BackupReceiptStore(
       InMemorySharedPreferences(mapOf(BackupReceiptKind.CREATE.key to """{"v":99,"state":"terminal"}""")),
@@ -198,5 +199,57 @@ class BackupReceiptStoreTest {
     val corrupt = BackupReceiptStore(throwing)
     assertEquals(BackupReceiptSlot.Unreadable, corrupt.read(BackupReceiptKind.RESTORE))
     assertEquals(BackupReceiptWrite.Failed, corrupt.ack(BackupReceiptKind.RESTORE))
+  }
+
+  @Test
+  fun injectedNameAndVersionDegradeByNameNeverVerbatim() {
+    // Audit #218 M1 probe: hand-injected JSON free text must not survive parse.
+    val prefs = InMemorySharedPreferences(
+      mapOf(
+        BackupReceiptKind.CREATE.key to
+          """{"v":1,"state":"terminal","seq":3,"status":"OK","codes":[],"finishedAt":9,""" +
+          """"backupName":"INJECTED free text auth.json","engineVersion":"9.9.9 INJECTED","apkVersion":"x"}""",
+        BackupReceiptKind.RESTORE.key to
+          """{"v":1,"state":"running","seq":2,"backupName":"INJECTED free text auth.json"}""",
+      ),
+    )
+    val store = BackupReceiptStore(prefs)
+    val terminal = store.read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
+    assertEquals(null, terminal.backupName)
+    assertEquals(null, terminal.engineVersion)
+    assertEquals(null, terminal.apkVersion)
+    assertEquals(
+      setOf(
+        BackupReceiptField.BACKUP_NAME,
+        BackupReceiptField.ENGINE_VERSION,
+        BackupReceiptField.APK_VERSION,
+      ),
+      terminal.degradedFields,
+    )
+    assertTrue(terminal.prominent)
+    val running = store.read(BackupReceiptKind.RESTORE) as BackupReceiptSlot.Running
+    assertEquals(null, running.backupName)
+    assertEquals(0L, running.startedAt)
+  }
+
+  @Test
+  fun absurdVersionLengthDegradesByNameOnRead() {
+    // Re-audit #218 Low1: pattern-valid but 100k-char versions must not render whole.
+    val huge = "1.0.0-" + "a".repeat(100_000)
+    val prefs = InMemorySharedPreferences(
+      mapOf(
+        BackupReceiptKind.CREATE.key to
+          """{"v":1,"state":"terminal","seq":3,"status":"OK","codes":[],"finishedAt":9,""" +
+          """"engineVersion":"$huge","apkVersion":"$huge"}""",
+      ),
+    )
+    val terminal = BackupReceiptStore(prefs).read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
+    assertEquals(null, terminal.engineVersion)
+    assertEquals(null, terminal.apkVersion)
+    assertEquals(
+      setOf(BackupReceiptField.ENGINE_VERSION, BackupReceiptField.APK_VERSION),
+      terminal.degradedFields,
+    )
+    assertTrue(terminal.prominent)
   }
 }

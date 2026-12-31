@@ -65,6 +65,7 @@ internal fun BackupsScreen(onBack: () -> Unit) {
   val snackbar = remember { SnackbarStackState() }
   val task by backups.task.collectAsStateWithLifecycle()
   val outcome by backups.outcome.collectAsStateWithLifecycle()
+  val receipts by backups.receipts.collectAsStateWithLifecycle()
   var reloads by remember { mutableIntStateOf(0) }
   var restoring by remember { mutableStateOf<BackupInfo?>(null) }
   var deleting by remember { mutableStateOf<BackupInfo?>(null) }
@@ -74,6 +75,11 @@ internal fun BackupsScreen(onBack: () -> Unit) {
   SettingsPage(title = stringResource(R.string.backups_title), onBack = onBack, snackbar = snackbar) {
     TaskSection(task, list, onCreate = backups::create)
     outcome?.let { OutcomeCaption(it, failed) }
+    BackupReceiptSection(
+      receipts = receipts,
+      listedNames = (list as? BackupList.Loaded)?.backups?.backups?.mapTo(mutableSetOf()) { it.name },
+      onAck = backups::ackReceipt,
+    )
     SavedSection(
       list = list,
       enabled = idle,

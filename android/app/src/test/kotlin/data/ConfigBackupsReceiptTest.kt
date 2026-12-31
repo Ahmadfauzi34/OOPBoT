@@ -160,6 +160,13 @@ class ConfigBackupsReceiptTest {
     assertEquals("1.0.0-beta.1", validVersion("1.0.0-beta.1"))
     assertNull(validVersion("v1"))
     assertNull(validVersion("1.0"))
+    // Re-audit #218 Low1: a pattern-valid but absurd version is capped like names.
+    val hugeVersion = "1.0.0-" + "a".repeat(100_000)
+    assertNull(validVersion(hugeVersion))
+    assertNull(
+      info(BackupCredentialsBoundState.KNOWN).copy(oopbotVersion = hugeVersion)
+        .receiptTerminal(1L).engineVersion,
+    )
   }
 
   @Test
@@ -174,6 +181,44 @@ class ConfigBackupsReceiptTest {
     val create = recorder.receipts.value.create as BackupReceiptSlot.Terminal
     assertEquals(2L, create.seq)
     assertTrue(recorder.receipts.value.writeFailed.isEmpty())
+  }
+
+  @Test
+  fun ackMarksSeenWithoutDeletingAndRefusedAckStaysProminentNamed() {
+    val prefs = RefusingSharedPreferences(refuseAll = false)
+    val store = BackupReceiptStore(prefs)
+    val recorder = BackupReceiptRecorder(store) { 1_000L }
+    recorder.writeTerminal(
+      BackupReceiptKind.RESTORE,
+      receiptTerminal(BackupReceiptStatus.ERROR, "backup-1.tar.gz", 2_000L),
+    )
+    assertTrue((recorder.receipts.value.restore as BackupReceiptSlot.Terminal).prominent)
+
+    // A refused ack commit leaves the receipt prominent and names the slot; the record is untouched.
+    prefs.refuseKeys += BackupReceiptKind.RESTORE.key
+    recorder.ack(BackupReceiptKind.RESTORE)
+    var restore = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertTrue(restore.prominent)
+    assertFalse(restore.acked)
+    assertEquals(setOf(BackupReceiptKind.RESTORE), recorder.receipts.value.writeFailed)
+
+    // A written ack drops prominence, keeps the record, and survives a fresh store over the same prefs.
+    prefs.refuseKeys.clear()
+    recorder.ack(BackupReceiptKind.RESTORE)
+    restore = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertTrue(restore.acked)
+    assertFalse(restore.prominent)
+    assertEquals(BackupReceiptStatus.ERROR, restore.status)
+    assertTrue(recorder.receipts.value.writeFailed.isEmpty())
+    val reopened = BackupReceiptStore(prefs).read(BackupReceiptKind.RESTORE) as BackupReceiptSlot.Terminal
+    assertTrue(reopened.acked)
+    assertEquals(restore.seq, reopened.seq)
+
+    // Acking an absent slot changes nothing but the naming when a wired store refuses it.
+    prefs.refuseKeys += BackupReceiptKind.CREATE.key
+    recorder.ack(BackupReceiptKind.CREATE)
+    assertEquals(BackupReceiptSlot.Absent, recorder.receipts.value.create)
+    assertEquals(setOf(BackupReceiptKind.CREATE), recorder.receipts.value.writeFailed)
   }
 
   /** SharedPreferences whose synchronous commit always refuses, like a full disk. */

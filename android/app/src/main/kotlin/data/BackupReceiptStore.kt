@@ -100,14 +100,14 @@ internal data class BackupReceiptTerminal(
 /**
  * Durable home for the last create/restore receipt (D2), two fixed slots in the app `oopbot`
  * SharedPreferences. Coded and versioned only: no machine messages; retained paths and version
- * strings are bounded and control-stripped, and wiring must validate/sanitize what it passes.
+ * strings are validated on write (wiring) and on read (parse), so injected free text never renders.
  * Writes use `commit()` so a terminal receipt survives the process death this store exists for.
  * Degradation is per-field: foreign or wrong-typed fields are named in
  * [BackupReceiptSlot.Terminal.degradedFields] while readable fields survive; only unparseable JSON
  * or a schema version that is not exactly integer 1 is `Unreadable`. The sequence is recovered
  * from any parseable record even when other fields are foreign, so it never moves backwards;
  * unparseable JSON (or a non-String stored value) cannot yield its sequence — that is the stated
- * bound of the monotonic claim. Not wired to UI yet (next PRs).
+ * bound of the monotonic claim.
  */
 internal class BackupReceiptStore(private val prefs: SharedPreferences) {
   fun read(kind: BackupReceiptKind): BackupReceiptSlot = when (val raw = rawString(kind)) {
@@ -187,7 +187,8 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
   }
 
   private fun slotOf(json: JSONObject): BackupReceiptSlot = if (json.opt("state") == STATE_RUNNING) {
-    BackupReceiptSlot.Running(seqOf(json), longField(json, "startedAt") ?: 0L, textField(json, "backupName"))
+    val name = validBackupName(textField(json, "backupName"))
+    BackupReceiptSlot.Running(seqOf(json), longField(json, "startedAt") ?: 0L, name)
   } else {
     terminalOf(json)
   }
@@ -203,9 +204,11 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       boundState = boundField(json, degraded),
       skipCount = skipCountField(json, degraded),
       retainedPaths = pathsField(json, degraded),
-      backupName = textField(json, "backupName", BackupReceiptField.BACKUP_NAME, degraded),
-      engineVersion = textField(json, "engineVersion", BackupReceiptField.ENGINE_VERSION, degraded),
-      apkVersion = textField(json, "apkVersion", BackupReceiptField.APK_VERSION, degraded),
+      backupName = validatedField(json, "backupName", BackupReceiptField.BACKUP_NAME, degraded, ::validBackupName),
+      engineVersion = validatedField(json, "engineVersion", BackupReceiptField.ENGINE_VERSION, degraded) {
+        validVersion(it)
+      },
+      apkVersion = validatedField(json, "apkVersion", BackupReceiptField.APK_VERSION, degraded, ::validVersion),
       finishedAt = stampField(json, "finishedAt", BackupReceiptField.FINISHED_AT, degraded),
       acked = ackedField(json, degraded),
       degradedFields = degraded,
@@ -278,15 +281,18 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
 
   private fun textField(json: JSONObject, name: String): String? = bounded(json.opt(name) as? String)
 
-  private fun textField(
+  /** Read-path validation (audit #218 M1): injected free text degrades by name, never renders verbatim. */
+  private fun validatedField(
     json: JSONObject,
     name: String,
     field: BackupReceiptField,
     degraded: MutableSet<BackupReceiptField>,
+    validate: (String?) -> String?,
   ): String? {
     val value = json.opt(name)
-    if (value != null && value !is String && !json.isNull(name)) degraded += field
-    return bounded(value as? String)
+    val valid = validate(value as? String)
+    if (value != null && !json.isNull(name) && valid == null) degraded += field
+    return valid
   }
 
   private fun ackedField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): Boolean {

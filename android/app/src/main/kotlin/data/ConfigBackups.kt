@@ -62,9 +62,8 @@ internal data class BackupReceipts(
 }
 
 /**
- * Records create/restore receipts into [store] when one is wired (D2 wiring step 2; AppGraph
- * passes the real store in the next PR, so until then [store] is null in production and receipts
- * live only in this session's snapshot — the stated intermediate state). The running marker is
+ * Records create/restore receipts into [store] when one is wired (D2; AppGraph passes the real
+ * store, a null [store] keeps receipts in this session's snapshot only). The running marker is
  * written before the operation and replaced by the terminal receipt, so a process death
  * mid-operation reads back as unknown instead of reviving the previous receipt. Store writes are
  * synchronous `commit()`s; callers run them off the main thread.
@@ -141,6 +140,33 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
     }
   }
 
+  /**
+   * Marks a terminal receipt seen without deleting it: prominence drops, the record stays. A refused
+   * store write leaves the receipt prominent and names the slot in [BackupReceipts.writeFailed];
+   * acking a non-terminal slot changes nothing but that naming when a wired store refuses.
+   */
+  fun ack(kind: BackupReceiptKind) {
+    val current = receiptsState.value.slot(kind)
+    if (current !is BackupReceiptSlot.Terminal) {
+      if (store?.ack(kind) == BackupReceiptWrite.Failed) {
+        receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
+      }
+      return
+    }
+    if (store?.ack(kind) == BackupReceiptWrite.Failed) {
+      receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
+      return
+    }
+    receiptsState.update { receipts ->
+      val slot = receipts.slot(kind)
+      if (slot is BackupReceiptSlot.Terminal && slot.seq == current.seq) {
+        receipts.withSlot(kind, slot.copy(acked = true), failed = false)
+      } else {
+        receipts
+      }
+    }
+  }
+
   /** Session-local sequence when no store assigns one; a wired store's sequence wins when written. */
   private fun nextSessionSeq(kind: BackupReceiptKind): Long = when (val slot = receiptsState.value.slot(kind)) {
     is BackupReceiptSlot.Running -> slot.seq + 1
@@ -156,7 +182,9 @@ internal fun validBackupName(name: String?): String? = name?.takeIf {
 }
 
 /** A plain release version (`0.5.49`, optional `-`/`+` suffix), else not recorded. */
-internal fun validVersion(version: String?): String? = version?.takeIf { VERSION_PATTERN.matches(it) }
+internal fun validVersion(version: String?): String? = version?.takeIf {
+  it.length <= BackupReceiptStore.MAX_TEXT_LENGTH && VERSION_PATTERN.matches(it)
+}
 
 private val VERSION_PATTERN = Regex("""\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?""")
 
@@ -205,8 +233,8 @@ internal fun receiptTerminal(
  * Backups of the engine's configuration, kept in Termux. Backups and restores run in [scope], so leaving the screen that
  * started one neither cancels it nor loses its outcome; one runs at a time. A restore replaces the configuration but
  * never the sessions, so every chat's engine is stopped first and the chats on screen start again afterwards with the
- * restored settings. Each operation records a durable receipt (D2) when [receiptStore] is wired; AppGraph passes the
- * real store in the next PR, so the default null keeps receipts session-only until then. Main thread only.
+ * restored settings. Each operation records a durable receipt (D2) when [receiptStore] is wired, as AppGraph wires
+ * it; the default null keeps receipts session-only. Main thread only.
  */
 @Suppress("LongParameterList") // AppGraph wires each dependency in by hand, as the app has no DI container.
 internal class ConfigBackups(
@@ -229,6 +257,11 @@ internal class ConfigBackups(
 
   /** The last create/restore receipts, seeded from the durable store when wired (D2). */
   val receipts: StateFlow<BackupReceipts> = recorder.receipts
+
+  /** Marks the last [kind] receipt seen; the record stays, only its prominence drops (D2). */
+  fun ackReceipt(kind: BackupReceiptKind) {
+    scope.launch(Dispatchers.IO) { recorder.ack(kind) }
+  }
 
   /** Throws [HostFailure][app.oopbot.host.HostFailure] or [HostRejected]. */
   suspend fun list(): Backups = hostClient.backups()
