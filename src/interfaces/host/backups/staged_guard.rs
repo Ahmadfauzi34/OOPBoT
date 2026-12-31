@@ -4,7 +4,7 @@
 //! sesudah restore/rollback. Dipindah verbatim dari
 //! backups.rs; debt batas strip/purge (formal #60) apa adanya.
 
-use super::{is_credential_file_name, remove_any};
+use super::{is_credential_path, remove_any};
 use serde_json::Value;
 use std::path::Path;
 
@@ -57,7 +57,7 @@ pub(super) fn purge_staged_credentials(
                 .symlink_metadata()
                 .map_err(|e| format!("{}: {}", child_rel.display(), e))?;
             let is_link = meta.file_type().is_symlink();
-            if is_credential_file_name(&name) || name == "conflicts" {
+            if is_credential_path(&child_rel, &entry.file_name()) || name == "conflicts" {
                 remove_any(&path)?;
                 credentials.push(child_rel.to_string_lossy().to_string());
             } else if is_link || (!meta.is_dir() && !meta.is_file()) {
