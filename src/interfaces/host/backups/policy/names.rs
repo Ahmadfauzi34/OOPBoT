@@ -1,7 +1,7 @@
 //! Exact credential file names for the backup
 //! policy, moved verbatim from policy.rs so the
 //! policy stays under the size gate; formal
-//! #84/#85/#87/#89 candidates are appended at the end.
+//! #84/#85/#87/#89/#91 candidates are appended at the end.
 
 pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "credentials.json", "credentials", "token.json", "token",
@@ -41,4 +41,11 @@ pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "cloudbuild.yaml", "codebuild.yml", "buildspec.yml", "azure-pipelines.yml",
     "bitbucket-pipelines.yml", ".travis.yml", "appveyor.yml", "circle.yml",
     "knexfile.js", "sequelize.json", ".sequelizerc",
+    ".gitlab-ci.yaml", "drone.yml", ".drone.yml", "concourse.yml",
+    "tekton.yaml", "argo-workflows.yaml", "spinnaker.yml", "harness.yml",
+    "buildkite.yml", ".buildkite.yml", "teamcity.yml", "bamboo.yml",
+    "go.cd.yml", "waypoint.hcl", "boundary.hcl", "consul-template.hcl",
+    "levant.hcl", "nomad-pack.hcl", "pulumi.yaml", "pulumi.dev.yaml",
+    "cdktf.json", "serverless.yaml", "sam.yaml", "template.yaml",
+    "cloudformation.yaml",
 ];
