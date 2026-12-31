@@ -78,7 +78,7 @@ internal data class BackupRestoreOutcome(
 
     private const val MAX_NOTES = 16
 
-    // Wire vocabulary; mirrors data BackupReceiptCode, pinned by the wire test.
+    // Wire vocabulary; mirrors data BackupReceiptCode, pinned equal by the receipt grid test.
     private val KNOWN_CODES = setOf(
       "credentials_skipped", "best_effort_failed", "staging_retained", "rollback_incomplete",
       "engine_version_skew", "engine_version_unknown", "refresh_failed", "bound_unreadable",

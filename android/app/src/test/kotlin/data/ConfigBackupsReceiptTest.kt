@@ -7,6 +7,8 @@ import app.oopbot.host.BackupRestoreOutcome
 import app.oopbot.host.EngineVersionReport
 import app.oopbot.host.EngineVersionState
 import app.oopbot.host.HostRejected
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -551,5 +553,40 @@ class ConfigBackupsReceiptTest {
     )
     assertEquals(BackupOutcome.Restored, restored)
     assertTrue(clean.codes.isEmpty())
+  }
+
+  @Test
+  fun blankRefreshMessagesStillCodeRefreshFailed() {
+    // Audit #239 L1: blank/null producer messages name the failure, never read clean.
+    assertEquals("refresh failed", refreshFailureText(RuntimeException("")))
+    assertEquals("refresh failed", refreshFailureText(RuntimeException()))
+    assertEquals("refresh failed", refreshFailureText(HostRejected("x", "")))
+    val outcome = BackupRestoreOutcome(0, emptyList(), emptyList())
+    val (failed, terminal) = restoreOutcomeTerminal(
+      "backup-1.tar.gz",
+      9_000L,
+      match,
+      outcome,
+      refreshFailureText(RuntimeException("")),
+    )
+    assertEquals(BackupOutcome.Failed("refresh failed"), failed)
+    assertEquals(listOf(BackupReceiptCode.REFRESH_FAILED), terminal.codes)
+  }
+
+  @Test
+  fun everyKnownCodeWinsWireCapOverForeignStrings() {
+    // Audit #239 L2: host KNOWN_CODES stays equal to the data enum vocabulary.
+    for (code in BackupReceiptCode.entries - BackupReceiptCode.UNKNOWN_CODE) {
+      val parsed = BackupRestoreOutcome.from(
+        JSONObject().put(
+          "receiptCodes",
+          JSONArray().apply {
+            repeat(16) { put("future_code_$it") }
+            put(code.wire)
+          },
+        ),
+      )
+      assertEquals(code.wire, code.wire, parsed.receiptCodes.first())
+    }
   }
 }

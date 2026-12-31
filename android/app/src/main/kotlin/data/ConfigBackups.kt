@@ -247,10 +247,7 @@ internal class ConfigBackups(
       sessions.listNow()
     } catch (failure: Exception) {
       if (failure is CancellationException) throw failure
-      failures += when (failure) {
-        is HostRejected -> failure.error.ifBlank { "refresh failed" }
-        else -> failure.message ?: "refresh failed"
-      }
+      failures += refreshFailureText(failure)
     }
     val refreshFailure = failures.joinToString("; ").ifEmpty { null }
     restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, refreshFailure)

@@ -179,6 +179,12 @@ internal fun restoreOutcomeTerminal(
  */
 internal fun swallowedRefreshFailure(refreshError: String?): String? = refreshError?.ifBlank { "refresh failed" }
 
+// One fallback for every refresh producer; a blank message still names the failure.
+internal fun refreshFailureText(failure: Exception): String = when (failure) {
+  is HostRejected -> failure.error.ifBlank { "refresh failed" }
+  else -> failure.message?.ifBlank { "refresh failed" } ?: "refresh failed"
+}
+
 /**
  * Failure terminal: a host rejection's coded data (rollback/staging codes, retained paths) rides
  * into the ERROR receipt through the same outcome seam; transport failure has no host data, so

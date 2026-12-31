@@ -1,8 +1,6 @@
 package app.oopbot.data
 
-import app.oopbot.R
 import app.oopbot.core.platform.AgentPoolControl
-import app.oopbot.core.platform.AppStrings
 import app.oopbot.core.platform.KeepAliveHandle
 import app.oopbot.host.AuthStatus
 import app.oopbot.host.ExternalEngineInfo
@@ -53,13 +51,13 @@ internal class AccountRepository(
       statusState.value = hostClient.authStatus()
     } catch (failure: Exception) {
       if (failure is CancellationException) throw failure
-      failures += failureText(failure)
+      failures += refreshFailureText(failure)
     }
     try {
       enginesState.value = hostClient.engineList()
     } catch (failure: Exception) {
       if (failure is CancellationException) throw failure
-      failures += failureText(failure)
+      failures += refreshFailureText(failure)
     }
     val error = failures.joinToString("; ").ifEmpty { null }
     refreshErrorState.value = error
@@ -74,11 +72,6 @@ internal class AccountRepository(
     } catch (failure: Exception) {
       if (failure is CancellationException) throw failure
     }
-  }
-
-  private fun failureText(failure: Exception): String = when (failure) {
-    is HostRejected -> failure.error.ifBlank { refreshFailed() }
-    else -> failure.message ?: refreshFailed()
   }
 
   /** Installs or updates an external ACP engine in Termux, streaming progress to [onProgress]. */
@@ -154,6 +147,4 @@ internal class AccountRepository(
     // The registry is main-thread confined.
     withContext(Dispatchers.Main.immediate) { registry.reloadIdle() }
   }
-
-  private fun refreshFailed() = AppStrings.get(R.string.settings_auth_refresh_failed)
 }
