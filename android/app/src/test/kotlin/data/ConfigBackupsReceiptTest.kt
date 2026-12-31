@@ -289,4 +289,59 @@ class ConfigBackupsReceiptTest {
     assertEquals(BackupReceiptStatus.OK, clean.status)
     assertTrue(clean.codes.isEmpty())
   }
+
+  @Test
+  fun bestEffortRestoreReceiptIsWarningCodedWithSkipAndRetained() {
+    val terminal = receiptTerminal(
+      BackupReceiptStatus.OK,
+      "backup-1.tar.gz",
+      9_000L,
+      match,
+      wireCodes = listOf("best_effort_failed", "kode-asing"),
+      skipCount = 3,
+      retainedPaths = listOf("/home/.oopbot/auth.json"),
+    )
+    assertEquals(BackupReceiptStatus.WARNING, terminal.status)
+    assertEquals(
+      listOf(BackupReceiptCode.BEST_EFFORT_FAILED, BackupReceiptCode.UNKNOWN_CODE),
+      terminal.codes,
+    )
+    assertEquals(3, terminal.skipCount)
+    assertEquals(listOf("/home/.oopbot/auth.json"), terminal.retainedPaths)
+    val clean = receiptTerminal(BackupReceiptStatus.OK, "backup-1.tar.gz", 9_000L, match, skipCount = 0)
+    assertEquals(BackupReceiptStatus.OK, clean.status)
+    assertEquals(0, clean.skipCount)
+  }
+
+  @Test
+  fun recorderCleansSnapshotToWhatStoreReadsBack() {
+    val prefs = InMemorySharedPreferences()
+    val store = BackupReceiptStore(prefs)
+    val recorder = BackupReceiptRecorder(store) { 1_000L }
+    recorder.writeTerminal(
+      BackupReceiptKind.RESTORE,
+      BackupReceiptTerminal(
+        status = BackupReceiptStatus.WARNING,
+        codes = List(20) { BackupReceiptCode.BEST_EFFORT_FAILED },
+        boundState = null,
+        skipCount = -5,
+        retainedPaths = listOf(" /a\u0007uth.json ", "/a\u0007uth.json", "  "),
+        backupName = "backup-1.tar.gz",
+        engineVersion = "0.5.49",
+        apkVersion = null,
+        finishedAt = -1L,
+      ),
+    )
+    val snapshot = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(listOf(BackupReceiptCode.BEST_EFFORT_FAILED), snapshot.codes)
+    assertEquals(0, snapshot.skipCount)
+    assertEquals(listOf("/auth.json"), snapshot.retainedPaths)
+    assertEquals(0L, snapshot.finishedAt)
+    val readBack = store.read(BackupReceiptKind.RESTORE) as BackupReceiptSlot.Terminal
+    assertEquals(snapshot.codes, readBack.codes)
+    assertEquals(snapshot.skipCount, readBack.skipCount)
+    assertEquals(snapshot.retainedPaths, readBack.retainedPaths)
+    assertEquals(snapshot.finishedAt, readBack.finishedAt)
+    assertTrue(snapshot.prominent)
+  }
 }

@@ -265,6 +265,35 @@ class HostModelsWireContractTest {
     )
   }
 
+  @Test
+  fun restoreOutcomeParsesBestEffortNotesAndDegradesForeign() {
+    val outcome = BackupRestoreOutcome.from(
+      JSONObject()
+        .put("credentialsSkipped", JSONArray(listOf("auth.json", ".env", "key.pem")))
+        .put("receiptCodes", JSONArray(listOf("best_effort_failed")))
+        .put("retainedPaths", JSONArray(listOf("/home/.oopbot/auth.json"))),
+    )
+    assertEquals(3, outcome.credentialsSkipped)
+    assertEquals(listOf("best_effort_failed"), outcome.receiptCodes)
+    assertEquals(listOf("/home/.oopbot/auth.json"), outcome.retainedPaths)
+
+    // Older engine: fields absent, empty/null distinct from foreign.
+    val legacy = BackupRestoreOutcome.from(JSONObject())
+    assertNull(legacy.credentialsSkipped)
+    assertTrue(legacy.receiptCodes.isEmpty())
+    assertTrue(legacy.retainedPaths.isEmpty())
+
+    val foreign = BackupRestoreOutcome.from(
+      JSONObject()
+        .put("credentialsSkipped", -2)
+        .put("receiptCodes", JSONArray().put("best_effort_failed").put(42))
+        .put("retainedPaths", "bukan-array"),
+    )
+    assertNull(foreign.credentialsSkipped)
+    assertEquals(listOf("best_effort_failed"), foreign.receiptCodes)
+    assertTrue(foreign.retainedPaths.isEmpty())
+  }
+
   private companion object {
     const val TIMEOUT = 5_000L
     val ABSENT = Any()

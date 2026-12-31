@@ -6,7 +6,6 @@ import app.oopbot.host.BackupCredentialsBoundState
 import app.oopbot.host.BackupInfo
 import app.oopbot.host.Backups
 import app.oopbot.host.EngineVersionReport
-import app.oopbot.host.EngineVersionState
 import app.oopbot.host.HostClient
 import app.oopbot.host.HostRejected
 import java.io.IOException
@@ -112,13 +111,9 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
    * own outcome is the caller's and does not change.
    */
   fun writeTerminal(kind: BackupReceiptKind, receipt: BackupReceiptTerminal) {
-    // Wiring validates what it passes: a foreign name/version from the machine never enters
-    // the store or the snapshot verbatim; it records as not recorded instead.
-    val clean = receipt.copy(
-      backupName = validBackupName(receipt.backupName),
-      engineVersion = validVersion(receipt.engineVersion),
-      apkVersion = validVersion(receipt.apkVersion),
-    )
+    // Cleaned at this boundary whatever the builder gave (formal #77): the snapshot matches
+    // what the store writes and reads back, foreign name/version records as not recorded.
+    val clean = cleanBackupReceiptTerminal(receipt)
     val write = store?.writeTerminal(kind, clean)
     val seq = (write as? BackupReceiptWrite.Written)?.seq ?: nextSessionSeq(kind)
     receiptsState.update {
@@ -213,31 +208,6 @@ internal fun BackupInfo.receiptTerminal(finishedAt: Long, report: EngineVersionR
     finishedAt = finishedAt,
   )
 
-/** Coded terminal receipt for a restore or a failure; machine messages never enter the store. */
-internal fun receiptTerminal(
-  status: BackupReceiptStatus,
-  backupName: String?,
-  finishedAt: Long,
-  report: EngineVersionReport? = null,
-): BackupReceiptTerminal = BackupReceiptTerminal(
-  status = if (status == BackupReceiptStatus.OK && report?.isMatch == false) BackupReceiptStatus.WARNING else status,
-  codes = report?.let { skewCodes(it) }.orEmpty(),
-  boundState = null,
-  skipCount = null,
-  retainedPaths = emptyList(),
-  backupName = validBackupName(backupName),
-  engineVersion = validVersion(report?.reported),
-  apkVersion = null,
-  finishedAt = finishedAt,
-)
-
-/** Skew/unknown of the serving engine as receipt codes (D3); match carries none. */
-internal fun skewCodes(report: EngineVersionReport): List<BackupReceiptCode> = when (report.state) {
-  EngineVersionState.MATCH -> emptyList()
-  EngineVersionState.UNKNOWN -> listOf(BackupReceiptCode.ENGINE_VERSION_UNKNOWN)
-  EngineVersionState.SKEW_OLDER, EngineVersionState.SKEW_NEWER -> listOf(BackupReceiptCode.ENGINE_VERSION_SKEW)
-}
-
 /**
  * Backups of the engine's configuration, kept in Termux. Backups and restores run in [scope], so leaving the screen that
  * started one neither cancels it nor loses its outcome; one runs at a time. A restore replaces the configuration but
@@ -284,7 +254,7 @@ internal class ConfigBackups(
   }
 
   fun restore(name: String) = run(BackupTask.Restoring(name), BackupReceiptKind.RESTORE, name) {
-    val report = keepAlive.acquire("restoring").use {
+    val (outcome, report) = keepAlive.acquire("restoring").use {
       registry.stopAll()
       try {
         hostClient.restoreBackup(name, ::progress)
@@ -295,7 +265,15 @@ internal class ConfigBackups(
     }
     accounts.refresh()
     sessions.refresh()
-    BackupOutcome.Restored to receiptTerminal(BackupReceiptStatus.OK, name, System.currentTimeMillis(), report)
+    BackupOutcome.Restored to receiptTerminal(
+      BackupReceiptStatus.OK,
+      name,
+      System.currentTimeMillis(),
+      report,
+      wireCodes = outcome.receiptCodes,
+      skipCount = outcome.credentialsSkipped,
+      retainedPaths = outcome.retainedPaths,
+    )
   }
 
   private fun progress(line: String) {

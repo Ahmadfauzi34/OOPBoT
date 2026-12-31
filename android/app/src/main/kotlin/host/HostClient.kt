@@ -293,12 +293,18 @@ internal class HostClient(
   }
 
   /** Replaces the configuration with backup [name]'s; sessions stay. Every chat's OOPBoT must be stopping already. */
-  suspend fun restoreBackup(name: String, onProgress: (String) -> Unit): EngineVersionReport = callWithVersion(
-    "backup_restore",
-    JSONObject().put("name", name),
-    BACKUP_TIMEOUT_MILLIS,
-    progress(onProgress),
-  ).second
+  suspend fun restoreBackup(
+    name: String,
+    onProgress: (String) -> Unit,
+  ): Pair<BackupRestoreOutcome, EngineVersionReport> {
+    val (data, report) = callWithVersion(
+      "backup_restore",
+      JSONObject().put("name", name),
+      BACKUP_TIMEOUT_MILLIS,
+      progress(onProgress),
+    )
+    return BackupRestoreOutcome.from(data) to report
+  }
 
   suspend fun deleteBackup(name: String): EngineVersionReport =
     utilityCallWithVersion("backup_delete", JSONObject().put("name", name)).second

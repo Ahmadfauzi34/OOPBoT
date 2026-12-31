@@ -256,18 +256,18 @@ pub(in crate::interfaces::host) fn handle_backup_restore(
             });
         }
     }
-    crate::common::system_dir::migrate_machine_entries_best_effort(config_dir);
-    crate::config::store::cleanup_legacy_credential_copies_best_effort(config_dir);
-
+    // Best-effort sesudah landing: gagalnya berkode di
+    // data hasil untuk receipt, bukan senyap (formal #72).
+    let notes = super::restore_best_effort::restore_best_effort_notes(config_dir);
     json!({
         "type": "oopbot_result",
         "ok": true,
-        "data": {
-            "credentialsSkipped": credentials_skipped,
-            "corruptConfigSkipped": corrupt_config_skipped,
-            "nonJsonConfigSkipped": non_json_config_skipped,
-            "skippedLinks": skipped_links
-        }
+        "data": notes.success_data(
+            credentials_skipped,
+            corrupt_config_skipped,
+            non_json_config_skipped,
+            skipped_links,
+        )
     })
 }
 
