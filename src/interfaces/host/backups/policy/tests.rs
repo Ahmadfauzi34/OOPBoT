@@ -1,0 +1,112 @@
+use super::*;
+
+#[test]
+fn policy_seam_validate_credential_and_delete_list() {
+    let root = std::env::temp_dir().join(format!(
+        "oopbot-policy-seam-{}",
+        std::process::id()
+    ));
+    let config = root.join("config");
+    std::fs::create_dir_all(backups_dir(&config)).unwrap();
+    // Nama sah lolos, traversal/dotfile/ekstensi salah ditolak.
+    assert!(validate_backup_path(&config, "oopbot-config-x.tar.gz").is_ok());
+    for bad in ["", ".hidden.tar.gz", "../evil.tar.gz", "a/b.tar.gz", "x.zip"] {
+        let err = validate_backup_path(&config, bad).unwrap_err();
+        assert_eq!(err["code"], "bad_name", "{bad}");
+    }
+    // Policy nama kredensial: varian tertangkap, berkas biasa lolos.
+    for name in ["auth.json", ".ENV.local", "token.json", "id_rsa", "x.pem", "settings.json.bak"] {
+        assert!(is_credential_file_name(name), "{name}");
+    }
+    for name in ["settings.json", "models.json", "notes.md"] {
+        assert!(!is_credential_file_name(name), "{name}");
+    }
+    // List kosong jujur, delete tak-ada ok, delete ada menghapus.
+    let listed = handle_list_backups(&config);
+    assert_eq!(listed["data"]["backups"].as_array().unwrap().len(), 0);
+    let gone = handle_backup_delete(&config, &json!({ "name": "nope.tar.gz" }));
+    assert_eq!(gone["ok"], true);
+    let archive = backups_dir(&config).join("oopbot-config-x.tar.gz");
+    std::fs::write(&archive, b"not-a-tar").unwrap();
+    let listed = handle_list_backups(&config);
+    assert_eq!(listed["data"]["backups"][0]["name"], "oopbot-config-x.tar.gz");
+    assert!(listed["data"]["backups"][0]["error"].is_string());
+    assert_eq!(listed["data"]["backups"][0]["credentialsBoundState"], "unreadable");
+    let deleted = handle_backup_delete(&config, &json!({ "name": "oopbot-config-x.tar.gz" }));
+    assert_eq!(deleted["ok"], true);
+    assert!(!archive.exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn credential_file_name_debt_grid() {
+    // Debt berkas policy: semua kredensial, huruf besar ikut.
+    for name in [
+        "id_ecdsa",
+        "id_dsa",
+        "id_ecdsa_sk",
+        "id_ed25519_sk",
+        "ID_ECDSA",
+        "cert.p12",
+        "cert.P12",
+        "store.pfx",
+        "vault.kdbx",
+        "app.keystore",
+        "app.jks",
+        "krb5.keytab",
+        "putty.ppk",
+        "prod.env",
+        "PROD.ENV",
+        "staging.env",
+        "prod.envrc",
+        "passwords.txt",
+        "password.txt",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        ".git-credentials",
+        "kubeconfig",
+        // Lama tetap tertangkap (monoton).
+        "auth.json",
+        ".env",
+        ".env.local",
+        "secret.json",
+        "x.pem",
+        "x.key",
+        "settings.json.bak",
+    ] {
+        assert!(is_credential_file_name(name), "{name} harus kredensial");
+    }
+    // Berkas biasa/publik/templat tetap lolos.
+    for name in [
+        "settings.json",
+        "models.json",
+        "notes.md",
+        "id_rsa.pub",
+        "cert.crt",
+        "server.cer",
+        "env.example",
+        "config.json",
+        "environment.md",
+        "env.md",
+        "password-policy.md",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} harus lolos");
+    }
+}
+
+#[test]
+fn credentials_bound_state_tri_state_no_manifest_text() {
+    let known = json!({ "credentialsBound": KNOWN_CREDENTIALS_BOUND });
+    assert_eq!(credentials_bound_state(Some(&known)), "known");
+    for m in [
+        json!({}),
+        json!({ "credentialsBound": "" }),
+        json!({ "credentialsBound": "suntikan <b>teks</b>" }),
+        json!({ "credentialsBound": 42 }),
+        json!({ "credentialsBound": null }),
+    ] {
+        assert_eq!(credentials_bound_state(Some(&m)), "unknown_legacy", "{m}");
+    }
+    assert_eq!(credentials_bound_state(None), "unreadable");
+}
