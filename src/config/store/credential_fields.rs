@@ -89,6 +89,42 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("credentialsfile")
         || n.ends_with("credentialfile")
         || n.ends_with("keyfile")
+        // Kandidat formal #69: materi seed/mnemonic, kunci
+        // ssh, kode pemulihan, kunci lisensi, string koneksi
+        // (bisa memuat kredensial tertanam). Sufiks eksplisit,
+        // bukan generik *key/*code: primaryKey/statusCode
+        // tetap aman, licenseKeyId penunjuk tetap aman.
+        || n.ends_with("seedphrase")
+        || n.ends_with("seedphrases")
+        || n.ends_with("mnemonic")
+        || n.ends_with("mnemonics")
+        || n.ends_with("mnemonicphrase")
+        || n.ends_with("sshkey")
+        || n.ends_with("sshkeys")
+        || n.ends_with("recoverycode")
+        || n.ends_with("recoverycodes")
+        || n.ends_with("licensekey")
+        || n.ends_with("licensekeys")
+        || n.ends_with("licencekey")
+        || n.ends_with("licencekeys")
+        || n.ends_with("connectionstring")
+        || n.ends_with("connectionstrings")
+        // seed materi persis + sufiks (walletSeed); metadata
+        // seedId/seedCount/seeded tidak tertangkap.
+        || matches!(n.as_str(), "seed" | "seeds")
+        || n.ends_with("seed")
+        || n.ends_with("seeds")
+        // cert materi persis + majemuk eksplisit, bukan
+        // sufiks cert generik (concert aman; normalisasi
+        // membuang batas camelCase). caCert bundel publik
+        // sengaja tidak diambil; certId/certExpiry aman.
+        || matches!(n.as_str(), "cert" | "certs")
+        || n.ends_with("clientcert")
+        || n.ends_with("servercert")
+        || n.ends_with("tlscert")
+        || n.ends_with("sslcert")
+        || (n.ends_with("certificate") && !n.ends_with("cacertificate"))
+        || (n.ends_with("certificates") && !n.ends_with("cacertificates"))
         // Ambigu diputuskan sempit (persis + sufiks):
         // pin/otp/jwt/oauth2 rahasia, metadata
         // pinnedVersion/jwtExpiry/oauth2Enabled aman.
@@ -271,79 +307,4 @@ pub(crate) fn strip_credential_fields(value: &mut Value) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{is_credential_field, sanitize_url_string, strip_credential_fields};
-
-    #[test]
-    fn credential_field_pattern_formal68_grid() {
-        // Kandidat formal #68 + pemisah titik: semua kredensial.
-        for name in [
-            "masterKey",
-            "passcode",
-            "pin",
-            "otp",
-            "myBearer",
-            "authHeader",
-            "authorizationHeader",
-            "cookieValue",
-            "jwt",
-            "oauth2",
-            "secretAnswer",
-            "credentialsFile",
-            "keyFile",
-            "api.key",
-            // Varian persis/sufiks keputusan ambigu.
-            "userPin",
-            "totp",
-            "accessJwt",
-            "providerOauth2",
-            "securityAnswer",
-            "credentialFile",
-        ] {
-            assert!(is_credential_field(name), "{name} harus kredensial");
-        }
-        // Nama aman + metadata penangkal: semua tetap aman.
-        for name in [
-            "primaryKey",
-            "sortKey",
-            "monkey",
-            "keyboard",
-            "publicKey",
-            "tokenCount",
-            "passwordHash",
-            "apiKeyId",
-            "secretId",
-            "clientId",
-            "keyFingerprint",
-            "scannedKeyFingerprint2",
-            "pinnedVersion",
-            "pinCount",
-            "jwtExpiry",
-            "oauth2Enabled",
-            "keyFileName",
-            "cookieJar",
-            "contentTypeHeader",
-        ] {
-            assert!(!is_credential_field(name), "{name} harus aman");
-        }
-    }
-    #[test]
-    fn credential_field_percent_decode_repeated() {
-        // Encode 1/2/3 lapis nama kredensial: semua terstrip.
-        for name in ["%61piKey", "%2561piKey", "%252561piKey", "api%252Dkey", "api%25252Dkey"] {
-            assert!(is_credential_field(name), "{name} harus kredensial");
-        }
-        // Nama aman ter-encode + malformed: tetap aman/utuh.
-        for name in ["%70rimaryKey", "%6donkey", "%zz", "%2", "100%", "note%25"] {
-            assert!(!is_credential_field(name), "{name} harus aman");
-        }
-        // Field JSON + parameter URL ganda terstrip, nilai sah utuh.
-        let mut v = serde_json::json!({"%2561piKey": "x", "note": "y"});
-        strip_credential_fields(&mut v);
-        assert_eq!(v, serde_json::json!({"note": "y"}));
-        assert_eq!(
-            sanitize_url_string("https://h/?%2561piKey=x&note=a%2520b"),
-            "https://h/?note=a%2520b"
-        );
-    }
-}
+mod tests;
