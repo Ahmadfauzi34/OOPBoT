@@ -26,6 +26,14 @@ internal data class HostHello(
 }
 
 /**
+ * Credential-bound state of one backup (D1): [KNOWN] only when the manifest carries the exact canonical bound,
+ * [UNKNOWN_LEGACY] a readable manifest without one, [UNREADABLE] a manifest that could not be read — or a present
+ * but foreign/wrong-typed wire value, degraded by name in [BackupInfo.credentialsBoundDegraded] — and
+ * [ABSENT_LEGACY] an older engine that does not send the field at all, distinct from a legacy manifest.
+ */
+internal enum class BackupCredentialsBoundState { KNOWN, UNKNOWN_LEGACY, UNREADABLE, ABSENT_LEGACY }
+
+/**
  * One file in the backups folder. [createdAt] is the backup's own time (epoch milliseconds), or the file's for one that
  * isn't a readable backup, which carries the reason in [error].
  */
@@ -35,15 +43,35 @@ internal data class BackupInfo(
   val createdAt: Long,
   val oopbotVersion: String?,
   val error: HostText?,
+  val credentialsBoundState: BackupCredentialsBoundState,
+  /** The bound field was present but foreign or wrong-typed and degraded to [BackupCredentialsBoundState.UNREADABLE]. */
+  val credentialsBoundDegraded: Boolean = false,
 ) {
   companion object {
-    fun from(json: JSONObject) = BackupInfo(
-      name = json.getString("name"),
-      size = json.optLong("size"),
-      createdAt = runCatching { Instant.parse(json.optString("createdAt")).toEpochMilli() }.getOrDefault(0L),
-      oopbotVersion = json.opt("oopbotVersion") as? String,
-      error = HostText.field(json, "error"),
-    )
+    fun from(json: JSONObject): BackupInfo {
+      val bound = boundState(json)
+      return BackupInfo(
+        name = json.getString("name"),
+        size = json.optLong("size"),
+        createdAt = runCatching { Instant.parse(json.optString("createdAt")).toEpochMilli() }.getOrDefault(0L),
+        oopbotVersion = json.opt("oopbotVersion") as? String,
+        error = HostText.field(json, "error"),
+        credentialsBoundState = bound.first,
+        credentialsBoundDegraded = bound.second,
+      )
+    }
+
+    private fun boundState(json: JSONObject): Pair<BackupCredentialsBoundState, Boolean> =
+      if (!json.has("credentialsBoundState")) {
+        BackupCredentialsBoundState.ABSENT_LEGACY to false
+      } else {
+        when (json.opt("credentialsBoundState")) {
+          "known" -> BackupCredentialsBoundState.KNOWN to false
+          "unknown_legacy" -> BackupCredentialsBoundState.UNKNOWN_LEGACY to false
+          "unreadable" -> BackupCredentialsBoundState.UNREADABLE to false
+          else -> BackupCredentialsBoundState.UNREADABLE to true
+        }
+      }
   }
 }
 
