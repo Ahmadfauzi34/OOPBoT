@@ -246,3 +246,27 @@ fn credential_file_name_formal89_grid() {
         assert!(!is_credential_file_name(name), "{name} must pass");
     }
 }
+
+#[test]
+fn credential_file_name_formal91_grid() {
+    for name in [
+        ".gitlab-ci.yaml", "drone.yml", ".drone.yml",
+        "concourse.yml", "tekton.yaml", "argo-workflows.yaml",
+        "spinnaker.yml", "harness.yml", "buildkite.yml",
+        ".buildkite.yml", "teamcity.yml", "bamboo.yml",
+        "go.cd.yml", "waypoint.hcl", "boundary.hcl",
+        "consul-template.hcl", "levant.hcl", "nomad-pack.hcl",
+        "pulumi.yaml", "pulumi.dev.yaml", "cdktf.json",
+        "serverless.yaml", "sam.yaml", "template.yaml",
+        "cloudformation.yaml", "PULUMI.YAML", "cloudbuild.yaml",
+        "knexfile.js",
+    ] {
+        assert!(is_credential_file_name(name), "{name} must be credential");
+    }
+    for name in [
+        "sst.config.ts", "package.json", "pubring.kbx",
+        "config.yml", "notes.md",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} must pass");
+    }
+}
