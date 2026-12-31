@@ -346,3 +346,30 @@ fn credential_file_name_batch1_grid() {
         assert!(!is_credential_file_name(name), "{name} must pass");
     }
 }
+
+#[test]
+fn credential_file_name_batch2_grid() {
+    for name in [
+        "auth.json.example", "auth.json.template", ".auth.json.swp",
+        "auth.json.swo", "auth.json.tmp", "auth.json.save",
+        "auth.json.copy", "auth.json.1", "credentials.zip",
+        "auth.zip", "credentials.tar.gz", "token.7z",
+        "auth.json.example.swp", "prod-token.json",
+        "my-credentials.json", "api-key.json", "auth-token.json",
+        "client-secret.yaml", "service-account.toml",
+        "access-token.txt", "apikey.json", "api_key.ini",
+        "password.json", "private-key.env", "auth.json",
+        "secretary.txt",
+    ] {
+        assert!(is_credential_file_name(name), "{name} must be credential");
+    }
+    for name in [
+        "config.yml.example", "backup.zip", "photos.tar.gz",
+        "api-key-rotation.md", "access-token-guide.md",
+        "password-policy.md", "monkey.json", "keyboard.json",
+        "tokenize.json", "service-accounting.json", "settings.json",
+        "notes.md", "package.json", "pubring.kbx",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} must pass");
+    }
+}
