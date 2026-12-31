@@ -1,7 +1,7 @@
-//! Daftar nama persis berkas kredensial policy
-//! backup, dipindah verbatim dari policy.rs agar
-//! policy tidak tumbuh melewati gate; kandidat
-//! formal #84/#85/#87 ditambah di akhir daftar.
+//! Exact credential file names for the backup
+//! policy, moved verbatim from policy.rs so the
+//! policy stays under the size gate; formal
+//! #84/#85/#87 candidates are appended at the end.
 
 pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "credentials.json", "credentials", "token.json", "token",
