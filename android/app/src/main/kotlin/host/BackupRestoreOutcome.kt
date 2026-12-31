@@ -42,10 +42,16 @@ internal data class BackupRestoreOutcome(
       else -> null
     }
 
-    /** Filter before cap (formal #86): a valid code behind foreign entries is never lost. */
+    /**
+     * Filter and distinct before cap (formal #86, audit #226): a valid code behind non-string or
+     * repeated foreign entries is never lost. Bound: 16 distinct foreign strings still fill the cap
+     * and bury a later specific code; those foreign codes degrade to UNKNOWN_CODE downstream, so the
+     * receipt still reads WARNING, just without naming the buried code.
+     */
     private fun strings(array: JSONArray?): List<String> = array?.let { entries ->
       (0 until entries.length()).asSequence()
         .mapNotNull { entries.opt(it) as? String }
+        .distinct()
         .take(MAX_NOTES)
         .toList()
     }.orEmpty()

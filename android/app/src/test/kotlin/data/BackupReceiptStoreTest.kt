@@ -280,4 +280,32 @@ class BackupReceiptStoreTest {
     assertEquals(listOf("/home/.oopbot/auth.json"), retained.retainedPaths)
     assertEquals(setOf(BackupReceiptField.RETAINED_PATHS), retained.degradedFields)
   }
+
+  @Test
+  fun storeCodesFilterBeforeCapAndSkipOverflowDegrades() {
+    // KAMBUHAN-kelas permukaan store (audit #226): same buried-code/overflow cells as the wire.
+    val codes = (0 until 16).joinToString(",") { it.toString() }
+    val repeated = (0 until 16).joinToString(",") { "\"future_code\"" }
+    fun read(json: String) = BackupReceiptStore(
+      InMemorySharedPreferences(mapOf(BackupReceiptKind.CREATE.key to json)),
+    ).read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
+    val buried = read(
+      "{\"v\":1,\"state\":\"terminal\",\"seq\":1,\"status\":\"WARNING\"," +
+        "\"codes\":[$codes,\"best_effort_failed\"],\"skipCount\":3000000000,\"finishedAt\":1}",
+    )
+    assertEquals(listOf(BackupReceiptCode.BEST_EFFORT_FAILED), buried.codes)
+    assertEquals(null, buried.skipCount)
+    assertEquals(
+      setOf(BackupReceiptField.CODES, BackupReceiptField.SKIP_COUNT),
+      buried.degradedFields,
+    )
+    val distinct = read(
+      "{\"v\":1,\"state\":\"terminal\",\"seq\":1,\"status\":\"WARNING\"," +
+        "\"codes\":[$repeated,\"best_effort_failed\"],\"finishedAt\":1}",
+    )
+    assertEquals(
+      listOf(BackupReceiptCode.UNKNOWN_CODE, BackupReceiptCode.BEST_EFFORT_FAILED),
+      distinct.codes,
+    )
+  }
 }

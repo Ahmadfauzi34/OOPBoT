@@ -234,7 +234,9 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
 
   private fun skipCountField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): Int? {
     val value = json.opt("skipCount")
-    val count = (value as? Number)?.takeIf { it.isIntegral() }?.toInt()?.coerceAtLeast(0)
+    // KAMBUHAN-kelas permukaan store (audit #226): overflow degrades by name, never wraps to 0.
+    val count = (value as? Number)?.takeIf { it.isIntegral() }?.toLong()
+      ?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
     if (count == null && json.has("skipCount") && !json.isNull("skipCount")) {
       degraded += BackupReceiptField.SKIP_COUNT
     }
@@ -301,14 +303,28 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     return value == true
   }
 
-  /** Absent or wrong-typed codes degrade by name, distinct from a legitimately empty list; capped like paths. */
+  /**
+   * Absent or wrong-typed codes degrade by name, distinct from a legitimately empty list.
+   * KAMBUHAN-kelas permukaan store (audit #226): filter and distinct before cap like the wire, so
+   * non-string or repeated foreign entries cannot bury a later valid code; a non-string entry
+   * degrades CODES by name instead of minting UNKNOWN_CODE rows. Bound: 16 distinct foreign
+   * strings still fill the cap (each UNKNOWN_CODE, receipt stays prominent).
+   */
   private fun codesField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): List<BackupReceiptCode> {
     val array = json.opt("codes") as? JSONArray
     if (array == null) degraded += BackupReceiptField.CODES
     return array?.let { codes ->
-      (0 until minOf(codes.length(), MAX_CODES)).map { index ->
-        (codes.opt(index) as? String)?.let { BackupReceiptCode.fromWire(it) } ?: BackupReceiptCode.UNKNOWN_CODE
-      }
+      (0 until codes.length()).asSequence()
+        .map { index ->
+          val entry = codes.opt(index)
+          if (entry !is String) degraded += BackupReceiptField.CODES
+          entry as? String
+        }
+        .filterNotNull()
+        .distinct()
+        .take(MAX_CODES)
+        .map { BackupReceiptCode.fromWire(it) }
+        .toList()
     }.orEmpty()
   }
 
