@@ -73,16 +73,22 @@ internal data class BackupRestoreOutcome(
         (0 until entries.length()).mapNotNull { entries.opt(it) as? String }.distinct()
       }.orEmpty()
       val (known, foreign) = all.partition { it in KNOWN_CODES }
-      return (known + foreign).take(MAX_NOTES)
+      val kept = (known + foreign).take(MAX_NOTES)
+      // Foreign tail past the cap is named, never a silent drop.
+      return if (kept.size < all.size && "codes_truncated" !in kept) {
+        kept.take(MAX_NOTES - 1) + "codes_truncated"
+      } else {
+        kept
+      }
     }
 
     private const val MAX_NOTES = 16
 
-    // Wire vocabulary; mirrors data BackupReceiptCode, pinned equal by the receipt grid test.
-    private val KNOWN_CODES = setOf(
+    // Wire vocabulary; mirrors data BackupReceiptCode, pinned equal both ways by grid tests.
+    internal val KNOWN_CODES = setOf(
       "credentials_skipped", "best_effort_failed", "staging_retained", "rollback_incomplete",
       "engine_version_skew", "engine_version_unknown", "refresh_failed", "bound_unreadable",
-      "retained_truncated",
+      "retained_truncated", "codes_truncated",
     )
   }
 }

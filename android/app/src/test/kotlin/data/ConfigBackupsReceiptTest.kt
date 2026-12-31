@@ -574,6 +574,49 @@ class ConfigBackupsReceiptTest {
   }
 
   @Test
+  fun injectedBoundMarkerWithoutCodeDrops() {
+    val recorder = BackupReceiptRecorder(BackupReceiptStore(InMemorySharedPreferences())) { 1_000L }
+    recorder.writeTerminal(
+      BackupReceiptKind.CREATE,
+      BackupReceiptTerminal(
+        status = BackupReceiptStatus.WARNING,
+        codes = emptyList(),
+        boundState = BackupBoundState.UNREADABLE,
+        skipCount = null,
+        retainedPaths = emptyList(),
+        backupName = "backup-1.tar.gz",
+        engineVersion = "0.5.49",
+        apkVersion = null,
+        finishedAt = 1_000L,
+        degradedFields = setOf(BackupReceiptField.BOUND_STATE),
+      ),
+    )
+    val snapshot = recorder.receipts.value.create as BackupReceiptSlot.Terminal
+    assertTrue(snapshot.degradedFields.isEmpty())
+  }
+
+  @Test
+  fun foreignWireTailIsNamedCodesTruncated() {
+    val vocabulary = setOf(
+      "credentials_skipped", "best_effort_failed", "staging_retained", "rollback_incomplete",
+      "engine_version_skew", "engine_version_unknown", "refresh_failed", "bound_unreadable",
+      "retained_truncated", "codes_truncated",
+    )
+    // Two-way pin: enum and host vocabulary each equal the literal list.
+    assertEquals(vocabulary, (BackupReceiptCode.entries - BackupReceiptCode.UNKNOWN_CODE).map { it.wire }.toSet())
+    assertEquals(vocabulary, BackupRestoreOutcome.KNOWN_CODES)
+    val tail = BackupRestoreOutcome.from(
+      JSONObject().put("receiptCodes", JSONArray().apply { repeat(17) { put("future_code_$it") } }),
+    )
+    assertEquals(16, tail.receiptCodes.size)
+    assertEquals("codes_truncated", tail.receiptCodes.last())
+    val exact = BackupRestoreOutcome.from(
+      JSONObject().put("receiptCodes", JSONArray().apply { repeat(16) { put("future_code_$it") } }),
+    )
+    assertTrue("codes_truncated" !in exact.receiptCodes)
+  }
+
+  @Test
   fun everyKnownCodeWinsWireCapOverForeignStrings() {
     // Audit #239 L2: host KNOWN_CODES stays equal to the data enum vocabulary.
     for (code in BackupReceiptCode.entries - BackupReceiptCode.UNKNOWN_CODE) {

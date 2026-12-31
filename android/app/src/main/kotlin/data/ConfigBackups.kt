@@ -81,10 +81,15 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
    * refused the marker: the caller must not run the operation, or a process death mid-operation
    * would revive the old receipt as the last one.
    */
+  @Suppress("TooGenericExceptionCaught") // A throwing store write is named, never silent.
   fun markRunning(kind: BackupReceiptKind, backupName: String?): Boolean {
     val startedAt = now()
     val name = validBackupName(backupName)
-    val write = store?.markRunning(kind, startedAt, name)
+    val write = try {
+      store?.markRunning(kind, startedAt, name)
+    } catch (_: Throwable) {
+      BackupReceiptWrite.Failed
+    }
     if (write == BackupReceiptWrite.Failed) {
       // The old slot stays as it was; only the failure is named. The caller aborts, so no
       // running marker may claim an operation that never started.
@@ -107,11 +112,16 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
    * terminal in the session snapshot with [BackupReceipts.writeFailed] named; the operation's
    * own outcome is the caller's and does not change.
    */
+  @Suppress("TooGenericExceptionCaught") // A throwing store write is named, never silent.
   fun writeTerminal(kind: BackupReceiptKind, receipt: BackupReceiptTerminal) {
     // Cleaned at this boundary whatever the builder gave (formal #77): the snapshot matches
     // what the store writes and reads back, foreign name/version records as not recorded.
     val clean = cleanBackupReceiptTerminal(receipt)
-    val write = store?.writeTerminal(kind, clean)
+    val write = try {
+      store?.writeTerminal(kind, clean)
+    } catch (_: Throwable) {
+      BackupReceiptWrite.Failed
+    }
     val seq = (write as? BackupReceiptWrite.Written)?.seq ?: nextSessionSeq(kind)
     receiptsState.update {
       it.withSlot(
@@ -143,12 +153,12 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
   fun ack(kind: BackupReceiptKind) {
     val current = receiptsState.value.slot(kind)
     if (current !is BackupReceiptSlot.Terminal) {
-      if (store?.ack(kind) == BackupReceiptWrite.Failed) {
+      if (ackWrite(kind) == BackupReceiptWrite.Failed) {
         receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
       }
       return
     }
-    if (store?.ack(kind) == BackupReceiptWrite.Failed) {
+    if (ackWrite(kind) == BackupReceiptWrite.Failed) {
       receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
       return
     }
@@ -161,6 +171,14 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
       }
     }
   }
+
+  @Suppress("TooGenericExceptionCaught") // A throwing store write is named, never silent.
+  private fun ackWrite(kind: BackupReceiptKind): BackupReceiptWrite? =
+    try {
+      store?.ack(kind)
+    } catch (_: Throwable) {
+      BackupReceiptWrite.Failed
+    }
 
   /** Session-local sequence when no store assigns one; a wired store's sequence wins when written. */
   private fun nextSessionSeq(kind: BackupReceiptKind): Long = when (val slot = receiptsState.value.slot(kind)) {
@@ -201,6 +219,9 @@ internal class ConfigBackups(
   receiptStore: BackupReceiptStore? = null,
 ) {
   private val recorder = BackupReceiptRecorder(receiptStore, System::currentTimeMillis)
+
+  // Terminal built before a refresh cancellation rethrows; run() records it instead of uncoded.
+  private var cancelledTerminal: BackupReceiptTerminal? = null
   private val taskState = MutableStateFlow<BackupTask?>(null)
   private val outcomeState = MutableStateFlow<BackupOutcome?>(null)
 
@@ -240,16 +261,25 @@ internal class ConfigBackups(
         withContext(NonCancellable) { registry.restartShown() }
       }
     }
-    // Code every refresh producer; messages join, none replaces another.
+    // Code every refresh producer; messages join, none replaces another. Cancellation keeps
+    // the collected failures in the terminal instead of dropping them.
     val failures = mutableListOf<String>()
-    swallowedRefreshFailure(accounts.refresh())?.let { failures += it }
     try {
-      sessions.listNow()
-    } catch (failure: Exception) {
-      if (failure is CancellationException) throw failure
-      failures += refreshFailureText(failure)
+      swallowedRefreshFailure(accounts.refresh())?.let { failures += it }
+      try {
+        sessions.listNow()
+      } catch (failure: Exception) {
+        if (failure is CancellationException) throw failure
+        failures += refreshFailureText(failure)
+      }
+    } catch (cancelled: CancellationException) {
+      failures += (cancelled as? RefreshCancelledException)?.collected ?: "refresh failed"
+      val refreshFailure = failures.distinct().joinToString("; ")
+      cancelledTerminal =
+        restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, refreshFailure).second
+      throw cancelled
     }
-    val refreshFailure = failures.joinToString("; ").ifEmpty { null }
+    val refreshFailure = failures.distinct().joinToString("; ").ifEmpty { null }
     restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, refreshFailure)
   }
 
@@ -276,8 +306,8 @@ internal class ConfigBackups(
     scope.launch {
       outcomeState.value = try {
         if (!withContext(Dispatchers.IO) { recorder.markRunning(kind, backupName) }) {
-          // No running marker could be made durable: starting would let a process death
-          // mid-operation revive the previous receipt as the last one. Named in receipts.
+          // No durable running marker: run nothing, but record the refused start as ERROR.
+          recordFailure(kind, backupName, null)
           BackupOutcome.Failed(null)
         } else {
           val (outcome, terminal) = work()
@@ -293,6 +323,9 @@ internal class ConfigBackups(
       } catch (failure: Exception) {
         recordFailure(kind, backupName, null)
         BackupOutcome.Failed(failure.message)
+      } catch (failure: Throwable) {
+        recordFailure(kind, backupName, null)
+        throw failure
       } finally {
         taskState.value = null
       }
@@ -300,9 +333,14 @@ internal class ConfigBackups(
   }
 
   private suspend fun recordFailure(kind: BackupReceiptKind, backupName: String?, rejected: HostRejected?) {
+    val pending = cancelledTerminal
+    cancelledTerminal = null
     // Terminal must land even when the caller was cancelled.
     withContext(NonCancellable + Dispatchers.IO) {
-      recorder.writeTerminal(kind, failureTerminal(backupName, System.currentTimeMillis(), rejected))
+      recorder.writeTerminal(
+        kind,
+        pending ?: failureTerminal(backupName, System.currentTimeMillis(), rejected),
+      )
     }
   }
 }
