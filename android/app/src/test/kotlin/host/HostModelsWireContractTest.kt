@@ -63,6 +63,9 @@ class HostModelsWireContractTest {
     assertTrue(validBackup.createdAt > 0L)
     assertEquals("0.5.5", validBackup.oopbotVersion)
     assertNull(validBackup.error)
+    // No bound field: an older engine that cannot state it, not a legacy manifest and never known.
+    assertEquals(BackupCredentialsBoundState.ABSENT_LEGACY, validBackup.credentialsBoundState)
+    assertFalse(validBackup.credentialsBoundDegraded)
 
     val corruptBackup = BackupInfo.from(
       JSONObject()
@@ -88,6 +91,35 @@ class HostModelsWireContractTest {
     assertEquals("call_1", subagent.toolCallId)
     assertEquals("research", subagent.agent)
     assertEquals(4, subagent.messageCount)
+  }
+
+  @Test
+  fun backupBoundStateGridDegradesForeignValuesByName() {
+    fun backup(bound: Any?): BackupInfo {
+      val json = JSONObject()
+        .put("name", "backup.tar.gz")
+        .put("size", 7)
+        .put("createdAt", "2026-12-31T10:00:00Z")
+      if (bound != ABSENT) json.put("credentialsBoundState", bound)
+      return BackupInfo.from(json)
+    }
+
+    assertEquals(BackupCredentialsBoundState.KNOWN, backup("known").credentialsBoundState)
+    assertEquals(BackupCredentialsBoundState.UNKNOWN_LEGACY, backup("unknown_legacy").credentialsBoundState)
+    val unreadable = backup("unreadable")
+    assertEquals(BackupCredentialsBoundState.UNREADABLE, unreadable.credentialsBoundState)
+    assertFalse(unreadable.credentialsBoundDegraded)
+    assertEquals(BackupCredentialsBoundState.ABSENT_LEGACY, backup(ABSENT).credentialsBoundState)
+
+    // Foreign, empty, mis-cased, null, and wrong-typed values degrade by name; other fields survive.
+    for (foreign in listOf<Any>("future", "", "KNOWN", JSONObject.NULL, 42, JSONObject().put("x", "known"))) {
+      val degraded = backup(foreign)
+      assertEquals("bound=$foreign", BackupCredentialsBoundState.UNREADABLE, degraded.credentialsBoundState)
+      assertTrue("bound=$foreign", degraded.credentialsBoundDegraded)
+      assertEquals("backup.tar.gz", degraded.name)
+      assertEquals(7L, degraded.size)
+      assertTrue(degraded.createdAt > 0L)
+    }
   }
 
   @Test
@@ -235,5 +267,6 @@ class HostModelsWireContractTest {
 
   private companion object {
     const val TIMEOUT = 5_000L
+    val ABSENT = Any()
   }
 }
