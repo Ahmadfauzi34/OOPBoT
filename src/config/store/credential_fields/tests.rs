@@ -155,3 +155,100 @@ fn credential_field_pattern_formal69_grid() {
     strip_credential_fields(&mut v);
     assert_eq!(v, serde_json::json!({"keyId": "k1", "note": "z"}));
 }
+
+#[test]
+fn credential_field_pattern_formal78_grid() {
+    // Sisa kandidat formal #78: semua kredensial.
+    for name in [
+        "recoveryPhrase",
+        "gpgKey",
+        "pgpKey",
+        "keystore",
+        "keyPair",
+        "activationKey",
+        "productKey",
+        "serialKey",
+        "databaseUrl",
+        "dsn",
+        "pem",
+        "otpCode",
+        "mfaCode",
+        "verificationCode",
+        "securityCode",
+        "backupCode",
+        "magicLink",
+        "inviteCode",
+        "twoFactorCode",
+        "authCode",
+        "loginCode",
+        "resetCode",
+        "certFile",
+        "seedFile",
+        "mnemonicFile",
+        "pemFile",
+        // Varian sufiks/jamak/majemuk.
+        "walletRecoveryPhrase",
+        "userGpgKey",
+        "myKeystore",
+        "privateKeyPair",
+        "appActivationKey",
+        "prodDatabaseUrl",
+        "dbDsn",
+        "certPem",
+        "keyPem",
+        "otpCodes",
+        "backupCodes",
+        "tlsCertFile",
+    ] {
+        assert!(is_credential_field(name), "{name} harus kredensial");
+    }
+    // Metadata/penunjuk + keputusan nonce/salt/csrf aman.
+    for name in [
+        "recoveryPhraseHint",
+        "gpgKeyId",
+        "pgpPublicKey",
+        "keystoreType",
+        "publicKeyPair",
+        "keyPairId",
+        "activationKeyId",
+        "productId",
+        "serialNumber",
+        "databaseHost",
+        "dsnName",
+        "pemName",
+        "otpCodeCount",
+        "verificationCodeExpiry",
+        "magicLinkExpiry",
+        "inviteCodeCount",
+        "certFileName",
+        "seedFileName",
+        "walletAddress",
+        "nonce",
+        "salt",
+        "csrf",
+        "xsrf",
+        "encryptionSalt",
+        "passwordSalt",
+        "keyId",
+        "concert",
+        "caCertificate",
+        "statusCode",
+        "countryCode",
+        "primaryKey",
+        "monkey",
+        "publicKey",
+        "baseUrl",
+    ] {
+        assert!(!is_credential_field(name), "{name} harus aman");
+    }
+    // Varian token dari yang diputuskan aman tetap tertangkap.
+    assert!(is_credential_field("csrfToken"));
+    let mut v = serde_json::json!({
+        "databaseUrl": "x",
+        "otpCode": "y",
+        "nonce": "n1",
+        "note": "z"
+    });
+    strip_credential_fields(&mut v);
+    assert_eq!(v, serde_json::json!({"nonce": "n1", "note": "z"}));
+}
