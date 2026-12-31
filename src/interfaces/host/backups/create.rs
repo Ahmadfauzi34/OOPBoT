@@ -214,6 +214,8 @@ pub(in crate::interfaces::host) fn handle_backup_create(
             "corruptConfigExcluded": corrupt_config_excluded,
             "nonJsonConfigExcluded": non_json_config_excluded,
             "skippedLinks": copy_state.skipped_links,
+            "skippedCredentialsCount": copy_state.skipped_credentials.len(),
+            "skippedCredentialPatternFiles": copy_state.skipped_credentials,
             "skippedCredentials": copy_state.skipped_credentials
         }
     })

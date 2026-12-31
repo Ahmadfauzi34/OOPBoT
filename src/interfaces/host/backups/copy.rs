@@ -1,11 +1,8 @@
-//! Seam stamp/copy Fase C: stempel nama arsip dan salin
-//! pohon config ke staging backup, dipindah verbatim dari
-//! backups.rs (nol perilaku). Langkah kedua create;
-//! create.rs tidak ditambahi copy agar tidak melewati 350.
+//! Archive stamp and config tree copy.
 
 use super::staging::set_mode;
 use super::{
-    is_credential_file_name, BACKUP_CREDENTIAL_EXCLUDED, BACKUP_EXCLUDED, BACKUP_SYSTEM_EXCLUDED,
+    is_credential_path, BACKUP_CREDENTIAL_EXCLUDED, BACKUP_EXCLUDED, BACKUP_SYSTEM_EXCLUDED,
 };
 use crate::common::time::{civil_from_days, epoch_ms};
 use std::path::Path;
@@ -59,11 +56,8 @@ pub(in crate::interfaces::host) fn copy_config_tree(
         {
             continue;
         }
-        // Kredensial dan karantina dikecualikan di kedalaman
-        // berapa pun: conflicts/ akar maupun bersarang berisi
-        // config korup yang mungkin memuat kunci plaintext.
         let child_rel = rel_dir.join(&name);
-        if is_credential_file_name(&name) || name == "conflicts" {
+        if is_credential_path(&child_rel, &entry.file_name()) || name == "conflicts" {
             state.skipped_credentials.push(child_rel.to_string_lossy().to_string());
             continue;
         }
