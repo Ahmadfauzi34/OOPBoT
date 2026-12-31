@@ -26,6 +26,7 @@ import app.oopbot.core.model.SavedTab
 import app.oopbot.core.model.ScheduleProposalApprover
 import app.oopbot.core.model.ScheduledJob
 import app.oopbot.data.AccountRepository
+import app.oopbot.data.BackupReceiptStore
 import app.oopbot.data.ConfigBackups
 import app.oopbot.data.EngineExtensionUpdate
 import app.oopbot.data.ExplorerCache
@@ -173,7 +174,15 @@ internal class AppGraph(
       )
     }
   val accountRepository = AccountRepository(hostClient, registry, keepAlive)
-  val configBackups = ConfigBackups(hostClient, registry, keepAlive, accountRepository, sessionRepository, scope)
+  val configBackups = ConfigBackups(
+    hostClient,
+    registry,
+    keepAlive,
+    accountRepository,
+    sessionRepository,
+    scope,
+    receiptStore = backupReceiptStore(application),
+  )
   val piExtensionUpdate = EngineExtensionUpdate(hostClient, registry, keepAlive, sessionRepository, scope)
   val modelDefaults = ModelDefaults(hostClient)
   val panes = Panes(registry, sessionArchive::isArchived)
@@ -453,5 +462,13 @@ internal fun evaluateScheduledSessionUsable(
   jobUpdatedAt > lastSyncedAt -> true
   else -> inSessionIndex || inRegistry
 }
+
+/**
+ * The durable backup receipt store (D2) over the same `oopbot` preferences file [Preferences] uses; its file-name
+ * constant is private, so the name is repeated here and pinned by test. A future rename of the Preferences file
+ * would leave receipts in the old `oopbot` file, still working on their own, not lost.
+ */
+internal fun backupReceiptStore(context: Context): BackupReceiptStore =
+  BackupReceiptStore(context.getSharedPreferences("oopbot", Context.MODE_PRIVATE))
 
 internal val Context.appGraph: AppGraph get() = AppGraph.of(this)

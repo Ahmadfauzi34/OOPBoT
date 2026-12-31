@@ -1,0 +1,202 @@
+package app.oopbot.ui.settings
+
+import android.content.Context
+import android.text.format.DateUtils
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import app.oopbot.R
+import app.oopbot.data.BackupBoundState
+import app.oopbot.data.BackupReceiptCode
+import app.oopbot.data.BackupReceiptKind
+import app.oopbot.data.BackupReceiptSlot
+import app.oopbot.data.BackupReceiptStatus
+import app.oopbot.data.BackupReceipts
+import app.oopbot.ui.theme.oopbotColors
+
+/** Render state of one receipt row (D2): absent hides, running/unreadable name themselves, terminal shows its status. */
+internal enum class BackupReceiptRowState { HIDDEN, RUNNING, UNREADABLE, ABSENT_NOT_SAVED, OK, WARNING, ERROR, UNKNOWN }
+
+/**
+ * How one receipt slot renders: a stamped historical record, never a claim about now. Warning/error/unknown or
+ * degraded receipts stay [prominent] with ack offered until acked or replaced; a name missing from the live list
+ * is [nameGone] only when that list actually loaded, so an unloaded list never claims a backup is gone.
+ */
+internal data class BackupReceiptRow(
+  val state: BackupReceiptRowState,
+  val prominent: Boolean,
+  val ackOffered: Boolean,
+  val nameGone: Boolean,
+  val writeFailed: Boolean,
+) {
+  companion object {
+    fun of(slot: BackupReceiptSlot, writeFailed: Boolean, listedNames: Set<String>?): BackupReceiptRow {
+      val name = when (slot) {
+        is BackupReceiptSlot.Running -> slot.backupName
+        is BackupReceiptSlot.Terminal -> slot.backupName
+        else -> null
+      }
+      val nameGone = name != null && listedNames != null && name !in listedNames
+      return when (slot) {
+        BackupReceiptSlot.Absent -> BackupReceiptRow(
+          state = if (writeFailed) BackupReceiptRowState.ABSENT_NOT_SAVED else BackupReceiptRowState.HIDDEN,
+          prominent = writeFailed,
+          ackOffered = false,
+          nameGone = false,
+          writeFailed = writeFailed,
+        )
+
+        BackupReceiptSlot.Unreadable -> BackupReceiptRow(
+          state = BackupReceiptRowState.UNREADABLE,
+          prominent = true,
+          ackOffered = false,
+          nameGone = false,
+          writeFailed = writeFailed,
+        )
+
+        is BackupReceiptSlot.Running -> BackupReceiptRow(
+          state = BackupReceiptRowState.RUNNING,
+          prominent = true,
+          ackOffered = false,
+          nameGone = nameGone,
+          writeFailed = writeFailed,
+        )
+
+        is BackupReceiptSlot.Terminal -> BackupReceiptRow(
+          state = when (slot.status) {
+            BackupReceiptStatus.OK -> BackupReceiptRowState.OK
+            BackupReceiptStatus.WARNING -> BackupReceiptRowState.WARNING
+            BackupReceiptStatus.ERROR -> BackupReceiptRowState.ERROR
+            BackupReceiptStatus.UNKNOWN -> BackupReceiptRowState.UNKNOWN
+          },
+          prominent = slot.prominent || writeFailed,
+          ackOffered = slot.prominent,
+          nameGone = nameGone,
+          writeFailed = writeFailed,
+        )
+      }
+    }
+  }
+}
+
+/** Note-code copy (D1/D2): fixed UI text from the code, a foreign code renders as unrecognized, never verbatim. */
+internal enum class BackupReceiptCodeCaption(@StringRes val textRes: Int) {
+  CREDENTIALS_SKIPPED(R.string.backups_receipt_code_credentials_skipped),
+  BEST_EFFORT_FAILED(R.string.backups_receipt_code_best_effort_failed),
+  STAGING_RETAINED(R.string.backups_receipt_code_staging_retained),
+  ROLLBACK_INCOMPLETE(R.string.backups_receipt_code_rollback_incomplete),
+  ENGINE_VERSION_SKEW(R.string.backups_receipt_code_engine_version_skew),
+  ENGINE_VERSION_UNKNOWN(R.string.backups_receipt_code_engine_version_unknown),
+  UNKNOWN_CODE(R.string.backups_receipt_code_unknown),
+  ;
+
+  companion object {
+    fun of(code: BackupReceiptCode): BackupReceiptCodeCaption = when (code) {
+      BackupReceiptCode.CREDENTIALS_SKIPPED -> CREDENTIALS_SKIPPED
+      BackupReceiptCode.BEST_EFFORT_FAILED -> BEST_EFFORT_FAILED
+      BackupReceiptCode.STAGING_RETAINED -> STAGING_RETAINED
+      BackupReceiptCode.ROLLBACK_INCOMPLETE -> ROLLBACK_INCOMPLETE
+      BackupReceiptCode.ENGINE_VERSION_SKEW -> ENGINE_VERSION_SKEW
+      BackupReceiptCode.ENGINE_VERSION_UNKNOWN -> ENGINE_VERSION_UNKNOWN
+      BackupReceiptCode.UNKNOWN_CODE -> UNKNOWN_CODE
+    }
+  }
+}
+
+/**
+ * The last create/restore receipts (D2), stamped history under the outcome area. [listedNames] is the live backup
+ * list's names, or null while it has not loaded; the live list wins for what exists now.
+ */
+@Composable
+internal fun BackupReceiptSection(
+  receipts: BackupReceipts,
+  listedNames: Set<String>?,
+  onAck: (BackupReceiptKind) -> Unit,
+) {
+  val rows = BackupReceiptKind.entries.map { kind ->
+    kind to BackupReceiptRow.of(receipts.slot(kind), kind in receipts.writeFailed, listedNames)
+  }.filter { (_, row) -> row.state != BackupReceiptRowState.HIDDEN }
+  if (rows.isEmpty()) return
+  SettingsSection(title = stringResource(R.string.backups_receipts)) {
+    rows.forEachIndexed { index, (kind, row) ->
+      if (index > 0) SettingsDivider()
+      ReceiptRow(kind, receipts.slot(kind), row, onAck = { onAck(kind) })
+    }
+  }
+}
+
+@Composable
+private fun ReceiptRow(kind: BackupReceiptKind, slot: BackupReceiptSlot, row: BackupReceiptRow, onAck: () -> Unit) {
+  val colors = oopbotColors
+  val titleColor: Color = when {
+    !row.prominent -> colors.foreground
+    row.state == BackupReceiptRowState.ERROR || row.state == BackupReceiptRowState.UNREADABLE -> colors.destructive
+    else -> colors.dotWarning
+  }
+  SettingsRow(
+    title = stringResource(
+      if (kind == BackupReceiptKind.CREATE) R.string.backups_receipt_create else R.string.backups_receipt_restore,
+    ),
+    subtitle = receiptSubtitle(slot, row),
+    titleColor = titleColor,
+    onClick = if (row.ackOffered) onAck else null,
+  ) {
+    if (row.ackOffered) SettingsValue(stringResource(R.string.backups_receipt_ack))
+  }
+}
+
+@Composable
+private fun receiptSubtitle(slot: BackupReceiptSlot, row: BackupReceiptRow): String {
+  val context = LocalContext.current
+  val lines = mutableListOf<String>()
+  when (slot) {
+    BackupReceiptSlot.Absent -> Unit
+
+    BackupReceiptSlot.Unreadable -> lines += stringResource(R.string.backups_receipt_unreadable)
+
+    is BackupReceiptSlot.Running -> {
+      lines += stringResource(R.string.backups_receipt_running, receiptTime(context, slot.startedAt))
+      slot.backupName?.let { lines += receiptName(it, row.nameGone) }
+    }
+
+    is BackupReceiptSlot.Terminal -> {
+      lines += stringResource(
+        when (slot.status) {
+          BackupReceiptStatus.OK -> R.string.backups_receipt_ok
+          BackupReceiptStatus.WARNING -> R.string.backups_receipt_warning
+          BackupReceiptStatus.ERROR -> R.string.backups_receipt_error
+          BackupReceiptStatus.UNKNOWN -> R.string.backups_receipt_unknown
+        },
+        receiptTime(context, slot.finishedAt),
+      )
+      slot.backupName?.let { lines += receiptName(it, row.nameGone) }
+      slot.boundState?.let { lines += stringResource(boundTextRes(it)) }
+      slot.codes.forEach { lines += stringResource(BackupReceiptCodeCaption.of(it).textRes) }
+      slot.skipCount?.let { lines += stringResource(R.string.backups_receipt_skipped, it) }
+      slot.engineVersion?.let { lines += stringResource(R.string.settings_oopbot_version, it) }
+      if (slot.degradedFields.isNotEmpty()) lines += stringResource(R.string.backups_receipt_degraded)
+    }
+  }
+  if (row.writeFailed) lines += stringResource(R.string.backups_receipt_not_saved)
+  return lines.joinToString("\n")
+}
+
+@Composable
+private fun receiptName(name: String, gone: Boolean): String =
+  if (gone) stringResource(R.string.backups_receipt_name_gone, name) else name
+
+@StringRes
+private fun boundTextRes(bound: BackupBoundState): Int = when (bound) {
+  BackupBoundState.KNOWN -> R.string.backups_bound_known
+  BackupBoundState.UNKNOWN_LEGACY -> R.string.backups_bound_unknown_legacy
+  BackupBoundState.UNREADABLE -> R.string.backups_bound_unreadable
+}
+
+private fun receiptTime(context: Context, millis: Long): String = DateUtils.formatDateTime(
+  context,
+  millis,
+  DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_YEAR or
+    DateUtils.FORMAT_ABBREV_MONTH,
+)
