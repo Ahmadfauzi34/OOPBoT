@@ -20,7 +20,7 @@ pub(super) use policy::{
     validate_backup_path, BACKUP_CREDENTIAL_EXCLUDED, BACKUP_EXCLUDED, BACKUP_FORMAT,
     BACKUP_SYSTEM_EXCLUDED, BACKUP_VERSION,
 };
-use policy::is_credential_file_name;
+use policy::{is_credential_file_name, is_credential_path};
 pub(super) use create::handle_backup_create;
 use copy::{compact_iso_stamp, copy_config_tree, CopyState};
 

@@ -1,7 +1,4 @@
-//! Policy/path backup + info/list/delete (Fase C seam policy,
-//! verbatim dari backups.rs, nol perilaku). Konstanta exclude
-//! dan nama kredensial adalah policy backup-tanpa-kunci;
-//! handler list/delete permukaan host yang sama.
+//! Backup policy, info, list, and delete handlers.
 
 use super::{read_backup_manifest_from_tar, staging};
 use crate::common::time::{
@@ -61,6 +58,47 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
         }
     }
     false
+}
+
+// Path-aware rule; non-UTF8 names fail closed.
+pub(in crate::interfaces::host) fn is_credential_path(
+    rel: &Path,
+    name: &std::ffi::OsStr,
+) -> bool {
+    let Some(name) = name.to_str() else {
+        return true;
+    };
+    let normalized = name.trim_end_matches(['.', ' ']);
+    if is_credential_file_name(normalized) {
+        return true;
+    }
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| {
+            c.as_os_str()
+                .to_string_lossy()
+                .trim_end_matches(['.', ' '])
+                .to_ascii_lowercase()
+        })
+        .collect();
+    if parts
+        .iter()
+        .any(|p| [".ssh", ".aws", ".kube", ".gnupg"].contains(&p.as_str()))
+    {
+        return true;
+    }
+    let parent = parts.len().checked_sub(2).map(|i| parts[i].as_str());
+    let file = parts.last().map(String::as_str).unwrap_or("");
+    matches!(
+        (parent, file),
+        (Some(".docker"), "config.json")
+            | (Some(".aws"), "config")
+            | (Some(".kube"), "config")
+            | (Some("gh"), "hosts.yml")
+            | (Some(".m2"), "settings.xml")
+    ) || parts
+        .windows(2)
+        .any(|w| w[0] == ".config" && w[1] == "gcloud")
 }
 
 fn is_credential_direct(lower: &str) -> bool {

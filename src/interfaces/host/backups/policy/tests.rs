@@ -373,3 +373,46 @@ fn credential_file_name_batch2_grid() {
         assert!(!is_credential_file_name(name), "{name} must pass");
     }
 }
+
+#[test]
+fn credential_path_batch3_grid() {
+    use std::ffi::OsStr;
+    for rel in [
+        ".ssh/id_rsa.pub", ".aws/config", ".kube/config",
+        ".gnupg/pubring.kbx", "home/.ssh/known_hosts",
+        ".docker/config.json", "gh/hosts.yml",
+        ".m2/settings.xml", ".config/gcloud/credentials.db",
+        "workspace/auth.json ", "workspace/auth.json.",
+        "workspace/prod-token.json",
+    ] {
+        let name = Path::new(rel).file_name().unwrap();
+        assert!(is_credential_path(Path::new(rel), name), "{rel}");
+    }
+    for rel in [
+        "config.json", "config", "hosts.yml", "settings.xml",
+        "workspace/config.json", "notes.md", "package.json",
+    ] {
+        let name = Path::new(rel).file_name().unwrap();
+        assert!(!is_credential_path(Path::new(rel), name), "{rel}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let bad = OsStr::from_bytes(b"auth\xff.json");
+        assert!(is_credential_path(Path::new("workspace/x"), bad));
+    }
+}
+
+#[test]
+fn credential_path_batch3_alias_cells() {
+    for rel in [
+        ".docker./config.json", ".docker /config.json",
+        ".ssh./known_hosts", ".aws./config",
+        "gh./hosts.yml", ".m2./settings.xml",
+        ".config./gcloud./x.db", ".kube./config",
+        ".gnupg./pubring.kbx",
+    ] {
+        let name = Path::new(rel).file_name().unwrap();
+        assert!(is_credential_path(Path::new(rel), name), "{rel}");
+    }
+}
