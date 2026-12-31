@@ -226,3 +226,23 @@ fn credential_file_name_formal87_grid() {
         assert!(!is_credential_file_name(name), "{name} must pass");
     }
 }
+
+#[test]
+fn credential_file_name_formal89_grid() {
+    for name in [
+        "cloudbuild.yaml", "codebuild.yml", "buildspec.yml",
+        "azure-pipelines.yml", "bitbucket-pipelines.yml",
+        ".travis.yml", "appveyor.yml", "circle.yml",
+        "knexfile.js", "sequelize.json", ".sequelizerc",
+        "CLOUDBUILD.YAML", "app.yaml", "serverless.yml",
+    ] {
+        assert!(is_credential_file_name(name), "{name} must be credential");
+    }
+    for name in [
+        "prisma.schema", "drizzle.config.ts", "package.json",
+        "tsconfig.json", "vite.config.ts", "pubring.kbx",
+        "config.yml", "notes.md",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} must pass");
+    }
+}
