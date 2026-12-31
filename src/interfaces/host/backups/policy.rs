@@ -42,8 +42,7 @@ mod names;
 
 pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    // pubring.gpg publik: pengecualian eksplisit dari
-    // sufiks .gpg keluarga PGP di bawah.
+    // pubring.gpg is public: explicit exception.
     if lower == "pubring.gpg" {
         return false;
     }
@@ -51,19 +50,16 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
         || names::CREDENTIAL_FILE_NAMES.contains(&lower.as_str())
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
-        // Wadah kunci/arsip kredensial dan env bernama
-        // (prod.env); .env.example tetap tertangkap pola
-        // .env.* lama (templat terisi lazim bocor).
         || [
             ".p12", ".pfx", ".kdbx", ".keystore", ".jks", ".keytab", ".ppk", ".env", ".envrc",
-            ".asc", ".gpg", "-key.json", ".tfstate",
+            ".asc", ".gpg", "-key.json", ".tfstate", ".p8", ".pgp", ".ovpn", ".kdb",
+            ".pkcs12", ".keychain", ".keychain-db", ".psafe3", ".1pif", ".bks", ".pvk",
+            ".snk", ".pri", ".rdp", ".wallet", ".mnemonic", ".agilekeychain", ".opvault",
+            ".age",
         ]
         .iter()
         .any(|suffix| lower.ends_with(suffix))
-        // Varian lazim: .env.local/.env.production/.envrc,
-        // secret*.json, credentials.*/token.* bentuk apa pun,
-        // salinan editor/backup config (.bak/.old/.orig/~ bukan
-        // .json, tak ter-strip).
+        // Host private keys follow ssh_host_*_key.
         || lower.starts_with(".env.")
         || lower == ".envrc"
         || lower.starts_with("secret")
@@ -74,6 +70,7 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
         || lower.ends_with(".old")
         || lower.ends_with(".orig")
         || lower.ends_with('~')
+        || (lower.starts_with("ssh_host_") && lower.ends_with("_key"))
 }
 
 pub(in crate::interfaces::host) fn backups_dir(config_dir: &Path) -> PathBuf {
