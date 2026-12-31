@@ -34,8 +34,18 @@ internal enum class BackupReceiptCode(val wire: String) {
 
 /** A receipt field that was present but foreign or wrong-typed, degraded by name (D1/D2 per-field). */
 internal enum class BackupReceiptField {
-  STATE, STATUS, CODES, BOUND_STATE, SKIP_COUNT, FINISHED_AT, SEQ,
-  RETAINED_PATHS, BACKUP_NAME, ENGINE_VERSION, APK_VERSION, ACKED,
+  STATE,
+  STATUS,
+  CODES,
+  BOUND_STATE,
+  SKIP_COUNT,
+  FINISHED_AT,
+  SEQ,
+  RETAINED_PATHS,
+  BACKUP_NAME,
+  ENGINE_VERSION,
+  APK_VERSION,
+  ACKED,
 }
 
 /** What one receipt slot holds. Absent, unreadable, running-unknown, and terminal are distinct states. */
@@ -146,13 +156,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
 
   private fun ackTerminal(kind: BackupReceiptKind, seq: Long): BackupReceiptWrite {
     val raw = (rawString(kind) as? Raw.Text)?.value
-    val json = raw?.let {
-      try {
-        JSONObject(it).put("acked", true)
-      } catch (_: Exception) {
-        null
-      }
-    }
+    val json = raw?.let { jsonOrNull(it)?.put("acked", true) }
     return if (json == null) BackupReceiptWrite.Failed else write(kind, json, seq)
   }
 
@@ -172,12 +176,14 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
   }
 
   private fun parse(raw: String): BackupReceiptSlot {
-    val json = try {
-      JSONObject(raw)
-    } catch (_: Exception) {
-      null
-    }
+    val json = jsonOrNull(raw)
     return if (json == null || !isSchemaV1(json)) BackupReceiptSlot.Unreadable else slotOf(json)
+  }
+
+  private fun jsonOrNull(raw: String): JSONObject? = try {
+    JSONObject(raw)
+  } catch (_: Exception) {
+    null
   }
 
   /** Schema version is exactly integer 1; 1.9 or "1" is a foreign record, not v1. */
@@ -186,12 +192,11 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     return (version is Int || version is Long) && (version as Number).toLong() == SCHEMA_VERSION.toLong()
   }
 
-  private fun slotOf(json: JSONObject): BackupReceiptSlot =
-    if (json.opt("state") == STATE_RUNNING) {
-      BackupReceiptSlot.Running(seqOf(json), longField(json, "startedAt") ?: 0L, textField(json, "backupName"))
-    } else {
-      terminalOf(json)
-    }
+  private fun slotOf(json: JSONObject): BackupReceiptSlot = if (json.opt("state") == STATE_RUNNING) {
+    BackupReceiptSlot.Running(seqOf(json), longField(json, "startedAt") ?: 0L, textField(json, "backupName"))
+  } else {
+    terminalOf(json)
+  }
 
   private fun terminalOf(json: JSONObject): BackupReceiptSlot.Terminal {
     val degraded = mutableSetOf<BackupReceiptField>()
@@ -261,13 +266,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
 
   private fun nextSeq(kind: BackupReceiptKind): Long {
     val raw = (rawString(kind) as? Raw.Text)?.value
-    val recovered = raw?.let {
-      try {
-        seqOf(JSONObject(it))
-      } catch (_: Exception) {
-        0L
-      }
-    } ?: 0L
+    val recovered = raw?.let { jsonOrNull(it)?.let(::seqOf) } ?: 0L
     return recovered + 1
   }
 
@@ -310,7 +309,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       (0 until minOf(codes.length(), MAX_CODES)).map { index ->
         (codes.opt(index) as? String)?.let { BackupReceiptCode.fromWire(it) } ?: BackupReceiptCode.UNKNOWN_CODE
       }
-    } ?: emptyList()
+    }.orEmpty()
   }
 
   private fun pathsField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): List<String> {
@@ -324,7 +323,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
         if (entry !is String) degraded += BackupReceiptField.RETAINED_PATHS
         bounded(entry as? String)
       }
-    } ?: emptyList()
+    }.orEmpty()
     return paths.filterNotNull().take(MAX_RETAINED_PATHS)
   }
 

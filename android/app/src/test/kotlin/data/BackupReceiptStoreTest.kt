@@ -140,10 +140,9 @@ class BackupReceiptStoreTest {
     assertTrue(partial.prominent)
     assertEquals(BackupReceiptWrite.Written(8), store.markRunning(BackupReceiptKind.CREATE, 10L, null))
 
-    fun slot(json: String): BackupReceiptSlot.Terminal =
-      BackupReceiptStore(
-        InMemorySharedPreferences(mapOf(BackupReceiptKind.RESTORE.key to json)),
-      ).read(BackupReceiptKind.RESTORE) as BackupReceiptSlot.Terminal
+    fun slot(json: String): BackupReceiptSlot.Terminal = BackupReceiptStore(
+      InMemorySharedPreferences(mapOf(BackupReceiptKind.RESTORE.key to json)),
+    ).read(BackupReceiptKind.RESTORE) as BackupReceiptSlot.Terminal
 
     // codes absen / tipe-salah terbedakan dari codes kosong sah.
     val codesAbsent = slot("""{"v":1,"state":"terminal","seq":1,"status":"OK","finishedAt":1}""")
@@ -194,8 +193,7 @@ class BackupReceiptStoreTest {
 
     // L2: nilai prefs bukan String (semantik Android melempar ClassCastException).
     val throwing = object : android.content.SharedPreferences by InMemorySharedPreferences() {
-      override fun getString(key: String?, defValue: String?): String? =
-        throw ClassCastException("not a String")
+      override fun getString(key: String?, defValue: String?): String? = throw ClassCastException("not a String")
     }
     val corrupt = BackupReceiptStore(throwing)
     assertEquals(BackupReceiptSlot.Unreadable, corrupt.read(BackupReceiptKind.RESTORE))
