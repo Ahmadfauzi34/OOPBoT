@@ -110,6 +110,11 @@
     <string name="backups_receipt_warning">Finished %1$s · finished with warnings</string>
     <string name="backups_receipt_error">Finished %1$s · failed</string>
     <string name="backups_receipt_unknown">Finished %1$s · outcome unknown</string>
+    <string name="backups_receipt_running_unknown_time">Started at an unknown time · outcome unknown</string>
+    <string name="backups_receipt_ok_unknown_time">Finished at an unknown time · succeeded</string>
+    <string name="backups_receipt_warning_unknown_time">Finished at an unknown time · finished with warnings</string>
+    <string name="backups_receipt_error_unknown_time">Finished at an unknown time · failed</string>
+    <string name="backups_receipt_unknown_unknown_time">Finished at an unknown time · outcome unknown</string>
     <string name="backups_receipt_name_gone">%1$s · no longer in the list</string>
     <string name="backups_receipt_degraded">Some receipt fields unreadable</string>
     <string name="backups_receipt_not_saved">Not saved durably</string>

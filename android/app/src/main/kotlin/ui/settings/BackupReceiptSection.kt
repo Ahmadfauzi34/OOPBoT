@@ -10,6 +10,7 @@ import androidx.compose.ui.res.stringResource
 import app.oopbot.R
 import app.oopbot.data.BackupBoundState
 import app.oopbot.data.BackupReceiptCode
+import app.oopbot.data.BackupReceiptField
 import app.oopbot.data.BackupReceiptKind
 import app.oopbot.data.BackupReceiptSlot
 import app.oopbot.data.BackupReceiptStatus
@@ -157,20 +158,22 @@ private fun receiptSubtitle(slot: BackupReceiptSlot, row: BackupReceiptRow): Str
     BackupReceiptSlot.Unreadable -> lines += stringResource(R.string.backups_receipt_unreadable)
 
     is BackupReceiptSlot.Running -> {
-      lines += stringResource(R.string.backups_receipt_running, receiptTime(context, slot.startedAt))
+      lines += if (receiptStampKnown(slot.startedAt)) {
+        stringResource(R.string.backups_receipt_running, receiptTime(context, slot.startedAt))
+      } else {
+        stringResource(R.string.backups_receipt_running_unknown_time)
+      }
       slot.backupName?.let { lines += receiptName(it, row.nameGone) }
     }
 
     is BackupReceiptSlot.Terminal -> {
-      lines += stringResource(
-        when (slot.status) {
-          BackupReceiptStatus.OK -> R.string.backups_receipt_ok
-          BackupReceiptStatus.WARNING -> R.string.backups_receipt_warning
-          BackupReceiptStatus.ERROR -> R.string.backups_receipt_error
-          BackupReceiptStatus.UNKNOWN -> R.string.backups_receipt_unknown
-        },
-        receiptTime(context, slot.finishedAt),
-      )
+      val stampKnown = receiptStampKnown(slot.finishedAt) &&
+        BackupReceiptField.FINISHED_AT !in slot.degradedFields
+      lines += if (stampKnown) {
+        stringResource(terminalTextRes(slot.status), receiptTime(context, slot.finishedAt))
+      } else {
+        stringResource(terminalUnknownTimeTextRes(slot.status))
+      }
       slot.backupName?.let { lines += receiptName(it, row.nameGone) }
       slot.boundState?.let { lines += stringResource(boundTextRes(it)) }
       slot.codes.forEach { lines += stringResource(BackupReceiptCodeCaption.of(it).textRes) }
@@ -200,3 +203,22 @@ private fun receiptTime(context: Context, millis: Long): String = DateUtils.form
   DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_YEAR or
     DateUtils.FORMAT_ABBREV_MONTH,
 )
+
+/** A missing/degraded stamp is unknown time, never the epoch date (audit #218 L1). */
+internal fun receiptStampKnown(millis: Long): Boolean = millis > 0
+
+@StringRes
+private fun terminalTextRes(status: BackupReceiptStatus): Int = when (status) {
+  BackupReceiptStatus.OK -> R.string.backups_receipt_ok
+  BackupReceiptStatus.WARNING -> R.string.backups_receipt_warning
+  BackupReceiptStatus.ERROR -> R.string.backups_receipt_error
+  BackupReceiptStatus.UNKNOWN -> R.string.backups_receipt_unknown
+}
+
+@StringRes
+private fun terminalUnknownTimeTextRes(status: BackupReceiptStatus): Int = when (status) {
+  BackupReceiptStatus.OK -> R.string.backups_receipt_ok_unknown_time
+  BackupReceiptStatus.WARNING -> R.string.backups_receipt_warning_unknown_time
+  BackupReceiptStatus.ERROR -> R.string.backups_receipt_error_unknown_time
+  BackupReceiptStatus.UNKNOWN -> R.string.backups_receipt_unknown_unknown_time
+}

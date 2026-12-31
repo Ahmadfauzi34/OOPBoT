@@ -120,4 +120,12 @@ class BackupReceiptRowTest {
       BackupReceiptCodeCaption.of(BackupReceiptCode.fromWire("future_code")),
     )
   }
+
+  @Test
+  fun missingStampIsUnknownTimeNeverEpoch() {
+    // Audit #218 L1: absent/wrong-typed stamps parse to 0 and must not render as 1970.
+    assertFalse(receiptStampKnown(0L))
+    assertFalse(receiptStampKnown(-1L))
+    assertTrue(receiptStampKnown(1L))
+  }
 }
