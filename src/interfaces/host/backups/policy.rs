@@ -46,8 +46,26 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
     if lower == "pubring.gpg" {
         return false;
     }
-    BACKUP_CREDENTIAL_EXCLUDED.contains(&lower.as_str())
-        || names::CREDENTIAL_FILE_NAMES.contains(&lower.as_str())
+    if is_credential_direct(&lower) || has_credential_stem(&lower) {
+        return true;
+    }
+    // Bounded tail stripping; never unflags.
+    let mut stem = lower.as_str();
+    for _ in 0..3 {
+        let Some(stripped) = strip_known_tail(stem) else {
+            return false;
+        };
+        stem = stripped;
+        if is_credential_direct(stem) || has_credential_stem(stem) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_credential_direct(lower: &str) -> bool {
+    BACKUP_CREDENTIAL_EXCLUDED.contains(&lower)
+        || names::CREDENTIAL_FILE_NAMES.contains(&lower)
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
         || [
@@ -59,7 +77,6 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
         ]
         .iter()
         .any(|suffix| lower.ends_with(suffix))
-        // Host private keys follow ssh_host_*_key.
         || lower.starts_with(".env.")
         || lower == ".envrc"
         || lower.starts_with("secret")
@@ -71,6 +88,45 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
         || lower.ends_with(".orig")
         || lower.ends_with('~')
         || (lower.starts_with("ssh_host_") && lower.ends_with("_key"))
+}
+
+fn strip_known_tail(name: &str) -> Option<&str> {
+    [
+        ".tar.gz", ".template", ".example", ".swp", ".swo", ".tmp", ".save", ".copy",
+        ".tgz", ".zip", ".7z", ".rar", ".tar", ".1",
+    ]
+    .iter()
+    .find_map(|tail| name.strip_suffix(tail))
+    .filter(|stem| !stem.is_empty())
+}
+
+// Bounded credential stem, config/data extensions only.
+fn has_credential_stem(name: &str) -> bool {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, Some(ext)),
+        _ => (name, None),
+    };
+    if let Some(ext) = ext {
+        if !["json", "yaml", "yml", "toml", "ini", "txt", "env"].contains(&ext) {
+            return false;
+        }
+    }
+    [
+        "api-key", "private-key", "service-account", "client-secret", "access-token",
+        "apikey", "api_key", "password", "credentials", "token", "auth",
+    ]
+    .iter()
+    .any(|word| bounded_contains(stem, word))
+}
+
+fn bounded_contains(stem: &str, word: &str) -> bool {
+    stem.match_indices(word).any(|(at, _)| {
+        let before_ok = at == 0 || matches!(stem.as_bytes()[at - 1], b'-' | b'_' | b'.');
+        let end = at + word.len();
+        let after_ok =
+            end == stem.len() || matches!(stem.as_bytes()[end], b'-' | b'_' | b'.');
+        before_ok && after_ok
+    })
 }
 
 pub(in crate::interfaces::host) fn backups_dir(config_dir: &Path) -> PathBuf {
