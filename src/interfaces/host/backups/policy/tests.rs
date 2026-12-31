@@ -270,3 +270,25 @@ fn credential_file_name_formal91_grid() {
         assert!(!is_credential_file_name(name), "{name} must pass");
     }
 }
+
+#[test]
+fn credential_file_name_formal92_grid() {
+    for name in [
+        "ansible.cfg", "ansible.yml", "playbook.yml", "site.yml",
+        "inventory.ini", "hosts.ini", "chef.rb", "solo.rb",
+        "berksfile.lock", "kitchen.yml", "puppet.conf",
+        "hiera.yaml", "salt.yml", "minion.conf", "master.conf",
+        "cfengine.cf", "vagrant.yaml", "packer.hcl",
+        "packer.pkr.hcl", "terraform.rc", ".terraformrc",
+        "terragrunt.hcl", "atmos.yaml", "spacelift.yml",
+        "env0.yml", "scalr.yml", "ANSIBLE.CFG", "drone.yml",
+        "pulumi.yaml",
+    ] {
+        assert!(is_credential_file_name(name), "{name} must be credential");
+    }
+    for name in [
+        "package.json", "pubring.kbx", "config.yml", "notes.md",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} must pass");
+    }
+}
