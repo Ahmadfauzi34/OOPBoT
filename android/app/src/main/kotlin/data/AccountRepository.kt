@@ -11,7 +11,7 @@ import app.oopbot.host.HostRejected
 import app.oopbot.host.LoginUi
 import app.oopbot.host.ModelConfig
 import app.oopbot.host.ProviderConfig
-import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONException
 
 /**
  * Sign-in state, custom providers, and external ACP CLI engines. Every successful change re-reads [status]
@@ -46,26 +45,40 @@ internal class AccountRepository(
   /** Why the last refresh failed; null after a successful one. */
   val refreshError: StateFlow<String?> = refreshErrorState.asStateFlow()
 
-  /** Returns this refresh's failure; reading [refreshError] later can race a concurrent refresh. */
+  // Returns this refresh's failure; a later refreshError read can race. Every producer counts.
+  @Suppress("TooGenericExceptionCaught") // Any producer failure is coded; cancellation rethrows.
   suspend fun refresh(): String? = refreshLock.withLock {
-    val error = try {
+    val failures = mutableListOf<String>()
+    try {
       statusState.value = hostClient.authStatus()
-      enginesState.value = runCatching { hostClient.engineList() }.getOrElse { enginesState.value }
-      null
-    } catch (failure: IOException) {
-      failure.message ?: refreshFailed()
-    } catch (rejected: HostRejected) {
-      rejected.error
-    } catch (error: JSONException) {
-      error.message ?: refreshFailed()
+    } catch (failure: Exception) {
+      if (failure is CancellationException) throw failure
+      failures += failureText(failure)
     }
+    try {
+      enginesState.value = hostClient.engineList()
+    } catch (failure: Exception) {
+      if (failure is CancellationException) throw failure
+      failures += failureText(failure)
+    }
+    val error = failures.joinToString("; ").ifEmpty { null }
     refreshErrorState.value = error
     error
   }
 
   /** Re-reads `engine_list` only, preserving the previous list on failure. */
+  @Suppress("TooGenericExceptionCaught") // Stale list kept; cancellation rethrows.
   suspend fun refreshEngines() {
-    enginesState.value = runCatching { hostClient.engineList() }.getOrElse { enginesState.value }
+    try {
+      enginesState.value = hostClient.engineList()
+    } catch (failure: Exception) {
+      if (failure is CancellationException) throw failure
+    }
+  }
+
+  private fun failureText(failure: Exception): String = when (failure) {
+    is HostRejected -> failure.error.ifBlank { refreshFailed() }
+    else -> failure.message ?: refreshFailed()
   }
 
   /** Installs or updates an external ACP engine in Termux, streaming progress to [onProgress]. */

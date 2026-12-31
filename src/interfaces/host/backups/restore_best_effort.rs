@@ -55,15 +55,20 @@ impl BestEffortNotes {
             .filter(|code| seen_codes.insert(*code))
             .collect();
         let mut seen_paths = std::collections::HashSet::new();
-        let retained_paths: Vec<String> = landed
+        let all_retained: Vec<String> = landed
             .retained
             .iter()
             .filter(|path| path.symlink_metadata().is_ok())
             .map(|path| path.to_string_lossy().to_string())
             .chain(self.retained_paths.iter().cloned())
             .filter(|path| seen_paths.insert(path.clone()))
-            .take(16)
             .collect();
+        // Truncation is coded, never silent.
+        let mut codes = codes;
+        if all_retained.len() > 16 && !codes.contains(&"retained_truncated") {
+            codes.push("retained_truncated");
+        }
+        let retained_paths: Vec<String> = all_retained.into_iter().take(16).collect();
         let mut data = json!({
             "credentialsSkipped": skips.credentials_skipped,
             "corruptConfigSkipped": skips.corrupt_config_skipped,
@@ -93,19 +98,23 @@ impl BestEffortNotes {
 /// enters the data.
 pub(super) fn failure_data(codes: &[&'static str], retained: &[std::path::PathBuf]) -> Value {
     let mut seen = std::collections::HashSet::new();
-    let retained_paths: Vec<String> = retained
+    let all_retained: Vec<String> = retained
         .iter()
         .filter(|path| path.symlink_metadata().is_ok())
         .map(|path| path.to_string_lossy().to_string())
         .filter(|path| seen.insert(path.clone()))
-        .take(16)
         .collect();
+    let truncated = all_retained.len() > 16;
+    let retained_paths: Vec<String> = all_retained.into_iter().take(16).collect();
     let mut seen_codes = std::collections::HashSet::new();
-    let codes: Vec<&str> = codes
+    let mut codes: Vec<&str> = codes
         .iter()
         .copied()
         .filter(|code| seen_codes.insert(*code))
         .collect();
+    if truncated && !codes.contains(&"retained_truncated") {
+        codes.push("retained_truncated");
+    }
     if codes.is_empty() && retained_paths.is_empty() {
         json!({})
     } else {
@@ -322,6 +331,19 @@ mod tests {
             serde_json::json!([kept.to_string_lossy()])
         );
         assert_eq!(failure_data(&[], &[root.join("gone")]), serde_json::json!({}));
+        // 17 existing paths truncate coded; exactly 16 does not.
+        let many: Vec<_> = (0..17)
+            .map(|i| {
+                let path = root.join(format!("many-{i}"));
+                std::fs::write(&path, "x").unwrap();
+                path
+            })
+            .collect();
+        let capped = failure_data(&[], &many);
+        assert_eq!(capped["retainedPaths"].as_array().unwrap().len(), 16);
+        assert_eq!(capped["receiptCodes"], serde_json::json!(["retained_truncated"]));
+        let exact = failure_data(&[], &many[..16]);
+        assert_eq!(exact["receiptCodes"], serde_json::json!([]), "{}", exact);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

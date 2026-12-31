@@ -13,6 +13,7 @@ internal enum class BackupReceiptCode(val wire: String) {
   ENGINE_VERSION_UNKNOWN("engine_version_unknown"),
   REFRESH_FAILED("refresh_failed"),
   BOUND_UNREADABLE("bound_unreadable"),
+  RETAINED_TRUNCATED("retained_truncated"),
   UNKNOWN_CODE("unknown-code"),
   ;
 

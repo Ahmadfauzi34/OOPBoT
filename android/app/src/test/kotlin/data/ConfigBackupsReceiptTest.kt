@@ -348,6 +348,29 @@ class ConfigBackupsReceiptTest {
   }
 
   @Test
+  fun injectedBoundMarkerOnKnownOkDrops() {
+    val recorder = BackupReceiptRecorder(BackupReceiptStore(InMemorySharedPreferences())) { 1_000L }
+    recorder.writeTerminal(
+      BackupReceiptKind.CREATE,
+      BackupReceiptTerminal(
+        status = BackupReceiptStatus.OK,
+        codes = emptyList(),
+        boundState = BackupBoundState.KNOWN,
+        skipCount = null,
+        retainedPaths = emptyList(),
+        backupName = "backup-1.tar.gz",
+        engineVersion = "0.5.49",
+        apkVersion = null,
+        finishedAt = 1_000L,
+        degradedFields = setOf(BackupReceiptField.BOUND_STATE),
+      ),
+    )
+    val snapshot = recorder.receipts.value.create as BackupReceiptSlot.Terminal
+    assertTrue(snapshot.degradedFields.isEmpty())
+    assertTrue(!snapshot.prominent)
+  }
+
+  @Test
   fun refreshFailureKeepsRestoreCodesAndAddsRefreshFailed() {
     val outcome = BackupRestoreOutcome(2, listOf("best_effort_failed"), listOf("/home/.oopbot/auth.json"))
     val (failed, terminal) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, outcome, "refresh dead")

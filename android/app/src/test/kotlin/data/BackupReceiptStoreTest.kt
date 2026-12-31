@@ -159,9 +159,15 @@ class BackupReceiptStoreTest {
 
     // Stored degraded markers read back; a malformed list degrades by name.
     val marked = slot(
-      """{"v":1,"state":"terminal","seq":1,"status":"WARNING","codes":[],"finishedAt":1,"degradedFields":["BOUND_STATE"]}""",
+      """{"v":1,"state":"terminal","seq":1,"status":"WARNING","codes":["bound_unreadable"],"boundState":"UNREADABLE","finishedAt":1,"degradedFields":["BOUND_STATE"]}""",
     )
     assertEquals(setOf(BackupReceiptField.BOUND_STATE), marked.degradedFields)
+    // Injected marker on a readable bound drops.
+    val injected = slot(
+      """{"v":1,"state":"terminal","seq":1,"status":"OK","codes":[],"boundState":"KNOWN","finishedAt":1,"degradedFields":["BOUND_STATE"]}""",
+    )
+    assertEquals(emptySet<BackupReceiptField>(), injected.degradedFields)
+    assertFalse(injected.prominent)
     val malformed = slot(
       """{"v":1,"state":"terminal","seq":1,"status":"OK","codes":[],"finishedAt":1,"degradedFields":"x"}""",
     )

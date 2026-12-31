@@ -5,7 +5,7 @@ import app.oopbot.core.platform.KeepAliveHandle
 import app.oopbot.host.Backups
 import app.oopbot.host.HostClient
 import app.oopbot.host.HostRejected
-import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -229,6 +229,7 @@ internal class ConfigBackups(
       created.info.receiptTerminal(System.currentTimeMillis(), report, created.credentialsSkipped)
   }
 
+  @Suppress("TooGenericExceptionCaught") // Any refresh failure is coded; cancellation rethrows.
   fun restore(name: String) = run(BackupTask.Restoring(name), BackupReceiptKind.RESTORE, name) {
     val (outcome, report) = keepAlive.acquire("restoring").use {
       registry.stopAll()
@@ -239,18 +240,19 @@ internal class ConfigBackups(
         withContext(NonCancellable) { registry.restartShown() }
       }
     }
-    // Code the refresh this restore ran: refresh() returns
-    // its own failure, a later refreshError read can race.
-    // Sessions-async and non-IO throws stay uncoded bounds.
-    val refreshFailure = try {
-      val swallowed = accounts.refresh()
-      sessions.refresh()
-      swallowedRefreshFailure(swallowed)
-    } catch (failure: IOException) {
-      failure.message ?: "refresh failed"
-    } catch (rejected: HostRejected) {
-      rejected.error.ifBlank { "refresh failed" }
+    // Code every refresh producer; messages join, none replaces another.
+    val failures = mutableListOf<String>()
+    swallowedRefreshFailure(accounts.refresh())?.let { failures += it }
+    try {
+      sessions.listNow()
+    } catch (failure: Exception) {
+      if (failure is CancellationException) throw failure
+      failures += when (failure) {
+        is HostRejected -> failure.error.ifBlank { "refresh failed" }
+        else -> failure.message ?: "refresh failed"
+      }
     }
+    val refreshFailure = failures.joinToString("; ").ifEmpty { null }
     restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, refreshFailure)
   }
 
@@ -264,6 +266,7 @@ internal class ConfigBackups(
     }
   }
 
+  @Suppress("TooGenericExceptionCaught") // Terminal receipt must land on any failure.
   private fun run(
     task: BackupTask,
     kind: BackupReceiptKind,
@@ -284,12 +287,15 @@ internal class ConfigBackups(
           withContext(Dispatchers.IO) { recorder.writeTerminal(kind, terminal) }
           outcome
         }
-      } catch (failure: IOException) {
+      } catch (failure: CancellationException) {
         recordFailure(kind, backupName, null)
-        BackupOutcome.Failed(failure.message)
+        throw failure
       } catch (rejected: HostRejected) {
         recordFailure(kind, backupName, rejected)
         BackupOutcome.Failed(rejected.error)
+      } catch (failure: Exception) {
+        recordFailure(kind, backupName, null)
+        BackupOutcome.Failed(failure.message)
       } finally {
         taskState.value = null
       }
@@ -297,7 +303,8 @@ internal class ConfigBackups(
   }
 
   private suspend fun recordFailure(kind: BackupReceiptKind, backupName: String?, rejected: HostRejected?) {
-    withContext(Dispatchers.IO) {
+    // Terminal must land even when the caller was cancelled.
+    withContext(NonCancellable + Dispatchers.IO) {
       recorder.writeTerminal(kind, failureTerminal(backupName, System.currentTimeMillis(), rejected))
     }
   }

@@ -18,6 +18,12 @@ import org.json.JSONObject
  */
 internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal = receipt.copy(
   codes = receipt.codes.distinct().take(BackupReceiptStore.MAX_CODES),
+  // Bound marker only on a genuinely unreadable, coded bound; injected markers drop.
+  degradedFields = if (receipt.boundState == BackupBoundState.UNREADABLE) {
+    receipt.degradedFields
+  } else {
+    receipt.degradedFields - BackupReceiptField.BOUND_STATE
+  },
   skipCount = receipt.skipCount?.coerceAtLeast(0),
   retainedPaths = receipt.retainedPaths.mapNotNull { boundedReceiptPath(it) }
     .distinct()
