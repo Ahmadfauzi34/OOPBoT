@@ -74,7 +74,12 @@ pub(in crate::interfaces::host) fn is_credential_path(
     }
     let parts: Vec<String> = rel
         .components()
-        .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+        .map(|c| {
+            c.as_os_str()
+                .to_string_lossy()
+                .trim_end_matches(['.', ' '])
+                .to_ascii_lowercase()
+        })
         .collect();
     if parts
         .iter()

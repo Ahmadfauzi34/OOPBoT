@@ -402,3 +402,17 @@ fn credential_path_batch3_grid() {
         assert!(is_credential_path(Path::new("workspace/x"), bad));
     }
 }
+
+#[test]
+fn credential_path_batch3_alias_cells() {
+    for rel in [
+        ".docker./config.json", ".docker /config.json",
+        ".ssh./known_hosts", ".aws./config",
+        "gh./hosts.yml", ".m2./settings.xml",
+        ".config./gcloud./x.db", ".kube./config",
+        ".gnupg./pubring.kbx",
+    ] {
+        let name = Path::new(rel).file_name().unwrap();
+        assert!(is_credential_path(Path::new(rel), name), "{rel}");
+    }
+}
