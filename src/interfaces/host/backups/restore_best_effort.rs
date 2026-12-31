@@ -15,24 +15,73 @@ pub(super) struct BestEffortNotes {
     retained_paths: Vec<String>,
 }
 
+/// Staging skip lists a landed restore reports as-is,
+/// on the clean and the landed-warning cells alike.
+#[derive(Default)]
+pub(super) struct RestoreSkips {
+    pub(super) credentials_skipped: Vec<String>,
+    pub(super) corrupt_config_skipped: Vec<String>,
+    pub(super) non_json_config_skipped: Vec<String>,
+    pub(super) skipped_links: Vec<String>,
+}
+
+/// Landed-but-warning notes (formal #90 candidates):
+/// preserve put-back / cleanup failed after the restore
+/// landed, so the result stays ok with coded data. The
+/// machine `warning` text rides in `landedWarning` for
+/// the Android outcome only, never into the receipt;
+/// legacy retained fields name a path only while it
+/// still exists.
+#[derive(Default)]
+pub(super) struct LandedNotes {
+    pub(super) codes: Vec<&'static str>,
+    pub(super) retained: Vec<std::path::PathBuf>,
+    pub(super) warning: Option<String>,
+    pub(super) legacy: Vec<(&'static str, std::path::PathBuf)>,
+}
+
 impl BestEffortNotes {
-    /// Data hasil restore sukses: hitungan skip staging
-    /// apa adanya, kode/retained best-effort berkode.
-    pub(super) fn success_data(
-        &self,
-        credentials_skipped: Vec<String>,
-        corrupt_config_skipped: Vec<String>,
-        non_json_config_skipped: Vec<String>,
-        skipped_links: Vec<String>,
-    ) -> Value {
-        json!({
-            "credentialsSkipped": credentials_skipped,
-            "corruptConfigSkipped": corrupt_config_skipped,
-            "nonJsonConfigSkipped": non_json_config_skipped,
-            "skippedLinks": skipped_links,
-            "receiptCodes": self.codes,
-            "retainedPaths": self.retained_paths,
-        })
+    /// Landed restore data: staging skips as-is, landed
+    /// codes/retained first, then best-effort codes and
+    /// retained, each code/path once, retained only what
+    /// still exists, cap 16 matching the Android receipt.
+    pub(super) fn success_data(&self, skips: RestoreSkips, landed: LandedNotes) -> Value {
+        let mut seen_codes = std::collections::HashSet::new();
+        let codes: Vec<&str> = landed
+            .codes
+            .iter()
+            .chain(self.codes.iter())
+            .copied()
+            .filter(|code| seen_codes.insert(*code))
+            .collect();
+        let mut seen_paths = std::collections::HashSet::new();
+        let retained_paths: Vec<String> = landed
+            .retained
+            .iter()
+            .filter(|path| path.symlink_metadata().is_ok())
+            .map(|path| path.to_string_lossy().to_string())
+            .chain(self.retained_paths.iter().cloned())
+            .filter(|path| seen_paths.insert(path.clone()))
+            .take(16)
+            .collect();
+        let mut data = json!({
+            "credentialsSkipped": skips.credentials_skipped,
+            "corruptConfigSkipped": skips.corrupt_config_skipped,
+            "nonJsonConfigSkipped": skips.non_json_config_skipped,
+            "skippedLinks": skips.skipped_links,
+            "receiptCodes": codes,
+            "retainedPaths": retained_paths,
+        });
+        if let Some(warning) = landed.warning {
+            data["restored"] = json!(true);
+            data["landedWarning"] = json!(warning);
+            for (field, path) in landed.legacy {
+                if path.symlink_metadata().is_ok() {
+                    data[field] = json!(path.to_string_lossy());
+                }
+            }
+        }
+        data
     }
 }
 
@@ -153,7 +202,7 @@ fn collect_notes(
 
 #[cfg(test)]
 mod tests {
-    use super::{collect_notes, failure_data, migrate_log_lines};
+    use super::{collect_notes, failure_data, migrate_log_lines, LandedNotes, RestoreSkips};
 
     #[test]
     fn migrate_log_lines_both_cells() {
@@ -217,9 +266,43 @@ mod tests {
                     .to_string()
             ]
         );
-        let data = both_failed.success_data(vec!["auth.json".into(), ".env".into()], vec![], vec![], vec![]);
+        let skips = RestoreSkips {
+            credentials_skipped: vec!["auth.json".into(), ".env".into()],
+            ..Default::default()
+        };
+        let data = both_failed.success_data(skips, LandedNotes::default());
         assert_eq!(data["receiptCodes"][0], "best_effort_failed");
         assert_eq!(data["credentialsSkipped"].as_array().unwrap().len(), 2);
+        assert!(data.get("landedWarning").is_none());
+        // Landed warning merges ahead of best-effort: codes
+        // once, retained only existing, legacy only existing,
+        // skip count preserved (formal #90 candidates).
+        let kept = root.join("kept");
+        std::fs::write(&kept, "x").unwrap();
+        let landed = LandedNotes {
+            codes: vec!["staging_retained", "staging_retained"],
+            retained: vec![kept.clone(), root.join("gone")],
+            warning: Some("Restore landed but cleanup failed".into()),
+            legacy: vec![
+                ("stagingRetained", kept.clone()),
+                ("preservedRetained", root.join("gone")),
+            ],
+        };
+        let skips = RestoreSkips {
+            credentials_skipped: vec!["auth.json".into()],
+            ..Default::default()
+        };
+        let data = both_failed.success_data(skips, landed);
+        assert_eq!(
+            data["receiptCodes"],
+            serde_json::json!(["staging_retained", "best_effort_failed"])
+        );
+        assert_eq!(data["retainedPaths"][0], kept.to_string_lossy().as_ref());
+        assert_eq!(data["stagingRetained"], kept.to_string_lossy().as_ref());
+        assert!(data.get("preservedRetained").is_none());
+        assert_eq!(data["restored"], true);
+        assert_eq!(data["landedWarning"], "Restore landed but cleanup failed");
+        assert_eq!(data["credentialsSkipped"], serde_json::json!(["auth.json"]));
         let _ = std::fs::remove_dir_all(&root);
     }
 

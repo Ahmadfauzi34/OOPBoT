@@ -3,6 +3,7 @@ mod create;
 mod policy;
 mod restore;
 mod restore_best_effort;
+mod restore_landed;
 mod restore_rollback;
 mod restore_stage;
 mod staged_guard;
