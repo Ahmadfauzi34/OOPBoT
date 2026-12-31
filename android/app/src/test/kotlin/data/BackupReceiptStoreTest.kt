@@ -12,16 +12,18 @@ class BackupReceiptStoreTest {
     status: BackupReceiptStatus = BackupReceiptStatus.WARNING,
     finishedAt: Long = 1_000L,
   ) = store.writeTerminal(
-    kind = kind,
-    status = status,
-    codes = listOf(BackupReceiptCode.ROLLBACK_INCOMPLETE),
-    boundState = BackupBoundState.KNOWN,
-    skipCount = 2,
-    retainedPaths = listOf("/home/.oopbot.old-1"),
-    backupName = "backup-1.tar.gz",
-    engineVersion = "0.5.49",
-    apkVersion = "0.5.49",
-    finishedAt = finishedAt,
+    kind,
+    BackupReceiptTerminal(
+      status = status,
+      codes = listOf(BackupReceiptCode.ROLLBACK_INCOMPLETE),
+      boundState = BackupBoundState.KNOWN,
+      skipCount = 2,
+      retainedPaths = listOf("/home/.oopbot.old-1"),
+      backupName = "backup-1.tar.gz",
+      engineVersion = "0.5.49",
+      apkVersion = "0.5.49",
+      finishedAt = finishedAt,
+    ),
   )
 
   @Test
@@ -86,8 +88,13 @@ class BackupReceiptStoreTest {
       listOf(BackupReceiptCode.UNKNOWN_CODE, BackupReceiptCode.STAGING_RETAINED),
       degraded.codes,
     )
-    assertEquals(null, degraded.boundState)
+    assertEquals(BackupBoundState.UNREADABLE, degraded.boundState)
     assertEquals(null, degraded.skipCount)
+    assertEquals(
+      setOf(BackupReceiptField.BOUND_STATE, BackupReceiptField.SKIP_COUNT),
+      degraded.degradedFields,
+    )
+    assertTrue(degraded.prominent)
     assertEquals(listOf("/ab"), degraded.retainedPaths)
 
     val future = BackupReceiptStore(
@@ -112,5 +119,86 @@ class BackupReceiptStoreTest {
       }
     }
     assertEquals(BackupReceiptWrite.Failed, terminal(BackupReceiptStore(failing)))
+  }
+
+  @Test
+  fun foreignAndWrongTypedFieldsDegradeByNameSeqNeverBackwards() {
+    // M1 grid: status asing tidak menenggelamkan codes/stempel/seq, dan seq tak mundur.
+    val prefs = InMemorySharedPreferences(
+      mapOf(
+        BackupReceiptKind.CREATE.key to
+          """{"v":1,"state":"terminal","seq":7,"status":"PARTIAL","codes":["staging_retained"],"finishedAt":9}""",
+      ),
+    )
+    val store = BackupReceiptStore(prefs)
+    val partial = store.read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.UNKNOWN, partial.status)
+    assertEquals(listOf(BackupReceiptCode.STAGING_RETAINED), partial.codes)
+    assertEquals(7L, partial.seq)
+    assertEquals(9L, partial.finishedAt)
+    assertEquals(setOf(BackupReceiptField.STATUS), partial.degradedFields)
+    assertTrue(partial.prominent)
+    assertEquals(BackupReceiptWrite.Written(8), store.markRunning(BackupReceiptKind.CREATE, 10L, null))
+
+    fun slot(json: String): BackupReceiptSlot.Terminal =
+      BackupReceiptStore(
+        InMemorySharedPreferences(mapOf(BackupReceiptKind.RESTORE.key to json)),
+      ).read(BackupReceiptKind.RESTORE) as BackupReceiptSlot.Terminal
+
+    // codes absen / tipe-salah terbedakan dari codes kosong sah.
+    val codesAbsent = slot("""{"v":1,"state":"terminal","seq":1,"status":"OK","finishedAt":1}""")
+    assertEquals(emptyList<BackupReceiptCode>(), codesAbsent.codes)
+    assertEquals(setOf(BackupReceiptField.CODES), codesAbsent.degradedFields)
+    assertTrue(codesAbsent.prominent)
+    val codesWrong = slot("""{"v":1,"state":"terminal","seq":1,"status":"OK","codes":"x","finishedAt":1}""")
+    assertEquals(setOf(BackupReceiptField.CODES), codesWrong.degradedFields)
+    val codesEmpty = slot("""{"v":1,"state":"terminal","seq":1,"status":"OK","codes":[],"finishedAt":1}""")
+    assertEquals(emptySet<BackupReceiptField>(), codesEmpty.degradedFields)
+    assertFalse(codesEmpty.prominent)
+
+    // bound absen tetap null; stempel tipe-salah bernama, bukan epoch menyamar.
+    val boundAbsent = slot("""{"v":1,"state":"terminal","seq":1,"status":"OK","codes":[],"finishedAt":"soon"}""")
+    assertEquals(null, boundAbsent.boundState)
+    assertEquals(0L, boundAbsent.finishedAt)
+    assertEquals(setOf(BackupReceiptField.FINISHED_AT), boundAbsent.degradedFields)
+
+    // state asing bukan terminal polos; versi bukan int persis 1 bukan v1.
+    val futureState = slot("""{"v":1,"state":"future","seq":3,"status":"OK","codes":[],"finishedAt":1}""")
+    assertEquals(setOf(BackupReceiptField.STATE), futureState.degradedFields)
+    assertTrue(futureState.prominent)
+    for (version in listOf("1.9", "1.0", "\"1\"")) {
+      val storeV = BackupReceiptStore(
+        InMemorySharedPreferences(
+          mapOf(BackupReceiptKind.CREATE.key to """{"v":$version,"state":"terminal","seq":5}"""),
+        ),
+      )
+      assertEquals(BackupReceiptSlot.Unreadable, storeV.read(BackupReceiptKind.CREATE))
+      // Seq tetap terpulihkan dari record terparse: tak mundur.
+      assertEquals(BackupReceiptWrite.Written(6), storeV.markRunning(BackupReceiptKind.CREATE, 1L, null))
+    }
+
+    // codes dibatasi simetris retainedPaths.
+    val many = (1..100).joinToString(",") { "\"future_$it\"" }
+    val capped = slot("""{"v":1,"state":"terminal","seq":1,"status":"WARNING","codes":[$many],"finishedAt":1}""")
+    assertEquals(BackupReceiptStore.MAX_CODES, capped.codes.size)
+  }
+
+  @Test
+  fun ackNonTerminalFailsAndNonStringValueIsUnreadableNotCrash() {
+    // L1: ack absen/running/unreadable bukan Written palsu.
+    val store = BackupReceiptStore(InMemorySharedPreferences())
+    assertEquals(BackupReceiptWrite.Failed, store.ack(BackupReceiptKind.CREATE))
+    store.markRunning(BackupReceiptKind.CREATE, 1L, null)
+    assertEquals(BackupReceiptWrite.Failed, store.ack(BackupReceiptKind.CREATE))
+    assertTrue(store.read(BackupReceiptKind.CREATE) is BackupReceiptSlot.Running)
+
+    // L2: nilai prefs bukan String (semantik Android melempar ClassCastException).
+    val throwing = object : android.content.SharedPreferences by InMemorySharedPreferences() {
+      override fun getString(key: String?, defValue: String?): String? =
+        throw ClassCastException("not a String")
+    }
+    val corrupt = BackupReceiptStore(throwing)
+    assertEquals(BackupReceiptSlot.Unreadable, corrupt.read(BackupReceiptKind.RESTORE))
+    assertEquals(BackupReceiptWrite.Failed, corrupt.ack(BackupReceiptKind.RESTORE))
   }
 }
