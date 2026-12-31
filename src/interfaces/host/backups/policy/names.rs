@@ -1,7 +1,7 @@
 //! Exact credential file names for the backup
 //! policy, moved verbatim from policy.rs so the
 //! policy stays under the size gate; formal
-//! #84/#85/#87/#89/#91/#92 candidates are appended at the end.
+//! #84/#85/#87/#89/#91/#92/#94 candidates are appended at the end.
 
 pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "credentials.json", "credentials", "token.json", "token",
@@ -55,4 +55,11 @@ pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "vagrant.yaml", "packer.hcl", "packer.pkr.hcl", "terraform.rc",
     ".terraformrc", "terragrunt.hcl", "atmos.yaml", "spacelift.yml",
     "env0.yml", "scalr.yml",
+    "group_vars.yml", "host_vars.yml", "vars.yml", "defaults.yml",
+    "tasks.yml", "handlers.yml", "roles.yml", "requirements.yml",
+    "galaxy.yml", "meta.yml", "molecule.yml", "converge.yml",
+    "verify.yml", "testinfra.yml", "inspec.yml", "serverspec.yml",
+    "goss.yaml", "dgoss.yaml", "vagrantfile.rb", "berksfile.rb",
+    "gemfile.rb", "rakefile.rb", "capfile.rb", "deploy.rb",
+    "thorfile.rb",
 ];
