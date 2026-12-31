@@ -3,6 +3,8 @@ package app.oopbot.data
 import android.content.SharedPreferences
 import app.oopbot.host.BackupCredentialsBoundState
 import app.oopbot.host.BackupInfo
+import app.oopbot.host.EngineVersionReport
+import app.oopbot.host.EngineVersionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,6 +12,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConfigBackupsReceiptTest {
+  private val match = EngineVersionReport(EngineVersionState.MATCH, "0.5.49", "0.5.49")
+  private val older = EngineVersionReport(EngineVersionState.SKEW_OLDER, "0.5.48", "0.5.49")
+  private val unknown = EngineVersionReport(EngineVersionState.UNKNOWN, null, "0.5.49")
   private fun info(bound: BackupCredentialsBoundState) = BackupInfo(
     name = "backup-1.tar.gz",
     size = 42,
@@ -23,7 +28,10 @@ class ConfigBackupsReceiptTest {
   fun seedReadsBothSlotsAsStored() {
     val prefs = InMemorySharedPreferences()
     val store = BackupReceiptStore(prefs)
-    store.writeTerminal(BackupReceiptKind.CREATE, info(BackupCredentialsBoundState.KNOWN).receiptTerminal(2_000L))
+    store.writeTerminal(
+      BackupReceiptKind.CREATE,
+      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(2_000L, match),
+    )
     store.markRunning(BackupReceiptKind.RESTORE, 3_000L, "backup-1.tar.gz")
 
     val receipts = BackupReceiptRecorder(store) { 4_000L }.receipts.value
@@ -70,19 +78,19 @@ class ConfigBackupsReceiptTest {
   fun createBoundMappingFourStates() {
     assertEquals(
       BackupBoundState.KNOWN,
-      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(1L).boundState,
+      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(1L, match).boundState,
     )
     assertEquals(
       BackupBoundState.UNKNOWN_LEGACY,
-      info(BackupCredentialsBoundState.UNKNOWN_LEGACY).receiptTerminal(1L).boundState,
+      info(BackupCredentialsBoundState.UNKNOWN_LEGACY).receiptTerminal(1L, match).boundState,
     )
     assertEquals(
       BackupBoundState.UNREADABLE,
-      info(BackupCredentialsBoundState.UNREADABLE).receiptTerminal(1L).boundState,
+      info(BackupCredentialsBoundState.UNREADABLE).receiptTerminal(1L, match).boundState,
     )
     // Older engine did not report the bound: not recorded, never known or legacy-unknown.
-    assertNull(info(BackupCredentialsBoundState.ABSENT_LEGACY).receiptTerminal(1L).boundState)
-    val terminal = info(BackupCredentialsBoundState.KNOWN).receiptTerminal(7L)
+    assertNull(info(BackupCredentialsBoundState.ABSENT_LEGACY).receiptTerminal(1L, match).boundState)
+    val terminal = info(BackupCredentialsBoundState.KNOWN).receiptTerminal(7L, match)
     assertEquals("backup-1.tar.gz", terminal.backupName)
     assertEquals("0.5.49", terminal.engineVersion)
     assertNull(terminal.apkVersion)
@@ -109,7 +117,7 @@ class ConfigBackupsReceiptTest {
 
     recorder.writeTerminal(
       BackupReceiptKind.CREATE,
-      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(2_000L),
+      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(2_000L, match),
     )
     val create = recorder.receipts.value.create as BackupReceiptSlot.Terminal
     assertEquals(BackupReceiptStatus.OK, create.status)
@@ -137,7 +145,7 @@ class ConfigBackupsReceiptTest {
     prefs.refuseKeys.clear()
     recorder.writeTerminal(
       BackupReceiptKind.CREATE,
-      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(3_000L),
+      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(3_000L, match),
     )
     assertTrue(recorder.receipts.value.writeFailed.isEmpty())
   }
@@ -148,8 +156,8 @@ class ConfigBackupsReceiptTest {
       name = "../evil.tar.gz",
       oopbotVersion = "0.5.49\nsecret",
     )
-    assertNull(foreign.receiptTerminal(1L).backupName)
-    assertNull(foreign.receiptTerminal(1L).engineVersion)
+    assertNull(foreign.receiptTerminal(1L, match).backupName)
+    assertEquals("0.5.49", foreign.receiptTerminal(1L, match).engineVersion) // serving, not creator
     assertNull(receiptTerminal(BackupReceiptStatus.OK, "a/b.tar.gz", 1L).backupName)
     assertNull(receiptTerminal(BackupReceiptStatus.OK, ".hidden.tar.gz", 1L).backupName)
     assertEquals(
@@ -163,9 +171,10 @@ class ConfigBackupsReceiptTest {
     // Re-audit #218 Low1: a pattern-valid but absurd version is capped like names.
     val hugeVersion = "1.0.0-" + "a".repeat(100_000)
     assertNull(validVersion(hugeVersion))
-    assertNull(
+    assertEquals(
+      "0.5.49",
       info(BackupCredentialsBoundState.KNOWN).copy(oopbotVersion = hugeVersion)
-        .receiptTerminal(1L).engineVersion,
+        .receiptTerminal(1L, match).engineVersion,
     )
   }
 
@@ -176,7 +185,7 @@ class ConfigBackupsReceiptTest {
     assertTrue(recorder.markRunning(BackupReceiptKind.CREATE, null))
     recorder.writeTerminal(
       BackupReceiptKind.CREATE,
-      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(2_000L),
+      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(2_000L, match),
     )
     val create = recorder.receipts.value.create as BackupReceiptSlot.Terminal
     assertEquals(2L, create.seq)
@@ -264,5 +273,20 @@ class ConfigBackupsReceiptTest {
       }
       override fun apply() = Unit
     }
+  }
+
+  @Test
+  fun skewReceiptIsWarningCodedWithServingVersion() {
+    val created = info(BackupCredentialsBoundState.KNOWN).receiptTerminal(1L, older)
+    assertEquals(BackupReceiptStatus.WARNING, created.status)
+    assertEquals(listOf(BackupReceiptCode.ENGINE_VERSION_SKEW), created.codes)
+    assertEquals("0.5.48", created.engineVersion)
+    val restored = receiptTerminal(BackupReceiptStatus.OK, "backup-1.tar.gz", 1L, unknown)
+    assertEquals(BackupReceiptStatus.WARNING, restored.status)
+    assertEquals(listOf(BackupReceiptCode.ENGINE_VERSION_UNKNOWN), restored.codes)
+    assertNull(restored.engineVersion)
+    val clean = info(BackupCredentialsBoundState.KNOWN).receiptTerminal(1L, match)
+    assertEquals(BackupReceiptStatus.OK, clean.status)
+    assertTrue(clean.codes.isEmpty())
   }
 }
