@@ -1,7 +1,4 @@
-//! Exact credential file names for the backup
-//! policy, moved verbatim from policy.rs so the
-//! policy stays under the size gate; formal
-//! #84/#85/#87/#89/#91/#92/#94 candidates are appended at the end.
+//! Exact credential file names for the backup policy.
 
 pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "credentials.json", "credentials", "token.json", "token",
