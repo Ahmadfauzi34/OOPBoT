@@ -134,3 +134,26 @@ fn credential_file_name_formal81_grid() {
         assert!(!is_credential_file_name(name), "{name} harus lolos");
     }
 }
+
+#[test]
+fn credential_file_name_formal82_grid() {
+    for name in [
+        "random_seed", "gpg.conf", "agent.conf",
+        "application_default_credentials.json", "adc.json",
+        "keyfile.json", "wallet.json", ".pgpass", ".my.cnf",
+        "my.cnf", "redis.conf", ".authinfo", "authinfo",
+        "netrc", "seed.txt", "mnemonic.txt", "recovery.txt",
+        "keystore-password.txt", "archive.tar", "data.sql",
+        "dump.sql", "database.sql", "aws-config", "SEED.TXT",
+        "key.asc", "prod.env",
+    ] {
+        assert!(is_credential_file_name(name), "{name} harus kredensial");
+    }
+    for name in [
+        "pubring.kbx", "pubring.gpg", "config.toml",
+        "settings.toml", "notes.md", "schema.sql",
+        "photos.tar", "settings.json", "seed.md",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} harus lolos");
+    }
+}

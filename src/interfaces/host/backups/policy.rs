@@ -92,6 +92,31 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
                 | "keystore.dat"
                 | "private.der"
                 | "backup.tar.gz"
+                // Kandidat formal #82: GnuPG lain, cloud/DB,
+                // materi bernama. pubring.kbx publik lolos.
+                | "random_seed"
+                | "gpg.conf"
+                | "agent.conf"
+                | "application_default_credentials.json"
+                | "adc.json"
+                | "keyfile.json"
+                | "wallet.json"
+                | ".pgpass"
+                | ".my.cnf"
+                | "my.cnf"
+                | "redis.conf"
+                | ".authinfo"
+                | "authinfo"
+                | "netrc"
+                | "seed.txt"
+                | "mnemonic.txt"
+                | "recovery.txt"
+                | "keystore-password.txt"
+                | "archive.tar"
+                | "data.sql"
+                | "dump.sql"
+                | "database.sql"
+                | "aws-config"
         )
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
