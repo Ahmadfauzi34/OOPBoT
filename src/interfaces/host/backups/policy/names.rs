@@ -1,7 +1,7 @@
 //! Daftar nama persis berkas kredensial policy
 //! backup, dipindah verbatim dari policy.rs agar
 //! policy tidak tumbuh melewati gate; kandidat
-//! formal #84 ditambah di akhir daftar.
+//! formal #84/#85 ditambah di akhir daftar.
 
 pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "credentials.json", "credentials", "token.json", "token",
@@ -26,4 +26,10 @@ pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     ".gnupg.conf", "session.json", "cookies.json", "localstorage.json",
     "history.json", "docker-compose.yml", "docker-compose.yaml", "docker-compose.override.yml",
     "compose.yaml", "compose.yml", ".gitlab-ci.yml", "jenkinsfile",
+    "kubeconfig.yaml", ".kubeconfig", "terraform.tfvars", "vars.tfvars",
+    "backend.hcl", "consul.hcl", "vault.hcl", "nomad.hcl",
+    "packer.json", "vagrantfile", "sentry.properties", "newrelic.yml",
+    "datadog.yaml", "fluent.conf", "logstash.conf", "filebeat.yml",
+    "metricbeat.yml", "zabbix_agentd.conf", "nagios.cfg", "icinga2.conf",
+    "helm-values.yaml", "values.yaml",
 ];
