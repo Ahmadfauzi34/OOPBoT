@@ -36,6 +36,34 @@ impl BestEffortNotes {
     }
 }
 
+/// Coded failure-result data (refresh/failed/create
+/// candidate): each code exactly once, retained only paths
+/// that truly still exist when recorded, deduped in order,
+/// cap 16 matching the Android receipt. Fully clean means
+/// empty data, not a fake code; machine error text never
+/// enters the data.
+pub(super) fn failure_data(codes: &[&'static str], retained: &[std::path::PathBuf]) -> Value {
+    let mut seen = std::collections::HashSet::new();
+    let retained_paths: Vec<String> = retained
+        .iter()
+        .filter(|path| path.symlink_metadata().is_ok())
+        .map(|path| path.to_string_lossy().to_string())
+        .filter(|path| seen.insert(path.clone()))
+        .take(16)
+        .collect();
+    let mut seen_codes = std::collections::HashSet::new();
+    let codes: Vec<&str> = codes
+        .iter()
+        .copied()
+        .filter(|code| seen_codes.insert(*code))
+        .collect();
+    if codes.is_empty() && retained_paths.is_empty() {
+        json!({})
+    } else {
+        json!({ "receiptCodes": codes, "retainedPaths": retained_paths })
+    }
+}
+
 pub(super) fn restore_best_effort_notes(config_dir: &Path) -> BestEffortNotes {
     let migrate = crate::common::system_dir::migrate_machine_entries(config_dir)
         .map(|outcome| outcome.errors)
@@ -125,7 +153,7 @@ fn collect_notes(
 
 #[cfg(test)]
 mod tests {
-    use super::{collect_notes, migrate_log_lines};
+    use super::{collect_notes, failure_data, migrate_log_lines};
 
     #[test]
     fn migrate_log_lines_both_cells() {
@@ -192,6 +220,25 @@ mod tests {
         let data = both_failed.success_data(vec!["auth.json".into(), ".env".into()], vec![], vec![], vec![]);
         assert_eq!(data["receiptCodes"][0], "best_effort_failed");
         assert_eq!(data["credentialsSkipped"].as_array().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failure_data_code_once_retained_only_existing() {
+        let root = temp_root("failure-data");
+        std::fs::create_dir_all(&root).unwrap();
+        let kept = root.join("kept");
+        std::fs::write(&kept, "x").unwrap();
+        let data = failure_data(
+            &["rollback_incomplete", "rollback_incomplete"],
+            &[kept.clone(), kept.clone(), root.join("gone")],
+        );
+        assert_eq!(data["receiptCodes"], serde_json::json!(["rollback_incomplete"]));
+        assert_eq!(
+            data["retainedPaths"],
+            serde_json::json!([kept.to_string_lossy()])
+        );
+        assert_eq!(failure_data(&[], &[root.join("gone")]), serde_json::json!({}));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

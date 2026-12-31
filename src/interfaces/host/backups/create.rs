@@ -22,8 +22,30 @@ use std::path::Path;
 /// bernama netral di luar pola tidak dikenali
 /// (formal #60/#61, debt klaim permukaan).
 const CREDENTIALS_EXCLUDED: &str = "known-credential-files-and-fields";
-const CREDENTIALS_BOUND: &str =
-    "known patterns only; workspace/memori/data copied verbatim except known credential file names, neutral-named secrets not recognized";
+// Bound text is the one shared definition in policy.rs
+// (KAMBUHAN gate, audit #228); create only writes it.
+use super::policy::KNOWN_CREDENTIALS_BOUND as CREDENTIALS_BOUND;
+
+/// Coded create error: staging/partial that failed cleanup
+/// and still exists carries staging_retained +
+/// retainedPaths; clean means empty data.
+fn create_error(error: String, retained: Vec<std::path::PathBuf>) -> Value {
+    let data = super::restore_best_effort::failure_data(&["staging_retained"], &retained);
+    // The code is only valid with real retention;
+    // failure_data already filtered, empty means clean.
+    let data = if data["retainedPaths"].as_array().is_some_and(|a| !a.is_empty()) {
+        data
+    } else {
+        json!({})
+    };
+    json!({
+        "type": "oopbot_result",
+        "ok": false,
+        "code": "io_error",
+        "error": error,
+        "data": data
+    })
+}
 
 pub(in crate::interfaces::host) fn handle_backup_create(
     config_dir: &Path,
@@ -70,23 +92,22 @@ pub(in crate::interfaces::host) fn handle_backup_create(
     ));
     let final_path = dir.join(&candidate_name);
 
+    // Cleanup failure is not silent: retention candidates
+    // are returned, failure_data keeps only existing ones.
     let cleanup = |staging: &Path, partial: &Path| {
         let _ = std::fs::remove_dir_all(staging);
         let _ = std::fs::remove_file(partial);
+        vec![staging.to_path_buf(), partial.to_path_buf()]
     };
 
     if let Err(e) = std::fs::create_dir_all(staging.join("config"))
         .and_then(|_| set_mode(&staging, 0o700).map_err(std::io::Error::other))
         .and_then(|_| set_mode(&staging.join("config"), 0o700).map_err(std::io::Error::other))
     {
-        cleanup(&staging, &partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to stage backup: {}", e),
-            "data": {}
-        });
+        return create_error(
+            format!("Failed to stage backup: {}", e),
+            cleanup(&staging, &partial),
+        );
     }
 
     let created_at = iso_now();
@@ -102,14 +123,10 @@ pub(in crate::interfaces::host) fn handle_backup_create(
         "credentialsBound": CREDENTIALS_BOUND,
     });
     if let Err(e) = write_json_file(&staging.join("manifest.json"), &manifest) {
-        cleanup(&staging, &partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to write backup manifest: {}", e),
-            "data": {}
-        });
+        return create_error(
+            format!("Failed to write backup manifest: {}", e),
+            cleanup(&staging, &partial),
+        );
     }
 
     let mut copy_state = CopyState::default();
@@ -121,14 +138,10 @@ pub(in crate::interfaces::host) fn handle_backup_create(
         &mut copy_state,
         progress_cb,
     ) {
-        cleanup(&staging, &partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to copy configuration: {}", e),
-            "data": {}
-        });
+        return create_error(
+            format!("Failed to copy configuration: {}", e),
+            cleanup(&staging, &partial),
+        );
     }
 
     // Semua JSON config staged (root + system/**, termasuk
@@ -140,14 +153,10 @@ pub(in crate::interfaces::host) fn handle_backup_create(
         match strip_staged_tree(&staging.join("config")) {
         Ok(v) => v,
         Err(e) => {
-            cleanup(&staging, &partial);
-            return json!({
-                "type": "oopbot_result",
-                "ok": false,
-                "code": "io_error",
-                "error": format!("Failed to strip credentials from staged backup: {}", e),
-                "data": {}
-            });
+            return create_error(
+                format!("Failed to strip credentials from staged backup: {}", e),
+                cleanup(&staging, &partial),
+            );
         }
     };
 
@@ -162,57 +171,33 @@ pub(in crate::interfaces::host) fn handle_backup_create(
 
     if let Err(e) = std::fs::remove_dir_all(&staging) {
         let _ = std::fs::remove_file(&partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to remove backup staging {}: {}", staging.display(), e),
-            "data": {}
-        });
+        return create_error(
+            format!("Failed to remove backup staging {}: {}", staging.display(), e),
+            vec![staging.clone(), partial.clone()],
+        );
     }
     match tar_out {
         Ok(o) if o.status.success() => {}
         Ok(o) => {
             let _ = std::fs::remove_file(&partial);
-            return json!({
-                "type": "oopbot_result",
-                "ok": false,
-                "code": "io_error",
-                "error": format!("tar failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
-                "data": {}
-            });
+            return create_error(
+                format!("tar failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
+                vec![partial.clone()],
+            );
         }
         Err(e) => {
             let _ = std::fs::remove_file(&partial);
-            return json!({
-                "type": "oopbot_result",
-                "ok": false,
-                "code": "io_error",
-                "error": format!("tar not available: {}", e),
-                "data": {}
-            });
+            return create_error(format!("tar not available: {}", e), vec![partial.clone()]);
         }
     }
 
     if let Err(e) = set_mode(&partial, 0o600) {
         let _ = std::fs::remove_file(&partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to secure backup archive: {}", e),
-            "data": {}
-        });
+        return create_error(format!("Failed to secure backup archive: {}", e), vec![partial.clone()]);
     }
     if let Err(e) = std::fs::rename(&partial, &final_path) {
         let _ = std::fs::remove_file(&partial);
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to finalize backup: {}", e),
-            "data": {}
-        });
+        return create_error(format!("Failed to finalize backup: {}", e), vec![partial.clone()]);
     }
 
     let info = backup_info_json(&final_path, &candidate_name);

@@ -287,9 +287,9 @@ internal class HostClient(
   }
 
   /** Backs up the configuration (OOPBoT's config folder without sessions, caches and logs); returns the new backup. */
-  suspend fun createBackup(onProgress: (String) -> Unit): Pair<BackupInfo, EngineVersionReport> {
+  suspend fun createBackup(onProgress: (String) -> Unit): Pair<BackupCreateOutcome, EngineVersionReport> {
     val (data, report) = callWithVersion("backup_create", JSONObject(), BACKUP_TIMEOUT_MILLIS, progress(onProgress))
-    return BackupInfo.from(data.getJSONObject("backup")) to report
+    return BackupRestoreOutcome.createFrom(data) to report
   }
 
   /** Replaces the configuration with backup [name]'s; sessions stay. Every chat's OOPBoT must be stopping already. */

@@ -4,19 +4,28 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Coded notes a successful restore carries for its durable receipt: how many known credentials staging
+ * Coded notes a backup operation carries for its durable receipt: how many known credentials were
  * skipped, note codes as wire strings (the data layer maps them to its enum; a foreign code degrades
- * there, never verbatim), and retained paths that still exist after a best-effort step failed. An older
- * engine sends none of these fields: empty/null, distinct from a present-but-foreign value, which
- * degrades per-field here (non-string entries dropped, wrong-typed skip count null) instead of crashing
- * or forwarding machine text.
+ * there, never verbatim), and retained paths that still exist after a best-effort/rollback/cleanup
+ * step failed. An older engine sends none of these fields: empty/null, distinct from a
+ * present-but-foreign value, which degrades per-field here (non-string entries dropped, wrong-typed
+ * skip count null) instead of crashing or forwarding machine text. A created backup's outcome
+ * carries the new backup plus its skipped count; an older engine records null, not zero.
  */
+internal data class BackupCreateOutcome(val info: BackupInfo, val credentialsSkipped: Int?)
+
 internal data class BackupRestoreOutcome(
   val credentialsSkipped: Int?,
   val receiptCodes: List<String>,
   val retainedPaths: List<String>,
 ) {
   companion object {
+    /** Create success data: the new backup plus its skipped-credential count, same seam as restore. */
+    fun createFrom(data: JSONObject): BackupCreateOutcome = BackupCreateOutcome(
+      info = BackupInfo.from(data.getJSONObject("backup")),
+      credentialsSkipped = skipCount(data.opt("skippedCredentials")),
+    )
+
     fun from(data: JSONObject): BackupRestoreOutcome = BackupRestoreOutcome(
       credentialsSkipped = skipCount(data.opt("credentialsSkipped")),
       receiptCodes = strings(data.optJSONArray("receiptCodes")),

@@ -3,8 +3,10 @@ package app.oopbot.data
 import android.content.SharedPreferences
 import app.oopbot.host.BackupCredentialsBoundState
 import app.oopbot.host.BackupInfo
+import app.oopbot.host.BackupRestoreOutcome
 import app.oopbot.host.EngineVersionReport
 import app.oopbot.host.EngineVersionState
+import app.oopbot.host.HostRejected
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -343,5 +345,52 @@ class ConfigBackupsReceiptTest {
     assertEquals(snapshot.retainedPaths, readBack.retainedPaths)
     assertEquals(snapshot.finishedAt, readBack.finishedAt)
     assertTrue(snapshot.prominent)
+  }
+
+  @Test
+  fun refreshFailureKeepsRestoreCodesAndAddsRefreshFailed() {
+    val outcome = BackupRestoreOutcome(2, listOf("best_effort_failed"), listOf("/home/.oopbot/auth.json"))
+    val (failed, terminal) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, outcome, "refresh dead")
+    assertEquals(BackupOutcome.Failed("refresh dead"), failed)
+    assertEquals(BackupReceiptStatus.WARNING, terminal.status)
+    assertEquals(
+      listOf(BackupReceiptCode.BEST_EFFORT_FAILED, BackupReceiptCode.REFRESH_FAILED),
+      terminal.codes,
+    )
+    assertEquals(2, terminal.skipCount)
+    assertEquals(listOf("/home/.oopbot/auth.json"), terminal.retainedPaths)
+    val (restored, clean) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, outcome, null)
+    assertEquals(BackupOutcome.Restored, restored)
+    assertEquals(listOf(BackupReceiptCode.BEST_EFFORT_FAILED), clean.codes)
+  }
+
+  @Test
+  fun failureTerminalCarriesHostCodesTransportClaimsNone() {
+    val rejected = HostRejected(
+      "io_error",
+      "rollback incomplete",
+      data = org.json.JSONObject()
+        .put("receiptCodes", org.json.JSONArray(listOf("rollback_incomplete", "future_code")))
+        .put("retainedPaths", org.json.JSONArray(listOf("/home/.oopbot/.old"))),
+    )
+    val terminal = failureTerminal("backup-1.tar.gz", 9_000L, rejected)
+    assertEquals(BackupReceiptStatus.ERROR, terminal.status)
+    assertEquals(
+      listOf(BackupReceiptCode.ROLLBACK_INCOMPLETE, BackupReceiptCode.UNKNOWN_CODE),
+      terminal.codes,
+    )
+    assertEquals(listOf("/home/.oopbot/.old"), terminal.retainedPaths)
+    val transport = failureTerminal("backup-1.tar.gz", 9_000L, null)
+    assertEquals(BackupReceiptStatus.ERROR, transport.status)
+    assertTrue(transport.codes.isEmpty() && transport.retainedPaths.isEmpty())
+  }
+
+  @Test
+  fun createReceiptCarriesSkipCountWithoutCode() {
+    val terminal = info(BackupCredentialsBoundState.KNOWN).receiptTerminal(9_000L, match, skipCount = 3)
+    assertEquals(BackupReceiptStatus.OK, terminal.status)
+    assertEquals(3, terminal.skipCount)
+    assertTrue(terminal.codes.isEmpty())
+    assertNull(info(BackupCredentialsBoundState.KNOWN).receiptTerminal(9_000L, match).skipCount)
   }
 }

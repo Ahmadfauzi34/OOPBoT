@@ -1,7 +1,11 @@
 package app.oopbot.data
 
+import app.oopbot.host.BackupCredentialsBoundState
+import app.oopbot.host.BackupInfo
+import app.oopbot.host.BackupRestoreOutcome
 import app.oopbot.host.EngineVersionReport
 import app.oopbot.host.EngineVersionState
+import app.oopbot.host.HostRejected
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,6 +28,34 @@ internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupR
   finishedAt = receipt.finishedAt.coerceAtLeast(0),
 )
 
+/**
+ * Coded terminal receipt for a created backup; skew/unknown of the serving engine (D3) is a
+ * warning code, the skipped-credential count rides along without a code (exclusion is by design;
+ * a warning on every create would train ignoring it), retained/APK-version stay empty/null
+ * (stated bound), and an engine that did not report the bound records bound null, never known
+ * or a legacy manifest's unknown.
+ */
+internal fun BackupInfo.receiptTerminal(
+  finishedAt: Long,
+  report: EngineVersionReport,
+  skipCount: Int? = null,
+): BackupReceiptTerminal = BackupReceiptTerminal(
+  status = if (report.isMatch) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
+  codes = skewCodes(report),
+  boundState = when (credentialsBoundState) {
+    BackupCredentialsBoundState.KNOWN -> BackupBoundState.KNOWN
+    BackupCredentialsBoundState.UNKNOWN_LEGACY -> BackupBoundState.UNKNOWN_LEGACY
+    BackupCredentialsBoundState.UNREADABLE -> BackupBoundState.UNREADABLE
+    BackupCredentialsBoundState.ABSENT_LEGACY -> null
+  },
+  skipCount = skipCount,
+  retainedPaths = emptyList(),
+  backupName = validBackupName(name),
+  engineVersion = validVersion(report.reported),
+  apkVersion = null,
+  finishedAt = finishedAt,
+)
+
 /** Skew/unknown of the serving engine as receipt codes (D3); match carries none. */
 internal fun skewCodes(report: EngineVersionReport): List<BackupReceiptCode> = when (report.state) {
   EngineVersionState.MATCH -> emptyList()
@@ -42,10 +74,12 @@ internal fun receiptTerminal(
   finishedAt: Long,
   report: EngineVersionReport? = null,
   wireCodes: List<String> = emptyList(),
+  extraCodes: List<BackupReceiptCode> = emptyList(),
   skipCount: Int? = null,
   retainedPaths: List<String> = emptyList(),
 ): BackupReceiptTerminal {
-  val codes = wireCodes.map { BackupReceiptCode.fromWire(it) } + report?.let { skewCodes(it) }.orEmpty()
+  val codes = wireCodes.map { BackupReceiptCode.fromWire(it) } + extraCodes +
+    report?.let { skewCodes(it) }.orEmpty()
   return BackupReceiptTerminal(
     status = if (status == BackupReceiptStatus.OK && codes.isNotEmpty()) BackupReceiptStatus.WARNING else status,
     codes = codes,
@@ -82,4 +116,50 @@ internal fun receiptPathsField(json: JSONObject, degraded: MutableSet<BackupRece
     }
   }.orEmpty()
   return paths.filterNotNull().take(BackupReceiptStore.MAX_RETAINED_PATHS)
+}
+
+/**
+ * Restore terminal after landing: a refresh failure keeps the restore's own codes/skip/retained
+ * and adds [BackupReceiptCode.REFRESH_FAILED] as a WARNING (the restore landed), outcome Failed;
+ * a clean refresh is the plain OK/warning-by-code receipt, outcome Restored.
+ */
+internal fun restoreOutcomeTerminal(
+  name: String,
+  finishedAt: Long,
+  report: EngineVersionReport,
+  outcome: BackupRestoreOutcome,
+  refreshFailure: String?,
+): Pair<BackupOutcome, BackupReceiptTerminal> {
+  val terminal = receiptTerminal(
+    if (refreshFailure == null) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
+    name,
+    finishedAt,
+    report,
+    wireCodes = outcome.receiptCodes,
+    extraCodes = if (refreshFailure == null) emptyList() else listOf(BackupReceiptCode.REFRESH_FAILED),
+    skipCount = outcome.credentialsSkipped,
+    retainedPaths = outcome.retainedPaths,
+  )
+  return if (refreshFailure == null) {
+    BackupOutcome.Restored to terminal
+  } else {
+    BackupOutcome.Failed(refreshFailure) to terminal
+  }
+}
+
+/**
+ * Failure terminal: a host rejection's coded data (rollback/staging codes, retained paths) rides
+ * into the ERROR receipt through the same outcome seam; transport failure has no host data, so
+ * no code is claimed. Machine messages never enter the receipt.
+ */
+internal fun failureTerminal(backupName: String?, finishedAt: Long, rejected: HostRejected?): BackupReceiptTerminal {
+  val outcome = rejected?.data?.let { BackupRestoreOutcome.from(it) }
+  return receiptTerminal(
+    BackupReceiptStatus.ERROR,
+    backupName,
+    finishedAt,
+    wireCodes = outcome?.receiptCodes.orEmpty(),
+    skipCount = outcome?.credentialsSkipped,
+    retainedPaths = outcome?.retainedPaths.orEmpty(),
+  )
 }

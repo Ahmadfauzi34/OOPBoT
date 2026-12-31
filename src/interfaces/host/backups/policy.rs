@@ -101,7 +101,10 @@ pub(in crate::interfaces::host) fn validate_backup_path(config_dir: &Path, name:
 
 /// Batas kredensial kanonik yang ditulis create.rs ke manifest;
 /// info hanya meneruskan keadaannya, bukan teks manifest.
-const KNOWN_CREDENTIALS_BOUND: &str =
+/// One shared definition (KAMBUHAN gate: duplicated bound
+/// recorded #213, diverged #228): create writes this exact
+/// text, info compares against it; never copy it elsewhere.
+pub(super) const KNOWN_CREDENTIALS_BOUND: &str =
     "known patterns only; workspace/memori/data copied verbatim except known credential file names, neutral-named secrets not recognized";
 
 /// Tri-state batas (D1): known hanya teks kanonik persis;

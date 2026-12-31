@@ -127,6 +127,7 @@
     <string name="backups_receipt_code_rollback_incomplete">Rollback incomplete</string>
     <string name="backups_receipt_code_engine_version_skew">Engine version differs</string>
     <string name="backups_receipt_code_engine_version_unknown">Engine version unknown</string>
+    <string name="backups_receipt_code_refresh_failed">Refresh after restore failed</string>
     <string name="backups_receipt_code_unknown">Unrecognized note</string>
     <string name="backups_skew_older">Engine %1$s is older than this app expects (%2$s). Backups still work; some notes may be missing. Update the engine in Termux when you can.</string>
     <string name="backups_skew_newer">Engine %1$s is newer than this app expects (%2$s). Backups still work; some notes may be unrecognized. Update the app when you can.</string>

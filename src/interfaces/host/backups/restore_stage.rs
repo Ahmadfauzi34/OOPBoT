@@ -24,17 +24,40 @@ pub(super) struct StagedRestore {
 }
 
 pub(super) fn restore_abort(staging: &Path, code: &str, msg: String) -> Value {
-        let cleanup_note = match std::fs::remove_dir_all(staging) {
-            Ok(()) => String::new(),
-            Err(e) => format!("; staging retained at {}: {}", staging.display(), e),
-        };
-        json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": code,
-            "error": format!("{}{}", msg, cleanup_note),
-            "data": {}
-        })
+    restore_abort_coded(staging, code, msg, &[], &[])
+}
+
+/// Coded abort: the caller's codes/retained merge with
+/// staging retention when its own cleanup fails — never
+/// silent, retained only what still exists (failure_data).
+pub(super) fn restore_abort_coded(
+    staging: &Path,
+    code: &str,
+    msg: String,
+    codes: &[&'static str],
+    retained: &[PathBuf],
+) -> Value {
+    let mut codes: Vec<&'static str> = codes.to_vec();
+    let mut retained: Vec<PathBuf> = retained.to_vec();
+    let cleanup_note = match std::fs::remove_dir_all(staging) {
+        Ok(()) => String::new(),
+        Err(e) => {
+            // NotFound after cleanup is not retention: the
+            // code only when staging truly still exists.
+            if staging.symlink_metadata().is_ok() {
+                codes.push("staging_retained");
+                retained.push(staging.to_path_buf());
+            }
+            format!("; staging retained at {}: {}", staging.display(), e)
+        }
+    };
+    json!({
+        "type": "oopbot_result",
+        "ok": false,
+        "code": code,
+        "error": format!("{}{}", msg, cleanup_note),
+        "data": super::restore_best_effort::failure_data(&codes, &retained)
+    })
 }
 
 pub(super) fn stage_backup_restore(
