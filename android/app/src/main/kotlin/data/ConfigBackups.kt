@@ -38,24 +38,27 @@ internal sealed interface BackupOutcome {
 
 /**
  * The last create/restore receipts (D2), seeded from the durable store when one is wired.
- * [writeFailed] names the slot whose synchronous store write failed this session: the snapshot
- * still shows what happened, but it is not durable — named, never silent.
+ * [writeFailed] names each slot whose synchronous store write failed this session: the snapshot
+ * still shows what happened, but it is not durable — named per slot, never silent, and a later
+ * successful write to the other slot does not clear it.
  */
 internal data class BackupReceipts(
   val create: BackupReceiptSlot,
   val restore: BackupReceiptSlot,
-  val writeFailed: BackupReceiptKind? = null,
+  val writeFailed: Set<BackupReceiptKind> = emptySet(),
 ) {
   fun slot(kind: BackupReceiptKind): BackupReceiptSlot = when (kind) {
     BackupReceiptKind.CREATE -> create
     BackupReceiptKind.RESTORE -> restore
   }
 
-  fun withSlot(kind: BackupReceiptKind, slot: BackupReceiptSlot, writeFailed: BackupReceiptKind?): BackupReceipts =
-    when (kind) {
+  fun withSlot(kind: BackupReceiptKind, slot: BackupReceiptSlot, failed: Boolean): BackupReceipts {
+    val writeFailed = if (failed) writeFailed + kind else writeFailed - kind
+    return when (kind) {
       BackupReceiptKind.CREATE -> copy(create = slot, writeFailed = writeFailed)
       BackupReceiptKind.RESTORE -> copy(restore = slot, writeFailed = writeFailed)
     }
+  }
 }
 
 /**
@@ -83,19 +86,20 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
    */
   fun markRunning(kind: BackupReceiptKind, backupName: String?): Boolean {
     val startedAt = now()
-    val write = store?.markRunning(kind, startedAt, backupName)
+    val name = validBackupName(backupName)
+    val write = store?.markRunning(kind, startedAt, name)
     if (write == BackupReceiptWrite.Failed) {
       // The old slot stays as it was; only the failure is named. The caller aborts, so no
       // running marker may claim an operation that never started.
-      receiptsState.update { it.copy(writeFailed = kind) }
+      receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
       return false
     }
     val seq = (write as? BackupReceiptWrite.Written)?.seq ?: nextSessionSeq(kind)
     receiptsState.update {
       it.withSlot(
         kind,
-        BackupReceiptSlot.Running(seq, startedAt, BackupReceiptStore.bounded(backupName)),
-        writeFailed = null,
+        BackupReceiptSlot.Running(seq, startedAt, name),
+        failed = false,
       )
     }
     return true
@@ -107,25 +111,32 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
    * own outcome is the caller's and does not change.
    */
   fun writeTerminal(kind: BackupReceiptKind, receipt: BackupReceiptTerminal) {
-    val write = store?.writeTerminal(kind, receipt)
+    // Wiring validates what it passes: a foreign name/version from the machine never enters
+    // the store or the snapshot verbatim; it records as not recorded instead.
+    val clean = receipt.copy(
+      backupName = validBackupName(receipt.backupName),
+      engineVersion = validVersion(receipt.engineVersion),
+      apkVersion = validVersion(receipt.apkVersion),
+    )
+    val write = store?.writeTerminal(kind, clean)
     val seq = (write as? BackupReceiptWrite.Written)?.seq ?: nextSessionSeq(kind)
     receiptsState.update {
       it.withSlot(
         kind,
         BackupReceiptSlot.Terminal(
           seq = seq,
-          status = receipt.status,
-          codes = receipt.codes,
-          boundState = receipt.boundState,
-          skipCount = receipt.skipCount,
-          retainedPaths = receipt.retainedPaths,
-          backupName = BackupReceiptStore.bounded(receipt.backupName),
-          engineVersion = BackupReceiptStore.bounded(receipt.engineVersion),
-          apkVersion = BackupReceiptStore.bounded(receipt.apkVersion),
-          finishedAt = receipt.finishedAt,
+          status = clean.status,
+          codes = clean.codes,
+          boundState = clean.boundState,
+          skipCount = clean.skipCount,
+          retainedPaths = clean.retainedPaths,
+          backupName = clean.backupName,
+          engineVersion = clean.engineVersion,
+          apkVersion = clean.apkVersion,
+          finishedAt = clean.finishedAt,
           acked = false,
         ),
-        writeFailed = if (write == BackupReceiptWrite.Failed) kind else null,
+        failed = write == BackupReceiptWrite.Failed,
       )
     }
   }
@@ -137,6 +148,17 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
     else -> 1
   }
 }
+
+/** A backup name the host itself would accept (`validate_backup_path`), else not recorded. */
+internal fun validBackupName(name: String?): String? = name?.takeIf {
+  it.length <= BackupReceiptStore.MAX_TEXT_LENGTH && !it.startsWith('.') && it.endsWith(".tar.gz") &&
+    it.none { char -> char == '/' || char == '\\' || char.isISOControl() }
+}
+
+/** A plain release version (`0.5.49`, optional `-`/`+` suffix), else not recorded. */
+internal fun validVersion(version: String?): String? = version?.takeIf { VERSION_PATTERN.matches(it) }
+
+private val VERSION_PATTERN = Regex("""\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?""")
 
 /**
  * Coded terminal receipt for a created backup. The host outcome carries no warning codes,
@@ -156,8 +178,8 @@ internal fun BackupInfo.receiptTerminal(finishedAt: Long): BackupReceiptTerminal
   },
   skipCount = null,
   retainedPaths = emptyList(),
-  backupName = name,
-  engineVersion = oopbotVersion,
+  backupName = validBackupName(name),
+  engineVersion = validVersion(oopbotVersion),
   apkVersion = null,
   finishedAt = finishedAt,
 )
@@ -173,7 +195,7 @@ internal fun receiptTerminal(
   boundState = null,
   skipCount = null,
   retainedPaths = emptyList(),
-  backupName = backupName,
+  backupName = validBackupName(backupName),
   engineVersion = null,
   apkVersion = null,
   finishedAt = finishedAt,

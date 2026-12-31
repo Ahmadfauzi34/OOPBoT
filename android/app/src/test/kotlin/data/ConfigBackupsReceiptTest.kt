@@ -35,7 +35,7 @@ class ConfigBackupsReceiptTest {
     val restore = receipts.restore as BackupReceiptSlot.Running
     assertEquals(1L, restore.seq)
     assertEquals(3_000L, restore.startedAt)
-    assertNull(receipts.writeFailed)
+    assertTrue(receipts.writeFailed.isEmpty())
   }
 
   @Test
@@ -97,7 +97,7 @@ class ConfigBackupsReceiptTest {
     val recorder = BackupReceiptRecorder(BackupReceiptStore(prefs)) { 1_000L }
 
     assertFalse(recorder.markRunning(BackupReceiptKind.CREATE, null))
-    assertEquals(BackupReceiptKind.CREATE, recorder.receipts.value.writeFailed)
+    assertEquals(setOf(BackupReceiptKind.CREATE), recorder.receipts.value.writeFailed)
     // No running marker claims an operation that never started; the old slot stays absent.
     assertEquals(BackupReceiptSlot.Absent, recorder.receipts.value.create)
   }
@@ -113,7 +113,53 @@ class ConfigBackupsReceiptTest {
     )
     val create = recorder.receipts.value.create as BackupReceiptSlot.Terminal
     assertEquals(BackupReceiptStatus.OK, create.status)
-    assertEquals(BackupReceiptKind.CREATE, recorder.receipts.value.writeFailed)
+    assertEquals(setOf(BackupReceiptKind.CREATE), recorder.receipts.value.writeFailed)
+  }
+
+  @Test
+  fun writeFailureStaysNamedPerSlotAcrossOtherSlotSuccess() {
+    val prefs = RefusingSharedPreferences(
+      refuseKeys = mutableSetOf(BackupReceiptKind.CREATE.key),
+      refuseAll = false,
+    )
+    val recorder = BackupReceiptRecorder(BackupReceiptStore(prefs)) { 1_000L }
+
+    assertFalse(recorder.markRunning(BackupReceiptKind.CREATE, null))
+    assertEquals(setOf(BackupReceiptKind.CREATE), recorder.receipts.value.writeFailed)
+    // The other slot writing fine must not clear the create failure.
+    assertTrue(recorder.markRunning(BackupReceiptKind.RESTORE, "backup-1.tar.gz"))
+    recorder.writeTerminal(
+      BackupReceiptKind.RESTORE,
+      receiptTerminal(BackupReceiptStatus.OK, "backup-1.tar.gz", 2_000L),
+    )
+    assertEquals(setOf(BackupReceiptKind.CREATE), recorder.receipts.value.writeFailed)
+    // Only the failed slot's own later success clears it.
+    prefs.refuseKeys.clear()
+    recorder.writeTerminal(
+      BackupReceiptKind.CREATE,
+      info(BackupCredentialsBoundState.KNOWN).receiptTerminal(3_000L),
+    )
+    assertTrue(recorder.receipts.value.writeFailed.isEmpty())
+  }
+
+  @Test
+  fun foreignNameAndVersionRecordAsNotRecorded() {
+    val foreign = info(BackupCredentialsBoundState.KNOWN).copy(
+      name = "../evil.tar.gz",
+      oopbotVersion = "0.5.49\nsecret",
+    )
+    assertNull(foreign.receiptTerminal(1L).backupName)
+    assertNull(foreign.receiptTerminal(1L).engineVersion)
+    assertNull(receiptTerminal(BackupReceiptStatus.OK, "a/b.tar.gz", 1L).backupName)
+    assertNull(receiptTerminal(BackupReceiptStatus.OK, ".hidden.tar.gz", 1L).backupName)
+    assertEquals(
+      "oopbot-config-20261231.tar.gz",
+      receiptTerminal(BackupReceiptStatus.OK, "oopbot-config-20261231.tar.gz", 1L).backupName,
+    )
+    assertEquals("0.5.49", validVersion("0.5.49"))
+    assertEquals("1.0.0-beta.1", validVersion("1.0.0-beta.1"))
+    assertNull(validVersion("v1"))
+    assertNull(validVersion("1.0"))
   }
 
   @Test
@@ -127,11 +173,14 @@ class ConfigBackupsReceiptTest {
     )
     val create = recorder.receipts.value.create as BackupReceiptSlot.Terminal
     assertEquals(2L, create.seq)
-    assertNull(recorder.receipts.value.writeFailed)
+    assertTrue(recorder.receipts.value.writeFailed.isEmpty())
   }
 
   /** SharedPreferences whose synchronous commit always refuses, like a full disk. */
-  private class RefusingSharedPreferences : SharedPreferences {
+  private class RefusingSharedPreferences(
+    val refuseKeys: MutableSet<String> = mutableSetOf(),
+    private val refuseAll: Boolean = true,
+  ) : SharedPreferences {
     private val data = HashMap<String, Any?>()
 
     override fun getAll(): MutableMap<String, *> = HashMap(data)
@@ -151,7 +200,11 @@ class ConfigBackupsReceiptTest {
     ) = Unit
 
     private inner class RefusingEditor : SharedPreferences.Editor {
-      override fun putString(key: String?, value: String?): SharedPreferences.Editor = this
+      private val pending = HashMap<String, String?>()
+      override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+        if (key != null) pending[key] = value
+        return this
+      }
       override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = this
       override fun putInt(key: String?, value: Int): SharedPreferences.Editor = this
       override fun putLong(key: String?, value: Long): SharedPreferences.Editor = this
@@ -159,7 +212,11 @@ class ConfigBackupsReceiptTest {
       override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = this
       override fun remove(key: String?): SharedPreferences.Editor = this
       override fun clear(): SharedPreferences.Editor = this
-      override fun commit(): Boolean = false
+      override fun commit(): Boolean {
+        if (refuseAll || pending.keys.any { it in refuseKeys }) return false
+        data.putAll(pending)
+        return true
+      }
       override fun apply() = Unit
     }
   }
