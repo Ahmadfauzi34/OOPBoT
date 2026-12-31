@@ -160,6 +160,13 @@ class ConfigBackupsReceiptTest {
     assertEquals("1.0.0-beta.1", validVersion("1.0.0-beta.1"))
     assertNull(validVersion("v1"))
     assertNull(validVersion("1.0"))
+    // Re-audit #218 Low1: a pattern-valid but absurd version is capped like names.
+    val hugeVersion = "1.0.0-" + "a".repeat(100_000)
+    assertNull(validVersion(hugeVersion))
+    assertNull(
+      info(BackupCredentialsBoundState.KNOWN).copy(oopbotVersion = hugeVersion)
+        .receiptTerminal(1L).engineVersion,
+    )
   }
 
   @Test

@@ -182,7 +182,9 @@ internal fun validBackupName(name: String?): String? = name?.takeIf {
 }
 
 /** A plain release version (`0.5.49`, optional `-`/`+` suffix), else not recorded. */
-internal fun validVersion(version: String?): String? = version?.takeIf { VERSION_PATTERN.matches(it) }
+internal fun validVersion(version: String?): String? = version?.takeIf {
+  it.length <= BackupReceiptStore.MAX_TEXT_LENGTH && VERSION_PATTERN.matches(it)
+}
 
 private val VERSION_PATTERN = Regex("""\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?""")
 

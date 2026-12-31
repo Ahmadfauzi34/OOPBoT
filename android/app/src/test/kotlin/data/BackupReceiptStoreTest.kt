@@ -231,4 +231,25 @@ class BackupReceiptStoreTest {
     assertEquals(null, running.backupName)
     assertEquals(0L, running.startedAt)
   }
+
+  @Test
+  fun absurdVersionLengthDegradesByNameOnRead() {
+    // Re-audit #218 Low1: pattern-valid but 100k-char versions must not render whole.
+    val huge = "1.0.0-" + "a".repeat(100_000)
+    val prefs = InMemorySharedPreferences(
+      mapOf(
+        BackupReceiptKind.CREATE.key to
+          """{"v":1,"state":"terminal","seq":3,"status":"OK","codes":[],"finishedAt":9,""" +
+          """"engineVersion":"$huge","apkVersion":"$huge"}""",
+      ),
+    )
+    val terminal = BackupReceiptStore(prefs).read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
+    assertEquals(null, terminal.engineVersion)
+    assertEquals(null, terminal.apkVersion)
+    assertEquals(
+      setOf(BackupReceiptField.ENGINE_VERSION, BackupReceiptField.APK_VERSION),
+      terminal.degradedFields,
+    )
+    assertTrue(terminal.prominent)
+  }
 }
