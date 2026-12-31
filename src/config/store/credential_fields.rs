@@ -125,6 +125,38 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("sslcert")
         || (n.ends_with("certificate") && !n.ends_with("cacertificate"))
         || (n.ends_with("certificates") && !n.ends_with("cacertificates"))
+        // Sisa kandidat formal #78: frasa pemulihan, kunci
+        // gpg/pgp/aktivasi/produk/serial, keystore, pasangan
+        // kunci (publicKeyPair dikecualikan), penunjuk
+        // koneksi databaseUrl/dsn, materi pem, path berkas
+        // materi. Sufiks eksplisit; metadata *Id/*Name aman.
+        || [
+            "recoveryphrase", "recoveryphrases", "gpgkey", "gpgkeys",
+            "pgpkey", "pgpkeys", "activationkey", "activationkeys",
+            "productkey", "productkeys", "serialkey", "serialkeys",
+            "keystore", "keystores", "databaseurl", "databaseurls",
+            "dsn", "dsns", "pem", "pems", "certfile", "certfiles",
+            "seedfile", "seedfiles", "mnemonicfile", "mnemonicfiles",
+            "pemfile", "pemfiles",
+        ]
+        .iter()
+        .any(|suffix| n.ends_with(suffix))
+        || (n.ends_with("keypair") && !n.ends_with("publickeypair"))
+        || (n.ends_with("keypairs") && !n.ends_with("publickeypairs"))
+        // Keluarga kode sekali pakai: daftar eksplisit,
+        // bukan code generik (statusCode/countryCode aman).
+        // nonce/salt/csrf/xsrf sengaja tetap aman: bukan
+        // rahasia berdiri sendiri, varian token tertangkap.
+        || [
+            "otpcode", "otpcodes", "mfacode", "mfacodes",
+            "verificationcode", "verificationcodes", "securitycode",
+            "securitycodes", "backupcode", "backupcodes", "magiclink",
+            "magiclinks", "invitecode", "invitecodes", "twofactorcode",
+            "twofactorcodes", "authcode", "authcodes", "logincode",
+            "logincodes", "resetcode", "resetcodes",
+        ]
+        .iter()
+        .any(|suffix| n.ends_with(suffix))
         // Ambigu diputuskan sempit (persis + sufiks):
         // pin/otp/jwt/oauth2 rahasia, metadata
         // pinnedVersion/jwtExpiry/oauth2Enabled aman.
