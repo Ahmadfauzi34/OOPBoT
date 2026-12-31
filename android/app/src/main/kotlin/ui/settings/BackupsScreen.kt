@@ -3,6 +3,7 @@ package app.oopbot.ui.settings
 import android.content.Context
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import app.oopbot.core.platform.TermuxBuild
 import app.oopbot.data.BackupOutcome
 import app.oopbot.data.BackupTask
 import app.oopbot.data.ConfigBackups
+import app.oopbot.host.BackupCredentialsBoundState
 import app.oopbot.host.BackupInfo
 import app.oopbot.host.Backups
 import app.oopbot.host.HostRejected
@@ -184,13 +186,19 @@ private fun TaskSection(task: BackupTask?, list: BackupList, onCreate: () -> Uni
       }
     }
     task?.progress?.let { line ->
-      ProgressLine(
-        line,
-        Modifier.padding(
+      Text(
+        text = line,
+        modifier = Modifier.fillMaxWidth().padding(
           start = OopbotTokens.Spacing.s16,
           end = OopbotTokens.Spacing.s16,
           bottom = OopbotTokens.Spacing.s12,
         ),
+        color = oopbotColors.foregroundMuted,
+        fontFamily = OopbotFonts.mono,
+        fontSize = OopbotTokens.FontSize.code,
+        lineHeight = OopbotTokens.LineHeight.code,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }
@@ -244,7 +252,7 @@ private fun BackupRow(backup: BackupInfo, enabled: Boolean, onRestore: () -> Uni
   val context = LocalContext.current
   val colors = oopbotColors
   val size = Formatter.formatShortFileSize(context, backup.size)
-  val subtitle =
+  val base =
     when {
       backup.error != null -> stringResource(R.string.backups_unreadable, backup.name, backup.error.localized())
 
@@ -255,6 +263,9 @@ private fun BackupRow(backup: BackupInfo, enabled: Boolean, onRestore: () -> Uni
 
       else -> size
     }
+  val boundCaption = BackupBoundCaption.of(backup.credentialsBoundState, backup.credentialsBoundDegraded)
+  val bound = stringResource(boundCaption.textRes)
+  val subtitle = "$base\n$bound"
   SettingsRow(title = backupTime(context, backup), subtitle = subtitle) {
     if (backup.error == null) {
       RoundIconButton(
@@ -275,6 +286,29 @@ private fun BackupRow(backup: BackupInfo, enabled: Boolean, onRestore: () -> Uni
   }
 }
 
+/**
+ * Credential-bound caption states (D1): fixed UI copy from the code, never machine text, a standing note not a
+ * warning; wire unreadable and degraded foreign values stay distinct, and a degraded bound never captions as known.
+ */
+internal enum class BackupBoundCaption(@StringRes val textRes: Int) {
+  KNOWN(R.string.backups_bound_known),
+  UNKNOWN_LEGACY(R.string.backups_bound_unknown_legacy),
+  ABSENT_LEGACY(R.string.backups_bound_absent_legacy),
+  UNREADABLE(R.string.backups_bound_unreadable),
+  UNREADABLE_DEGRADED(R.string.backups_bound_unreadable_degraded),
+  ;
+
+  companion object {
+    fun of(state: BackupCredentialsBoundState, degraded: Boolean): BackupBoundCaption = when {
+      degraded -> UNREADABLE_DEGRADED
+      state == BackupCredentialsBoundState.KNOWN -> KNOWN
+      state == BackupCredentialsBoundState.UNKNOWN_LEGACY -> UNKNOWN_LEGACY
+      state == BackupCredentialsBoundState.ABSENT_LEGACY -> ABSENT_LEGACY
+      else -> UNREADABLE
+    }
+  }
+}
+
 @Composable
 private fun OutcomeCaption(outcome: BackupOutcome, failed: String) {
   val (text, color) =
@@ -284,21 +318,6 @@ private fun OutcomeCaption(outcome: BackupOutcome, failed: String) {
       is BackupOutcome.Failed -> (outcome.message ?: failed) to oopbotColors.destructive
     }
   SettingsCaption(text = text, color = color)
-}
-
-/** The latest line of a backup or restore's progress, on one monospace line. */
-@Composable
-private fun ProgressLine(line: String, modifier: Modifier = Modifier) {
-  Text(
-    text = line,
-    modifier = modifier.fillMaxWidth(),
-    color = oopbotColors.foregroundMuted,
-    fontFamily = OopbotFonts.mono,
-    fontSize = OopbotTokens.FontSize.code,
-    lineHeight = OopbotTokens.LineHeight.code,
-    maxLines = 1,
-    overflow = TextOverflow.Ellipsis,
-  )
 }
 
 private fun backupTime(context: Context, backup: BackupInfo): String = DateUtils.formatDateTime(
