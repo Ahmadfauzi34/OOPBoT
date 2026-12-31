@@ -40,10 +40,8 @@ pub(super) fn restore_best_effort_notes(config_dir: &Path) -> BestEffortNotes {
     let migrate = crate::common::system_dir::migrate_machine_entries(config_dir)
         .map(|outcome| outcome.errors)
         .map_err(|error| error.to_string());
-    if let Ok(errors) = &migrate {
-        for error in errors {
-            eprintln!("[oopbot] migrasi system/ sebagian gagal: {error}");
-        }
+    for line in migrate_log_lines(&migrate) {
+        eprintln!("{line}");
     }
     let cleanup = crate::config::store::cleanup_legacy_credential_copies(config_dir)
         .map_err(|error| error);
@@ -58,6 +56,22 @@ pub(super) fn restore_best_effort_notes(config_dir: &Path) -> BestEffortNotes {
         migrate,
         cleanup.map_err(|error| error.to_string()),
     )
+}
+
+/// Baris log lama kedua sel migrasi, persis wrapper
+/// start-path `migrate_machine_entries_best_effort`:
+/// `Ok(errors)` per error, `Err` bootstrap satu baris
+/// (tak ada yang pindah, root tetap dibaca).
+fn migrate_log_lines(migrate: &Result<Vec<String>, String>) -> Vec<String> {
+    match migrate {
+        Ok(errors) => errors
+            .iter()
+            .map(|error| format!("[oopbot] migrasi system/ sebagian gagal: {error}"))
+            .collect(),
+        Err(error) => vec![format!(
+            "[oopbot] migrasi system/ gagal ({error}); entri mesin tetap dibaca dari root"
+        )],
+    }
 }
 
 /// Murni atas hasil dua langkah: kode tepat sekali,
@@ -111,7 +125,23 @@ fn collect_notes(
 
 #[cfg(test)]
 mod tests {
-    use super::collect_notes;
+    use super::{collect_notes, migrate_log_lines};
+
+    #[test]
+    fn migrate_log_lines_both_cells() {
+        assert!(migrate_log_lines(&Ok(Vec::new())).is_empty());
+        assert_eq!(
+            migrate_log_lines(&Ok(vec!["satu".into(), "dua".into()])),
+            [
+                "[oopbot] migrasi system/ sebagian gagal: satu",
+                "[oopbot] migrasi system/ sebagian gagal: dua",
+            ]
+        );
+        assert_eq!(
+            migrate_log_lines(&Err("probe".into())),
+            ["[oopbot] migrasi system/ gagal (probe); entri mesin tetap dibaca dari root"]
+        );
+    }
 
     fn temp_root(label: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
