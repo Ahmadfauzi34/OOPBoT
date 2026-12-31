@@ -5,6 +5,8 @@ import app.oopbot.core.platform.KeepAliveHandle
 import app.oopbot.host.BackupCredentialsBoundState
 import app.oopbot.host.BackupInfo
 import app.oopbot.host.Backups
+import app.oopbot.host.EngineVersionReport
+import app.oopbot.host.EngineVersionState
 import app.oopbot.host.HostClient
 import app.oopbot.host.HostRejected
 import java.io.IOException
@@ -189,45 +191,52 @@ internal fun validVersion(version: String?): String? = version?.takeIf {
 private val VERSION_PATTERN = Regex("""\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?""")
 
 /**
- * Coded terminal receipt for a created backup. The host outcome carries no warning codes,
- * skip count, or retained paths yet, and ConfigBackups has no APK version source, so those
- * stay empty/null — the stated bound, not a claim of completeness. An older engine that did
- * not report the bound ([BackupCredentialsBoundState.ABSENT_LEGACY]) records bound null
- * (not recorded), never known and never a legacy manifest's unknown.
+ * Coded terminal receipt for a created backup; skew/unknown of the serving engine (D3) is a
+ * warning code, skip/retained/APK-version stay empty/null (stated bound), and an engine that
+ * did not report the bound records bound null, never known or a legacy manifest's unknown.
  */
-internal fun BackupInfo.receiptTerminal(finishedAt: Long): BackupReceiptTerminal = BackupReceiptTerminal(
-  status = BackupReceiptStatus.OK,
-  codes = emptyList(),
-  boundState = when (credentialsBoundState) {
-    BackupCredentialsBoundState.KNOWN -> BackupBoundState.KNOWN
-    BackupCredentialsBoundState.UNKNOWN_LEGACY -> BackupBoundState.UNKNOWN_LEGACY
-    BackupCredentialsBoundState.UNREADABLE -> BackupBoundState.UNREADABLE
-    BackupCredentialsBoundState.ABSENT_LEGACY -> null
-  },
-  skipCount = null,
-  retainedPaths = emptyList(),
-  backupName = validBackupName(name),
-  engineVersion = validVersion(oopbotVersion),
-  apkVersion = null,
-  finishedAt = finishedAt,
-)
+internal fun BackupInfo.receiptTerminal(finishedAt: Long, report: EngineVersionReport): BackupReceiptTerminal =
+  BackupReceiptTerminal(
+    status = if (report.isMatch) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
+    codes = skewCodes(report),
+    boundState = when (credentialsBoundState) {
+      BackupCredentialsBoundState.KNOWN -> BackupBoundState.KNOWN
+      BackupCredentialsBoundState.UNKNOWN_LEGACY -> BackupBoundState.UNKNOWN_LEGACY
+      BackupCredentialsBoundState.UNREADABLE -> BackupBoundState.UNREADABLE
+      BackupCredentialsBoundState.ABSENT_LEGACY -> null
+    },
+    skipCount = null,
+    retainedPaths = emptyList(),
+    backupName = validBackupName(name),
+    engineVersion = validVersion(report.reported),
+    apkVersion = null,
+    finishedAt = finishedAt,
+  )
 
 /** Coded terminal receipt for a restore or a failure; machine messages never enter the store. */
 internal fun receiptTerminal(
   status: BackupReceiptStatus,
   backupName: String?,
   finishedAt: Long,
+  report: EngineVersionReport? = null,
 ): BackupReceiptTerminal = BackupReceiptTerminal(
-  status = status,
-  codes = emptyList(),
+  status = if (status == BackupReceiptStatus.OK && report?.isMatch == false) BackupReceiptStatus.WARNING else status,
+  codes = report?.let { skewCodes(it) }.orEmpty(),
   boundState = null,
   skipCount = null,
   retainedPaths = emptyList(),
   backupName = validBackupName(backupName),
-  engineVersion = null,
+  engineVersion = validVersion(report?.reported),
   apkVersion = null,
   finishedAt = finishedAt,
 )
+
+/** Skew/unknown of the serving engine as receipt codes (D3); match carries none. */
+internal fun skewCodes(report: EngineVersionReport): List<BackupReceiptCode> = when (report.state) {
+  EngineVersionState.MATCH -> emptyList()
+  EngineVersionState.UNKNOWN -> listOf(BackupReceiptCode.ENGINE_VERSION_UNKNOWN)
+  EngineVersionState.SKEW_OLDER, EngineVersionState.SKEW_NEWER -> listOf(BackupReceiptCode.ENGINE_VERSION_SKEW)
+}
 
 /**
  * Backups of the engine's configuration, kept in Termux. Backups and restores run in [scope], so leaving the screen that
@@ -270,12 +279,12 @@ internal class ConfigBackups(
   suspend fun delete(name: String) = hostClient.deleteBackup(name)
 
   fun create() = run(BackupTask.Creating(), BackupReceiptKind.CREATE, null) {
-    val info = keepAlive.acquire("backing up").use { hostClient.createBackup(::progress) }
-    BackupOutcome.Created to info.receiptTerminal(System.currentTimeMillis())
+    val (info, report) = keepAlive.acquire("backing up").use { hostClient.createBackup(::progress) }
+    BackupOutcome.Created to info.receiptTerminal(System.currentTimeMillis(), report)
   }
 
   fun restore(name: String) = run(BackupTask.Restoring(name), BackupReceiptKind.RESTORE, name) {
-    keepAlive.acquire("restoring").use {
+    val report = keepAlive.acquire("restoring").use {
       registry.stopAll()
       try {
         hostClient.restoreBackup(name, ::progress)
@@ -286,7 +295,7 @@ internal class ConfigBackups(
     }
     accounts.refresh()
     sessions.refresh()
-    BackupOutcome.Restored to receiptTerminal(BackupReceiptStatus.OK, name, System.currentTimeMillis())
+    BackupOutcome.Restored to receiptTerminal(BackupReceiptStatus.OK, name, System.currentTimeMillis(), report)
   }
 
   private fun progress(line: String) {

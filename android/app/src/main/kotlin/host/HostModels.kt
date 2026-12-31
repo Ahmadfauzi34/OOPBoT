@@ -46,6 +46,8 @@ internal data class BackupInfo(
   val credentialsBoundState: BackupCredentialsBoundState,
   /** The bound field was present but foreign or wrong-typed and degraded to [BackupCredentialsBoundState.UNREADABLE]. */
   val credentialsBoundDegraded: Boolean = false,
+  /** Creator version present but wrong-typed/outside pattern: unreadable-field, distinct from absent (D3). */
+  val versionDegraded: Boolean = false,
 ) {
   companion object {
     fun from(json: JSONObject): BackupInfo {
@@ -54,12 +56,18 @@ internal data class BackupInfo(
         name = json.getString("name"),
         size = json.optLong("size"),
         createdAt = runCatching { Instant.parse(json.optString("createdAt")).toEpochMilli() }.getOrDefault(0L),
-        oopbotVersion = json.opt("oopbotVersion") as? String,
+        oopbotVersion = creatorVersion(json),
         error = HostText.field(json, "error"),
         credentialsBoundState = bound.first,
         credentialsBoundDegraded = bound.second,
+        versionDegraded = json.has("oopbotVersion") && creatorVersion(json) == null &&
+          json.opt("oopbotVersion") != JSONObject.NULL,
       )
     }
+
+    /** Creator version validated by the same plain pattern; foreign text never forwards verbatim. */
+    private fun creatorVersion(json: JSONObject): String? =
+      EngineVersionReport.validatedVersion(json.opt("oopbotVersion"))
 
     private fun boundState(json: JSONObject): Pair<BackupCredentialsBoundState, Boolean> =
       if (!json.has("credentialsBoundState")) {
@@ -75,8 +83,16 @@ internal data class BackupInfo(
   }
 }
 
-/** The backups folder, the backups in it (newest first), and held staging lines needing attention. */
-internal data class Backups(val dir: String, val backups: List<BackupInfo>, val stagingHold: List<String> = emptyList())
+/**
+ * The backups folder, the backups in it (newest first), held staging lines needing attention, and the
+ * serving engine's version state captured from the list channel's hello (D3).
+ */
+internal data class Backups(
+  val dir: String,
+  val backups: List<BackupInfo>,
+  val stagingHold: List<String> = emptyList(),
+  val engineVersion: EngineVersionReport,
+)
 
 /**
  * One engine session file; times are epoch milliseconds. [cwdExists] is false once its workspace folder is gone.

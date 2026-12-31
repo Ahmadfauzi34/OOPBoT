@@ -277,27 +277,31 @@ internal class HostClient(
 
   /** The backups folder in Termux and its backups, newest first. */
   suspend fun backups(): Backups {
-    val data = utilityCall("backups", JSONObject())
+    val (data, report) = utilityCallWithVersion("backups", JSONObject())
     return Backups(
       data.optString("dir"),
       data.optJSONArray("backups").objects().map(BackupInfo::from),
       data.optJSONArray("stagingHold").strings(),
+      report,
     )
   }
 
   /** Backs up the configuration (OOPBoT's config folder without sessions, caches and logs); returns the new backup. */
-  suspend fun createBackup(onProgress: (String) -> Unit): BackupInfo = BackupInfo.from(
-    call("backup_create", JSONObject(), BACKUP_TIMEOUT_MILLIS, progress(onProgress)).getJSONObject("backup"),
-  )
+  suspend fun createBackup(onProgress: (String) -> Unit): Pair<BackupInfo, EngineVersionReport> {
+    val (data, report) = callWithVersion("backup_create", JSONObject(), BACKUP_TIMEOUT_MILLIS, progress(onProgress))
+    return BackupInfo.from(data.getJSONObject("backup")) to report
+  }
 
   /** Replaces the configuration with backup [name]'s; sessions stay. Every chat's OOPBoT must be stopping already. */
-  suspend fun restoreBackup(name: String, onProgress: (String) -> Unit) {
-    call("backup_restore", JSONObject().put("name", name), BACKUP_TIMEOUT_MILLIS, progress(onProgress))
-  }
+  suspend fun restoreBackup(name: String, onProgress: (String) -> Unit): EngineVersionReport = callWithVersion(
+    "backup_restore",
+    JSONObject().put("name", name),
+    BACKUP_TIMEOUT_MILLIS,
+    progress(onProgress),
+  ).second
 
-  suspend fun deleteBackup(name: String) {
-    utilityCall("backup_delete", JSONObject().put("name", name))
-  }
+  suspend fun deleteBackup(name: String): EngineVersionReport =
+    utilityCallWithVersion("backup_delete", JSONObject().put("name", name)).second
 
   /** Updates every extension package in OOPBoT's settings that isn't pinned to a version. */
   suspend fun updateExtensions(onProgress: (String) -> Unit) {
@@ -509,12 +513,17 @@ internal class HostClient(
    * Asks the shared `utility` host for one-off operation [op], starting the host when none is running, and returns
    * the operation's data as [call] does for a host of its own.
    */
-  private suspend fun utilityCall(op: String, params: JSONObject): JSONObject {
+  private suspend fun utilityCall(op: String, params: JSONObject): JSONObject = utilityCallWithVersion(op, params).first
+
+  /** As [utilityCall], with the serving channel's version state captured on that operation (D3). */
+  private suspend fun utilityCallWithVersion(op: String, params: JSONObject): Pair<JSONObject, EngineVersionReport> {
     val message = JSONObject().put("type", UTILITY_REQUEST).put("op", op).put("params", params)
-    // SharedHost is main-thread confined, and callers come from any dispatcher.
-    val result = withContext(Dispatchers.Main.immediate) { utility.request(message, DEFAULT_TIMEOUT_MILLIS) }
+    val (result, hello) = withContext(Dispatchers.Main.immediate) {
+      utility.requestWithHello(message, DEFAULT_TIMEOUT_MILLIS)
+    }
     HostRejected.from(result)?.let { throw it }
-    return result.optJSONObject("data") ?: JSONObject()
+    val data = result.optJSONObject("data") ?: JSONObject()
+    return data to EngineVersionReport.fromHello(hello, expectedOopbotVersion)
   }
 
   private suspend fun call(
@@ -522,7 +531,15 @@ internal class HostClient(
     params: JSONObject,
     timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
     onLine: suspend (HostChannel, JSONObject) -> Unit = { _, _ -> },
-  ): JSONObject {
+  ): JSONObject = callWithVersion(mode, params, timeoutMillis, onLine).first
+
+  /** As [call], with the serving channel's version state captured on that operation (D3). */
+  private suspend fun callWithVersion(
+    mode: String,
+    params: JSONObject,
+    timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+    onLine: suspend (HostChannel, JSONObject) -> Unit = { _, _ -> },
+  ): Pair<JSONObject, EngineVersionReport> {
     val channel = connect(mode)
     try {
       val result = withTimeoutOrNull(timeoutMillis) {
@@ -534,7 +551,8 @@ internal class HostClient(
         } ?: throw HostFailure.Disconnected()
       } ?: throw HostFailure.Timeout()
       HostRejected.from(result)?.let { throw it }
-      return result.optJSONObject("data") ?: JSONObject()
+      val data = result.optJSONObject("data") ?: JSONObject()
+      return data to EngineVersionReport.fromHello(channel.hello, expectedOopbotVersion)
     } finally {
       channel.close()
     }

@@ -31,9 +31,9 @@ import app.oopbot.data.ConfigBackups
 import app.oopbot.host.BackupCredentialsBoundState
 import app.oopbot.host.BackupInfo
 import app.oopbot.host.Backups
+import app.oopbot.host.EngineVersionReport
 import app.oopbot.host.HostRejected
 import app.oopbot.ui.LocalTransitionSettled
-import app.oopbot.ui.chat.ConfirmDialog
 import app.oopbot.ui.components.RoundIconButton
 import app.oopbot.ui.components.SimmeringPot
 import app.oopbot.ui.components.SnackbarStackState
@@ -69,11 +69,16 @@ internal fun BackupsScreen(onBack: () -> Unit) {
   var reloads by remember { mutableIntStateOf(0) }
   var restoring by remember { mutableStateOf<BackupInfo?>(null) }
   var deleting by remember { mutableStateOf<BackupInfo?>(null) }
+  var ackedSkew by remember { mutableStateOf<EngineVersionReport?>(null) }
   val failed = stringResource(R.string.provider_failed)
   val idle = task == null
   val list = rememberBackupList(backups, idle, reloads)
+  val report = (list as? BackupList.Loaded)?.backups?.engineVersion
   SettingsPage(title = stringResource(R.string.backups_title), onBack = onBack, snackbar = snackbar) {
     TaskSection(task, list, onCreate = backups::create)
+    (list as? BackupList.Loaded)?.backups?.engineVersion?.let {
+      BackupSkewSection(it, receipts, ackedSkew) { ackedSkew = it }
+    }
     outcome?.let { OutcomeCaption(it, failed) }
     BackupReceiptSection(
       receipts = receipts,
@@ -89,34 +94,29 @@ internal fun BackupsScreen(onBack: () -> Unit) {
       onDelete = { deleting = it },
     )
   }
-  restoring?.let { backup ->
-    ConfirmDialog(
-      title = stringResource(R.string.backups_restore_title),
-      text = stringResource(R.string.backups_restore_text, backupTime(context, backup)),
-      confirmLabel = stringResource(R.string.backups_restore),
-      destructive = true,
-      icon = R.drawable.ic_lucide_archive_restore,
-      onConfirm = {
-        restoring = null
-        backups.restore(backup.name)
-      },
-      onDismiss = { restoring = null },
-    )
-  }
-  deleting?.let { backup ->
-    DeleteDialog(
-      backup = backup,
-      onConfirm = {
-        deleting = null
+  BackupDialogs(
+    restoring = restoring,
+    deleting = deleting,
+    report = report,
+    onRestore = {
+      val name = restoring?.name
+      restoring = null
+      if (name != null) backups.restore(name)
+    },
+    onDismissRestore = { restoring = null },
+    onDelete = {
+      val name = deleting?.name
+      deleting = null
+      if (name != null) {
         scope.launch {
-          val error = deleteBackup(backups, backup.name)
+          val error = deleteBackup(backups, name)
           reloads++
           if (error != null) snackbar.show(error.ifEmpty { failed })
         }
-      },
-      onDismiss = { deleting = null },
-    )
-  }
+      }
+    },
+    onDismissDelete = { deleting = null },
+  )
 }
 
 @Composable
@@ -130,25 +130,6 @@ private fun rememberBackupList(backups: ConfigBackups, idle: Boolean, reloads: I
     list = loaded
   }
   return list
-}
-
-/** Names a file that isn't a readable backup, since its time is only when the file last changed. */
-@Composable
-private fun DeleteDialog(backup: BackupInfo, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-  val context = LocalContext.current
-  ConfirmDialog(
-    title = stringResource(R.string.backups_delete_title),
-    text = if (backup.error != null) {
-      stringResource(R.string.backups_delete_file_text, backup.name)
-    } else {
-      stringResource(R.string.backups_delete_text, backupTime(context, backup))
-    },
-    confirmLabel = stringResource(R.string.backups_delete),
-    destructive = true,
-    icon = R.drawable.ic_lucide_trash_2,
-    onConfirm = onConfirm,
-    onDismiss = onDismiss,
-  )
 }
 
 private suspend fun loadBackups(backups: ConfigBackups): BackupList = try {
@@ -262,6 +243,8 @@ private fun BackupRow(backup: BackupInfo, enabled: Boolean, onRestore: () -> Uni
     when {
       backup.error != null -> stringResource(R.string.backups_unreadable, backup.name, backup.error.localized())
 
+      backup.versionDegraded -> "$size · " + stringResource(R.string.backups_version_unreadable)
+
       backup.oopbotVersion != null -> {
         val version = stringResource(R.string.settings_oopbot_version, backup.oopbotVersion)
         "$size · $version"
@@ -326,7 +309,7 @@ private fun OutcomeCaption(outcome: BackupOutcome, failed: String) {
   SettingsCaption(text = text, color = color)
 }
 
-private fun backupTime(context: Context, backup: BackupInfo): String = DateUtils.formatDateTime(
+internal fun backupTime(context: Context, backup: BackupInfo): String = DateUtils.formatDateTime(
   context,
   backup.createdAt,
   DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_YEAR or
