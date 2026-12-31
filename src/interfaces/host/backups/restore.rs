@@ -1,14 +1,14 @@
 //! Restore handler: preserve system/credentials, swap
 //! the live tree, land staged entries, preserve back.
 
-use super::restore_rollback::{
-    landed_failure_data, note_rollback, rollback_abort, rollback_landed, rollback_moved,
-};
+use super::restore_best_effort::RestoreSkips;
+use super::restore_landed::finish_landed_restore;
+use super::restore_rollback::{note_rollback, rollback_abort, rollback_landed, rollback_moved};
 use super::restore_stage::{restore_abort, stage_backup_restore, StagedRestore};
 use super::staged_guard::restore_preserved_system;
 use super::staging::set_mode;
 use super::{BACKUP_CREDENTIAL_EXCLUDED, BACKUP_EXCLUDED, BACKUP_SYSTEM_EXCLUDED};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::Path;
 
 pub(in crate::interfaces::host) fn handle_backup_restore(
@@ -179,49 +179,22 @@ pub(in crate::interfaces::host) fn handle_backup_restore(
         );
     }
 
-    // Preserve kembali: gagal tidak boleh menghapus old_dir
-    // (auth aktif di dalamnya); laporkan path retensi.
-    if let Err(e) = restore_preserved_system(config_dir, &preserve_dir) {
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!(
-                "Restore landed but preserved credentials could not be put back: {}; retained at {}",
-                e,
-                preserve_dir.display()
-            ),
-            "data": landed_failure_data("preservedRetained", &preserve_dir, "rollback_incomplete")
-        });
-    }
-    for dir in [&old_dir, &staging] {
-        if let Err(e) = std::fs::remove_dir_all(dir) {
-            return json!({
-                "type": "oopbot_result",
-                "ok": false,
-                "code": "io_error",
-                "error": format!(
-                    "Restore landed but staging cleanup failed: {}; retained at {}",
-                    e,
-                    dir.display()
-                ),
-                "data": landed_failure_data("stagingRetained", dir, "staging_retained")
-            });
-        }
-    }
-    // Best-effort sesudah landing: gagalnya berkode di
-    // data hasil untuk receipt, bukan senyap (formal #72).
-    let notes = super::restore_best_effort::restore_best_effort_notes(config_dir);
-    json!({
-        "type": "oopbot_result",
-        "ok": true,
-        "data": notes.success_data(
+    // Landed: preserve put-back, cleanup, and best-effort
+    // notes finish in the landed seam; a failure there is
+    // a coded WARNING in ok data, not an ERROR erasing
+    // the landing (formal #90 candidates).
+    finish_landed_restore(
+        config_dir,
+        &preserve_dir,
+        &old_dir,
+        &staging,
+        RestoreSkips {
             credentials_skipped,
             corrupt_config_skipped,
             non_json_config_skipped,
             skipped_links,
-        )
-    })
+        },
+    )
 }
 
 #[cfg(test)]

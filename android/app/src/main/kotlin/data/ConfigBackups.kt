@@ -241,11 +241,20 @@ internal class ConfigBackups(
     // A refresh failure after landing must not erase the
     // restore's codes: WARNING receipt with refresh_failed
     // plus the wire codes, outcome still Failed (KAMBUHAN
-    // silent-after-success class, formal #86/#88).
+    // silent-after-success class, formal #86/#88/#90). The
+    // accounts producer swallows its failure into
+    // refreshError instead of throwing, so read it back
+    // after refresh() and code it exactly like a throwing
+    // producer; the sessions refresh only enqueues an
+    // async load, so its later failure stays uncoded
+    // (stated bound), as does a non-IOException /
+    // non-HostRejected throw, which leaves the running
+    // marker (stated bound).
     val refreshFailure = try {
       accounts.refresh()
+      val swallowed = accounts.refreshError.value
       sessions.refresh()
-      null
+      swallowedRefreshFailure(swallowed)
     } catch (failure: IOException) {
       // Null message must not read as success (audit #228 L2):
       // null is the success value of refreshFailure.

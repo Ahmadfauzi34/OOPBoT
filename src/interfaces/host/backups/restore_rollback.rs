@@ -3,9 +3,8 @@
 //! own seam so restore.rs stays under the size gate
 //! (LOC boundary).
 
-use super::restore_best_effort::failure_data;
 use super::restore_stage::restore_abort_coded;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::Path;
 
 
@@ -116,15 +115,6 @@ pub(super) fn rollback_abort(
         },
         &retained,
     )
-}
-
-/// Failure data after landing: legacy fields kept,
-/// receipt codes/retained added from the same seam.
-pub(super) fn landed_failure_data(field: &str, retained: &Path, code: &'static str) -> Value {
-    let mut data = failure_data(&[code], &[retained.to_path_buf()]);
-    data["restored"] = json!(true);
-    data[field] = json!(retained.to_string_lossy());
-    data
 }
 
 #[cfg(test)]

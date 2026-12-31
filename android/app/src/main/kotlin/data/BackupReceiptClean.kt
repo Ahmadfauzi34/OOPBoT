@@ -30,31 +30,42 @@ internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupR
 
 /**
  * Coded terminal receipt for a created backup; skew/unknown of the serving engine (D3) is a
- * warning code, the skipped-credential count rides along without a code (exclusion is by design;
- * a warning on every create would train ignoring it), retained/APK-version stay empty/null
- * (stated bound), and an engine that did not report the bound records bound null, never known
- * or a legacy manifest's unknown.
+ * warning code, and an unreadable credentials bound (including a degraded foreign wire value,
+ * which the host seam already reads as UNREADABLE) is a WARNING coded bound_unreadable, prominent
+ * until acked, instead of an OK receipt (formal #90 candidates); known, unknown-legacy, and
+ * absent-legacy bounds keep their current status. The skipped-credential count rides along
+ * without a code (exclusion is by design; a warning on every create would train ignoring it),
+ * retained/APK-version stay empty/null (stated bound), and an engine that did not report the
+ * bound records bound null, never known or a legacy manifest's unknown.
  */
 internal fun BackupInfo.receiptTerminal(
   finishedAt: Long,
   report: EngineVersionReport,
   skipCount: Int? = null,
-): BackupReceiptTerminal = BackupReceiptTerminal(
-  status = if (report.isMatch) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
-  codes = skewCodes(report),
-  boundState = when (credentialsBoundState) {
-    BackupCredentialsBoundState.KNOWN -> BackupBoundState.KNOWN
-    BackupCredentialsBoundState.UNKNOWN_LEGACY -> BackupBoundState.UNKNOWN_LEGACY
-    BackupCredentialsBoundState.UNREADABLE -> BackupBoundState.UNREADABLE
-    BackupCredentialsBoundState.ABSENT_LEGACY -> null
-  },
-  skipCount = skipCount,
-  retainedPaths = emptyList(),
-  backupName = validBackupName(name),
-  engineVersion = validVersion(report.reported),
-  apkVersion = null,
-  finishedAt = finishedAt,
-)
+): BackupReceiptTerminal {
+  val codes = skewCodes(report) +
+    if (credentialsBoundState == BackupCredentialsBoundState.UNREADABLE) {
+      listOf(BackupReceiptCode.BOUND_UNREADABLE)
+    } else {
+      emptyList()
+    }
+  return BackupReceiptTerminal(
+    status = if (codes.isEmpty()) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
+    codes = codes,
+    boundState = when (credentialsBoundState) {
+      BackupCredentialsBoundState.KNOWN -> BackupBoundState.KNOWN
+      BackupCredentialsBoundState.UNKNOWN_LEGACY -> BackupBoundState.UNKNOWN_LEGACY
+      BackupCredentialsBoundState.UNREADABLE -> BackupBoundState.UNREADABLE
+      BackupCredentialsBoundState.ABSENT_LEGACY -> null
+    },
+    skipCount = skipCount,
+    retainedPaths = emptyList(),
+    backupName = validBackupName(name),
+    engineVersion = validVersion(report.reported),
+    apkVersion = null,
+    finishedAt = finishedAt,
+  )
+}
 
 /** Skew/unknown of the serving engine as receipt codes (D3); match carries none. */
 internal fun skewCodes(report: EngineVersionReport): List<BackupReceiptCode> = when (report.state) {
@@ -119,9 +130,11 @@ internal fun receiptPathsField(json: JSONObject, degraded: MutableSet<BackupRece
 }
 
 /**
- * Restore terminal after landing: a refresh failure keeps the restore's own codes/skip/retained
- * and adds [BackupReceiptCode.REFRESH_FAILED] as a WARNING (the restore landed), outcome Failed;
- * a clean refresh is the plain OK/warning-by-code receipt, outcome Restored.
+ * Restore terminal after landing: a landed warning (preserve put-back or cleanup failed after
+ * landing) or a refresh failure keeps the restore's own codes/skip/retained as a WARNING receipt
+ * (the restore landed; a refresh failure also adds [BackupReceiptCode.REFRESH_FAILED]), outcome
+ * Failed with the machine message, which never enters the receipt; both together name both
+ * messages. A clean landing and refresh is the plain OK/warning-by-code receipt, outcome Restored.
  */
 internal fun restoreOutcomeTerminal(
   name: String,
@@ -130,8 +143,9 @@ internal fun restoreOutcomeTerminal(
   outcome: BackupRestoreOutcome,
   refreshFailure: String?,
 ): Pair<BackupOutcome, BackupReceiptTerminal> {
+  val failure = listOfNotNull(outcome.landedWarning, refreshFailure).joinToString("; ").ifEmpty { null }
   val terminal = receiptTerminal(
-    if (refreshFailure == null) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
+    if (failure == null) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
     name,
     finishedAt,
     report,
@@ -140,12 +154,19 @@ internal fun restoreOutcomeTerminal(
     skipCount = outcome.credentialsSkipped,
     retainedPaths = outcome.retainedPaths,
   )
-  return if (refreshFailure == null) {
+  return if (failure == null) {
     BackupOutcome.Restored to terminal
   } else {
-    BackupOutcome.Failed(refreshFailure) to terminal
+    BackupOutcome.Failed(failure) to terminal
   }
 }
+
+/**
+ * A refresh failure the accounts repository swallowed into `refreshError` (read after `refresh()`)
+ * as the refresh-failure message, coded exactly like a throwing producer; null stays clean and a
+ * blank message still names the failure instead of reading as success.
+ */
+internal fun swallowedRefreshFailure(refreshError: String?): String? = refreshError?.ifBlank { "refresh failed" }
 
 /**
  * Failure terminal: a host rejection's coded data (rollback/staging codes, retained paths) rides

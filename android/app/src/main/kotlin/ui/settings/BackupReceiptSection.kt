@@ -91,6 +91,7 @@ internal enum class BackupReceiptCodeCaption(@StringRes val textRes: Int) {
   ENGINE_VERSION_SKEW(R.string.backups_receipt_code_engine_version_skew),
   ENGINE_VERSION_UNKNOWN(R.string.backups_receipt_code_engine_version_unknown),
   REFRESH_FAILED(R.string.backups_receipt_code_refresh_failed),
+  BOUND_UNREADABLE(R.string.backups_receipt_code_bound_unreadable),
   UNKNOWN_CODE(R.string.backups_receipt_code_unknown),
   ;
 
@@ -103,6 +104,7 @@ internal enum class BackupReceiptCodeCaption(@StringRes val textRes: Int) {
       BackupReceiptCode.ENGINE_VERSION_SKEW -> ENGINE_VERSION_SKEW
       BackupReceiptCode.ENGINE_VERSION_UNKNOWN -> ENGINE_VERSION_UNKNOWN
       BackupReceiptCode.REFRESH_FAILED -> REFRESH_FAILED
+      BackupReceiptCode.BOUND_UNREADABLE -> BOUND_UNREADABLE
       BackupReceiptCode.UNKNOWN_CODE -> UNKNOWN_CODE
     }
   }

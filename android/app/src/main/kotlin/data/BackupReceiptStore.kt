@@ -16,23 +16,6 @@ internal enum class BackupReceiptStatus { OK, WARNING, ERROR, UNKNOWN }
 /** Credential-bound tri-state (D1): known, legacy backup without a bound, or bound unreadable. */
 internal enum class BackupBoundState { KNOWN, UNKNOWN_LEGACY, UNREADABLE }
 
-/** Named receipt notes. Unknown codes from a newer version degrade to [UNKNOWN_CODE], never free text. */
-internal enum class BackupReceiptCode(val wire: String) {
-  CREDENTIALS_SKIPPED("credentials_skipped"),
-  BEST_EFFORT_FAILED("best_effort_failed"),
-  STAGING_RETAINED("staging_retained"),
-  ROLLBACK_INCOMPLETE("rollback_incomplete"),
-  ENGINE_VERSION_SKEW("engine_version_skew"),
-  ENGINE_VERSION_UNKNOWN("engine_version_unknown"),
-  REFRESH_FAILED("refresh_failed"),
-  UNKNOWN_CODE("unknown-code"),
-  ;
-
-  companion object {
-    fun fromWire(wire: String): BackupReceiptCode = entries.firstOrNull { it.wire == wire } ?: UNKNOWN_CODE
-  }
-}
-
 /** A receipt field that was present but foreign or wrong-typed, degraded by name (D1/D2 per-field). */
 internal enum class BackupReceiptField {
   STATE,
