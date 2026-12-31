@@ -331,6 +331,29 @@ class HostModelsWireContractTest {
     assertEquals(2, BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 2.0)).credentialsSkipped)
   }
 
+  @Test
+  fun createOutcomeParsesSkippedCredentialsAndLegacyAbsent() {
+    val backup = JSONObject()
+      .put("name", "backup-1.tar.gz")
+      .put("size", 42)
+      .put("createdAt", 1_000L)
+    val created = BackupRestoreOutcome.createFrom(
+      JSONObject().put("backup", backup).put("skippedCredentials", JSONArray(listOf("auth.json", ".env", 42))),
+    )
+    assertEquals("backup-1.tar.gz", created.info.name)
+    assertEquals(2, created.credentialsSkipped)
+    assertNull(BackupRestoreOutcome.createFrom(JSONObject().put("backup", backup)).credentialsSkipped)
+    // Failure data through the same seam: rollback/staging codes + retained.
+    val failed = BackupRestoreOutcome.from(
+      JSONObject()
+        .put("receiptCodes", JSONArray(listOf("staging_retained")))
+        .put("retainedPaths", JSONArray(listOf("/home/backups/.staging-1"))),
+    )
+    assertEquals(listOf("staging_retained"), failed.receiptCodes)
+    assertEquals(listOf("/home/backups/.staging-1"), failed.retainedPaths)
+    assertNull(failed.credentialsSkipped)
+  }
+
   private companion object {
     const val TIMEOUT = 5_000L
     val ABSENT = Any()

@@ -24,6 +24,7 @@ internal enum class BackupReceiptCode(val wire: String) {
   ROLLBACK_INCOMPLETE("rollback_incomplete"),
   ENGINE_VERSION_SKEW("engine_version_skew"),
   ENGINE_VERSION_UNKNOWN("engine_version_unknown"),
+  REFRESH_FAILED("refresh_failed"),
   UNKNOWN_CODE("unknown-code"),
   ;
 
