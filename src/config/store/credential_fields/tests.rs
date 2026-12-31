@@ -199,6 +199,12 @@ fn credential_field_pattern_formal78_grid() {
         "otpCodes",
         "backupCodes",
         "tlsCertFile",
+        "gpgKeys",
+        "dsns",
+        "pems",
+        "mfaCodes",
+        "magicLinks",
+        "certFiles",
     ] {
         assert!(is_credential_field(name), "{name} harus kredensial");
     }
