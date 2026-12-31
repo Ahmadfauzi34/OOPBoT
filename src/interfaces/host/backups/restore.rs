@@ -1,90 +1,15 @@
-//! Handler restore: preserve system/kredensial, swap
-//! pohon hidup, landing staged, preserve kembali.
+//! Restore handler: preserve system/credentials, swap
+//! the live tree, land staged entries, preserve back.
 
+use super::restore_rollback::{
+    landed_failure_data, note_rollback, rollback_abort, rollback_landed, rollback_moved,
+};
 use super::restore_stage::{restore_abort, stage_backup_restore, StagedRestore};
 use super::staged_guard::restore_preserved_system;
 use super::staging::set_mode;
 use super::{BACKUP_CREDENTIAL_EXCLUDED, BACKUP_EXCLUDED, BACKUP_SYSTEM_EXCLUDED};
 use serde_json::{json, Value};
 use std::path::Path;
-
-// Rollback tidak boleh senyap: kegagalan dikumpulkan
-// berpath (tanpa isi) dan ditempel ke error asal.
-fn note_rollback(
-    failures: &mut Vec<String>,
-    what: String,
-    result: std::io::Result<()>,
-    allow_not_found: bool,
-) {
-    if let Err(e) = result {
-        if !(allow_not_found && e.kind() == std::io::ErrorKind::NotFound) {
-            failures.push(format!("{}: {}", what, e));
-        }
-    }
-}
-
-fn rollback_note(failures: Vec<String>) -> String {
-    if failures.is_empty() {
-        String::new()
-    } else {
-        format!("; rollback incomplete, retained: {}", failures.join("; "))
-    }
-}
-
-fn rollback_moved(old_dir: &Path, config_dir: &Path, names: &[String]) -> Vec<String> {
-    let mut failures = Vec::new();
-    for name in names {
-        let from = old_dir.join(name);
-        let to = config_dir.join(name);
-        note_rollback(
-            &mut failures,
-            format!("{} -> {}", from.display(), to.display()),
-            std::fs::rename(&from, &to),
-            false,
-        );
-    }
-    failures
-}
-
-fn rollback_landed(config_dir: &Path, names: &[String]) -> Vec<String> {
-    let mut failures = Vec::new();
-    for name in names {
-        let path = config_dir.join(name);
-        let result = match path.symlink_metadata() {
-            Ok(md) if md.is_dir() && !md.file_type().is_symlink() => {
-                std::fs::remove_dir_all(&path)
-            }
-            Ok(_) => std::fs::remove_file(&path),
-            Err(e) => Err(e),
-        };
-        note_rollback(&mut failures, path.display().to_string(), result, true);
-    }
-    failures
-}
-
-fn rollback_abort(
-    staging: &Path,
-    msg: &str,
-    not_started: bool,
-    preserve_dir: &Path,
-    rollback: Result<(), String>,
-    failures: Vec<String>,
-) -> Value {
-    restore_abort(
-        staging,
-        "io_error",
-        format!(
-            "Failed to {} (restore {}){}{}",
-            msg,
-            if not_started { "not started" } else { "rolled back" },
-            rollback
-                .err()
-                .map(|e| format!("; preserved entries retained in {}: {}", preserve_dir.display(), e))
-                .unwrap_or_default(),
-            rollback_note(failures)
-        ),
-    )
-}
 
 pub(in crate::interfaces::host) fn handle_backup_restore(
     config_dir: &Path,
@@ -145,16 +70,26 @@ pub(in crate::interfaces::host) fn handle_backup_restore(
     }
     if let Some(msg) = preserve_error {
         let rollback = restore_preserved_system(config_dir, &preserve_dir);
-        let mut failures = Vec::new();
+        let (mut failures, mut retained) = (Vec::new(), Vec::new());
         if rollback.is_ok() {
             note_rollback(
                 &mut failures,
+                &mut retained,
                 old_dir.display().to_string(),
+                old_dir.clone(),
                 std::fs::remove_dir_all(&old_dir),
                 true,
             );
         }
-        return rollback_abort(&staging, &msg, true, &preserve_dir, rollback, failures);
+        return rollback_abort(
+            &staging,
+            &msg,
+            true,
+            &preserve_dir,
+            rollback,
+            failures,
+            retained,
+        );
     }
 
     // Pohon hidup non-excluded pindah ke old_dir; gagal rename di
@@ -187,9 +122,17 @@ pub(in crate::interfaces::host) fn handle_backup_restore(
         Err(e) => move_error = Some(format!("read config dir: {}", e)),
     }
     if let Some(msg) = move_error {
-        let failures = rollback_moved(&old_dir, config_dir, &moved_old);
+        let (failures, retained) = rollback_moved(&old_dir, config_dir, &moved_old);
         let rollback = restore_preserved_system(config_dir, &preserve_dir);
-        return rollback_abort(&staging, &msg, false, &preserve_dir, rollback, failures);
+        return rollback_abort(
+            &staging,
+            &msg,
+            false,
+            &preserve_dir,
+            rollback,
+            failures,
+            retained,
+        );
     }
 
     let mut landed: Vec<String> = Vec::new();
@@ -220,10 +163,20 @@ pub(in crate::interfaces::host) fn handle_backup_restore(
         Err(e) => land_error = Some(format!("read staged config: {}", e)),
     }
     if let Some(msg) = land_error {
-        let mut failures = rollback_landed(config_dir, &landed);
-        failures.extend(rollback_moved(&old_dir, config_dir, &moved_old));
+        let (mut failures, mut retained) = rollback_landed(config_dir, &landed);
+        let (moved_failures, moved_retained) = rollback_moved(&old_dir, config_dir, &moved_old);
+        failures.extend(moved_failures);
+        retained.extend(moved_retained);
         let rollback = restore_preserved_system(config_dir, &preserve_dir);
-        return rollback_abort(&staging, &msg, false, &preserve_dir, rollback, failures);
+        return rollback_abort(
+            &staging,
+            &msg,
+            false,
+            &preserve_dir,
+            rollback,
+            failures,
+            retained,
+        );
     }
 
     // Preserve kembali: gagal tidak boleh menghapus old_dir
@@ -238,7 +191,7 @@ pub(in crate::interfaces::host) fn handle_backup_restore(
                 e,
                 preserve_dir.display()
             ),
-            "data": { "restored": true, "preservedRetained": preserve_dir.to_string_lossy() }
+            "data": landed_failure_data("preservedRetained", &preserve_dir, "rollback_incomplete")
         });
     }
     for dir in [&old_dir, &staging] {
@@ -252,7 +205,7 @@ pub(in crate::interfaces::host) fn handle_backup_restore(
                     e,
                     dir.display()
                 ),
-                "data": { "restored": true, "stagingRetained": dir.to_string_lossy() }
+                "data": landed_failure_data("stagingRetained", dir, "staging_retained")
             });
         }
     }
@@ -274,7 +227,7 @@ pub(in crate::interfaces::host) fn handle_backup_restore(
 #[cfg(test)]
 mod tests {
     use super::super::handle_backup_create;
-    use super::{handle_backup_restore, rollback_landed, rollback_moved, rollback_note};
+    use super::handle_backup_restore;
     use serde_json::json;
 
     fn temp_root(label: &str) -> std::path::PathBuf {
@@ -317,31 +270,6 @@ mod tests {
             std::fs::read_to_string(config.join("system/auth.json")).unwrap(),
             r#"{"p":{"apiKey":"kunci-aktif"}}"#
         );
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn rollback_failures_name_retained_paths_notfound_rules() {
-        let root = temp_root("rollback-note");
-        let (old, config) = (root.join("old"), root.join("config"));
-        std::fs::create_dir_all(config.join("blocked")).unwrap();
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(config.join("blocked/anak.txt"), "x").unwrap();
-        std::fs::write(old.join("blocked"), "lama").unwrap();
-        let names = vec!["blocked".to_string(), "hilang".to_string()];
-        let failures = rollback_moved(&old, &config, &names);
-        assert_eq!(failures.len(), 2, "{:?}", failures);
-        assert!(failures[0].contains(&old.join("blocked").display().to_string()));
-        assert!(failures[1].contains("hilang"));
-        assert!(rollback_note(failures).starts_with("; rollback incomplete, retained: "));
-        assert_eq!(rollback_note(Vec::new()), "");
-        // Hapus landed: sudah hilang diam, path mustahil bersuara.
-        assert!(rollback_landed(&config, &["sudah-hilang".to_string()]).is_empty());
-        let not_dir = root.join("berkas");
-        std::fs::write(&not_dir, "x").unwrap();
-        let failures = rollback_landed(&not_dir, &["x".to_string()]);
-        assert_eq!(failures.len(), 1);
-        assert!(failures[0].contains(&not_dir.join("x").display().to_string()));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

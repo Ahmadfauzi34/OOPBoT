@@ -2,10 +2,7 @@ package app.oopbot.data
 
 import app.oopbot.core.platform.AgentPoolControl
 import app.oopbot.core.platform.KeepAliveHandle
-import app.oopbot.host.BackupCredentialsBoundState
-import app.oopbot.host.BackupInfo
 import app.oopbot.host.Backups
-import app.oopbot.host.EngineVersionReport
 import app.oopbot.host.HostClient
 import app.oopbot.host.HostRejected
 import java.io.IOException
@@ -186,29 +183,6 @@ internal fun validVersion(version: String?): String? = version?.takeIf {
 private val VERSION_PATTERN = Regex("""\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?""")
 
 /**
- * Coded terminal receipt for a created backup; skew/unknown of the serving engine (D3) is a
- * warning code, skip/retained/APK-version stay empty/null (stated bound), and an engine that
- * did not report the bound records bound null, never known or a legacy manifest's unknown.
- */
-internal fun BackupInfo.receiptTerminal(finishedAt: Long, report: EngineVersionReport): BackupReceiptTerminal =
-  BackupReceiptTerminal(
-    status = if (report.isMatch) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
-    codes = skewCodes(report),
-    boundState = when (credentialsBoundState) {
-      BackupCredentialsBoundState.KNOWN -> BackupBoundState.KNOWN
-      BackupCredentialsBoundState.UNKNOWN_LEGACY -> BackupBoundState.UNKNOWN_LEGACY
-      BackupCredentialsBoundState.UNREADABLE -> BackupBoundState.UNREADABLE
-      BackupCredentialsBoundState.ABSENT_LEGACY -> null
-    },
-    skipCount = null,
-    retainedPaths = emptyList(),
-    backupName = validBackupName(name),
-    engineVersion = validVersion(report.reported),
-    apkVersion = null,
-    finishedAt = finishedAt,
-  )
-
-/**
  * Backups of the engine's configuration, kept in Termux. Backups and restores run in [scope], so leaving the screen that
  * started one neither cancels it nor loses its outcome; one runs at a time. A restore replaces the configuration but
  * never the sessions, so every chat's engine is stopped first and the chats on screen start again afterwards with the
@@ -249,8 +223,9 @@ internal class ConfigBackups(
   suspend fun delete(name: String) = hostClient.deleteBackup(name)
 
   fun create() = run(BackupTask.Creating(), BackupReceiptKind.CREATE, null) {
-    val (info, report) = keepAlive.acquire("backing up").use { hostClient.createBackup(::progress) }
-    BackupOutcome.Created to info.receiptTerminal(System.currentTimeMillis(), report)
+    val (created, report) = keepAlive.acquire("backing up").use { hostClient.createBackup(::progress) }
+    BackupOutcome.Created to
+      created.info.receiptTerminal(System.currentTimeMillis(), report, created.credentialsSkipped)
   }
 
   fun restore(name: String) = run(BackupTask.Restoring(name), BackupReceiptKind.RESTORE, name) {
@@ -263,17 +238,22 @@ internal class ConfigBackups(
         withContext(NonCancellable) { registry.restartShown() }
       }
     }
-    accounts.refresh()
-    sessions.refresh()
-    BackupOutcome.Restored to receiptTerminal(
-      BackupReceiptStatus.OK,
-      name,
-      System.currentTimeMillis(),
-      report,
-      wireCodes = outcome.receiptCodes,
-      skipCount = outcome.credentialsSkipped,
-      retainedPaths = outcome.retainedPaths,
-    )
+    // A refresh failure after landing must not erase the
+    // restore's codes: WARNING receipt with refresh_failed
+    // plus the wire codes, outcome still Failed (KAMBUHAN
+    // silent-after-success class, formal #86/#88).
+    val refreshFailure = try {
+      accounts.refresh()
+      sessions.refresh()
+      null
+    } catch (failure: IOException) {
+      // Null message must not read as success (audit #228 L2):
+      // null is the success value of refreshFailure.
+      failure.message ?: "refresh failed"
+    } catch (rejected: HostRejected) {
+      rejected.error.ifBlank { "refresh failed" }
+    }
+    restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, refreshFailure)
   }
 
   private fun progress(line: String) {
@@ -307,10 +287,10 @@ internal class ConfigBackups(
           outcome
         }
       } catch (failure: IOException) {
-        recordFailure(kind, backupName)
+        recordFailure(kind, backupName, null)
         BackupOutcome.Failed(failure.message)
       } catch (rejected: HostRejected) {
-        recordFailure(kind, backupName)
+        recordFailure(kind, backupName, rejected)
         BackupOutcome.Failed(rejected.error)
       } finally {
         taskState.value = null
@@ -318,9 +298,9 @@ internal class ConfigBackups(
     }
   }
 
-  private suspend fun recordFailure(kind: BackupReceiptKind, backupName: String?) {
+  private suspend fun recordFailure(kind: BackupReceiptKind, backupName: String?, rejected: HostRejected?) {
     withContext(Dispatchers.IO) {
-      recorder.writeTerminal(kind, receiptTerminal(BackupReceiptStatus.ERROR, backupName, System.currentTimeMillis()))
+      recorder.writeTerminal(kind, failureTerminal(backupName, System.currentTimeMillis(), rejected))
     }
   }
 }

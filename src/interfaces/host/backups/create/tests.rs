@@ -1,4 +1,4 @@
-use super::handle_backup_create;
+use super::{create_error, handle_backup_create};
 
 #[test]
 fn create_seam_archive_excludes_credentials_and_names_skips() {
@@ -108,5 +108,29 @@ fn create_seam_archive_excludes_credentials_and_names_skips() {
     let settings = String::from_utf8_lossy(&settings.stdout).to_string();
     assert!(!settings.contains("kunci-rahasia"), "{}", settings);
     assert!(settings.contains("dark"), "{}", settings);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn create_error_codes_only_real_retention() {
+    let root = std::env::temp_dir().join(format!(
+        "oopbot-create-error-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let retained = root.join("staging");
+    std::fs::create_dir_all(&retained).unwrap();
+    let coded = create_error("failed".into(), vec![retained.clone(), root.join("gone")]);
+    assert_eq!(coded["data"]["receiptCodes"][0], "staging_retained");
+    assert_eq!(
+        coded["data"]["retainedPaths"],
+        serde_json::json!([retained.to_string_lossy()])
+    );
+    let clean = create_error("failed".into(), vec![root.join("gone")]);
+    assert_eq!(clean["data"], serde_json::json!({}));
     let _ = std::fs::remove_dir_all(&root);
 }
