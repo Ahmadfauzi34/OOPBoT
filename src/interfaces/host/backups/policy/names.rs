@@ -59,4 +59,13 @@ pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "goss.yaml", "dgoss.yaml", "vagrantfile.rb", "berksfile.rb",
     "gemfile.rb", "rakefile.rb", "capfile.rb", "deploy.rb",
     "thorfile.rb",
+    "id_xmss", "id_mldsa44_ed25519", "id_mldsa87_p384", "id_ecdsa384_sk",
+    ".s3cfg", ".boto", ".curlrc", "gradle.properties",
+    "local.properties", "key.properties", "nuget.config", "wp-config.php",
+    "logins.json", "key4.db", "cookies.sqlite", ".bash_history",
+    ".zsh_history", ".python_history", ".node_repl_history", "credentials.tfrc.json",
+    "credentials.toml", "accesstokens.json", "azureprofile.json", "credentials.db",
+    "access_tokens.db", "identity", "database.yml", ".gitconfig",
+    "capfile", "fastfile", "ansible.yaml", "playbook.yaml",
+    "site.yaml", "login data", "cookies", "web data",
 ];

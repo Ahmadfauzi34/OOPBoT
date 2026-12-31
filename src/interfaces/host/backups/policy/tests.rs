@@ -314,3 +314,35 @@ fn credential_file_name_formal94_grid() {
         assert!(!is_credential_file_name(name), "{name} must pass");
     }
 }
+
+#[test]
+fn credential_file_name_batch1_grid() {
+    for name in [
+        "authkey.p8", "key.pgp", "client.ovpn", "vault.kdb",
+        "cert.pkcs12", "login.keychain", "login.keychain-db",
+        "vault.psafe3", "export.1pif", "store.bks", "key.pvk",
+        "sign.snk", "key.pri", "host.rdp", "btc.wallet",
+        "phrase.mnemonic", "vault.agilekeychain", "vault.opvault",
+        "secret.age", "id_xmss", "id_mldsa44_ed25519",
+        "id_mldsa87_p384", "id_ecdsa384_sk", ".s3cfg", ".boto",
+        ".curlrc", "gradle.properties", "local.properties",
+        "key.properties", "nuget.config", "wp-config.php",
+        "logins.json", "key4.db", "cookies.sqlite", ".bash_history",
+        ".zsh_history", ".python_history", ".node_repl_history",
+        "Login Data", "Cookies", "Web Data", "credentials.tfrc.json",
+        "credentials.toml", "accessTokens.json", "azureProfile.json",
+        "credentials.db", "access_tokens.db", "identity",
+        "database.yml", ".gitconfig", "Capfile", "Fastfile",
+        "ansible.yaml", "playbook.yaml", "site.yaml",
+        "ssh_host_rsa_key", "ssh_host_ed25519_key", "group_vars.yml",
+    ] {
+        assert!(is_credential_file_name(name), "{name} must be credential");
+    }
+    for name in [
+        "package.json", "pubring.kbx", "config.yml", "notes.md",
+        "id_rsa.pub", "cert.crt", "data.enc", "app.mobileprovision",
+        "application.yml", "appsettings.json", "backup.zip",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} must pass");
+    }
+}
