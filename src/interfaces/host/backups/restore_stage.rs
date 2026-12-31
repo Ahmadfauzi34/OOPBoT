@@ -27,9 +27,8 @@ pub(super) fn restore_abort(staging: &Path, code: &str, msg: String) -> Value {
     restore_abort_coded(staging, code, msg, &[], &[])
 }
 
-/// Coded abort: the caller's codes/retained merge with
-/// staging retention when its own cleanup fails — never
-/// silent, retained only what still exists (failure_data).
+/// Coded abort; retained staging is named first so the
+/// cap cannot bury the path the text and code claim.
 pub(super) fn restore_abort_coded(
     staging: &Path,
     code: &str,
@@ -42,12 +41,9 @@ pub(super) fn restore_abort_coded(
     let cleanup_note = match std::fs::remove_dir_all(staging) {
         Ok(()) => String::new(),
         Err(e) => {
-            // NotFound after cleanup is not retention: the
-            // code and the retained text only when staging
-            // truly still exists (formal #90 candidates).
             if staging.symlink_metadata().is_ok() {
                 codes.push("staging_retained");
-                retained.push(staging.to_path_buf());
+                retained.insert(0, staging.to_path_buf());
                 format!("; staging retained at {}: {}", staging.display(), e)
             } else {
                 String::new()
@@ -235,7 +231,7 @@ pub(super) fn stage_backup_restore(
 
 #[cfg(test)]
 mod tests {
-    use super::{restore_abort, stage_backup_restore};
+    use super::{restore_abort, restore_abort_coded, stage_backup_restore};
     use serde_json::json;
 
     #[test]
@@ -259,6 +255,18 @@ mod tests {
         assert!(kept["error"].as_str().unwrap().contains(&text), "{}", kept);
         assert_eq!(kept["data"]["receiptCodes"], json!(["staging_retained"]), "{}", kept);
         assert_eq!(kept["data"]["retainedPaths"], json!([present.to_string_lossy()]), "{}", kept);
+        // Cap cell: 16 caller paths cannot bury staging.
+        let caller: Vec<_> = (0..16)
+            .map(|i| {
+                let path = root.join(format!("kept-{i}"));
+                std::fs::write(&path, "x").unwrap();
+                path
+            })
+            .collect();
+        let capped = restore_abort_coded(&present, "io_error", "Restore stopped".into(), &[], &caller);
+        let paths = capped["data"]["retainedPaths"].as_array().unwrap();
+        assert_eq!(paths.len(), 16, "{}", capped);
+        assert_eq!(paths[0], present.to_string_lossy().as_ref(), "{}", capped);
         let _ = std::fs::remove_dir_all(&root);
     }
 

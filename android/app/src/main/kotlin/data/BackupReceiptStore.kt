@@ -30,6 +30,7 @@ internal enum class BackupReceiptField {
   ENGINE_VERSION,
   APK_VERSION,
   ACKED,
+  DEGRADED_FIELDS,
 }
 
 /** What one receipt slot holds. Absent, unreadable, running-unknown, and terminal are distinct states. */
@@ -79,6 +80,7 @@ internal data class BackupReceiptTerminal(
   val engineVersion: String?,
   val apkVersion: String?,
   val finishedAt: Long,
+  val degradedFields: Set<BackupReceiptField> = emptySet(),
 )
 
 /**
@@ -125,6 +127,9 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       .put("finishedAt", receipt.finishedAt)
       .put("acked", false)
     receipt.boundState?.let { json.put("boundState", it.name) }
+    if (receipt.degradedFields.isNotEmpty()) {
+      json.put("degradedFields", JSONArray(receipt.degradedFields.map { it.name }))
+    }
     receipt.skipCount?.let { json.put("skipCount", it.coerceAtLeast(0)) }
     bounded(receipt.backupName)?.let { json.put("backupName", it) }
     bounded(receipt.engineVersion)?.let { json.put("engineVersion", it) }
@@ -181,6 +186,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     val degraded = mutableSetOf<BackupReceiptField>()
     if (json.opt("state") != STATE_TERMINAL) degraded += BackupReceiptField.STATE
     val status = statusField(json, degraded)
+    degraded += storedDegradedFields(json, degraded)
     return BackupReceiptSlot.Terminal(
       seq = seqField(json, degraded),
       status = status,
@@ -285,31 +291,6 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     val value = json.opt("acked")
     if (value != null && value !is Boolean && !json.isNull("acked")) degraded += BackupReceiptField.ACKED
     return value == true
-  }
-
-  /**
-   * Absent or wrong-typed codes degrade by name, distinct from a legitimately empty list.
-   * KAMBUHAN-kelas permukaan store (audit #226): filter and distinct before cap like the wire, so
-   * non-string or repeated foreign entries cannot bury a later valid code; a non-string entry
-   * degrades CODES by name instead of minting UNKNOWN_CODE rows. Bound: 16 distinct foreign
-   * strings still fill the cap (each UNKNOWN_CODE, receipt stays prominent).
-   */
-  private fun codesField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): List<BackupReceiptCode> {
-    val array = json.opt("codes") as? JSONArray
-    if (array == null) degraded += BackupReceiptField.CODES
-    return array?.let { codes ->
-      (0 until codes.length()).asSequence()
-        .map { index ->
-          val entry = codes.opt(index)
-          if (entry !is String) degraded += BackupReceiptField.CODES
-          entry as? String
-        }
-        .filterNotNull()
-        .distinct()
-        .take(MAX_CODES)
-        .map { BackupReceiptCode.fromWire(it) }
-        .toList()
-    }.orEmpty()
   }
 
   companion object {

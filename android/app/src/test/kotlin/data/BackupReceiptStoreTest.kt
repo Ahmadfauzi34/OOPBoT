@@ -157,6 +157,16 @@ class BackupReceiptStoreTest {
     assertEquals(emptySet<BackupReceiptField>(), codesEmpty.degradedFields)
     assertFalse(codesEmpty.prominent)
 
+    // Stored degraded markers read back; a malformed list degrades by name.
+    val marked = slot(
+      """{"v":1,"state":"terminal","seq":1,"status":"WARNING","codes":[],"finishedAt":1,"degradedFields":["BOUND_STATE"]}""",
+    )
+    assertEquals(setOf(BackupReceiptField.BOUND_STATE), marked.degradedFields)
+    val malformed = slot(
+      """{"v":1,"state":"terminal","seq":1,"status":"OK","codes":[],"finishedAt":1,"degradedFields":"x"}""",
+    )
+    assertEquals(setOf(BackupReceiptField.DEGRADED_FIELDS), malformed.degradedFields)
+
     // bound absen tetap null; stempel tipe-salah bernama, bukan epoch menyamar.
     val boundAbsent = slot("""{"v":1,"state":"terminal","seq":1,"status":"OK","codes":[],"finishedAt":"soon"}""")
     assertEquals(null, boundAbsent.boundState)
