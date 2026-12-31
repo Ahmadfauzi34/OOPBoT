@@ -92,6 +92,24 @@ pub(in crate::interfaces::host) fn validate_backup_path(config_dir: &Path, name:
     Ok(backups_dir(config_dir).join(name))
 }
 
+/// Batas kredensial kanonik yang ditulis create.rs ke manifest;
+/// info hanya meneruskan keadaannya, bukan teks manifest.
+const KNOWN_CREDENTIALS_BOUND: &str =
+    "known patterns only; workspace/memori/data copied verbatim, neutral-named secrets not recognized";
+
+/// Tri-state batas (D1): known hanya teks kanonik persis;
+/// manifest terbaca tanpa field/kosong/asing = unknown_legacy
+/// (teks suntingan tak pernah diteruskan); gagal baca =
+/// unreadable, sejalan field error.
+fn credentials_bound_state(manifest: Option<&Value>) -> &'static str {
+    match manifest {
+        None => "unreadable",
+        Some(m) if m.get("credentialsBound").and_then(|v| v.as_str())
+            == Some(KNOWN_CREDENTIALS_BOUND) => "known",
+        Some(_) => "unknown_legacy",
+    }
+}
+
 pub(in crate::interfaces::host) fn backup_info_json(archive: &Path, name: &str) -> Value {
     let meta = std::fs::metadata(archive).ok();
     let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -118,6 +136,7 @@ pub(in crate::interfaces::host) fn backup_info_json(archive: &Path, name: &str) 
                 "size": size,
                 "createdAt": created_at,
                 "oopbotVersion": oopbot_version,
+                "credentialsBoundState": credentials_bound_state(Some(&manifest)),
                 "error": Value::Null
             })
         }
@@ -126,6 +145,7 @@ pub(in crate::interfaces::host) fn backup_info_json(archive: &Path, name: &str) 
             "size": size,
             "createdAt": fallback_iso,
             "oopbotVersion": Value::Null,
+            "credentialsBoundState": credentials_bound_state(None),
             "error": message,
             "errorI18n": { "key": i18n_key }
         }),
@@ -226,9 +246,26 @@ mod tests {
         let listed = handle_list_backups(&config);
         assert_eq!(listed["data"]["backups"][0]["name"], "oopbot-config-x.tar.gz");
         assert!(listed["data"]["backups"][0]["error"].is_string());
+        assert_eq!(listed["data"]["backups"][0]["credentialsBoundState"], "unreadable");
         let deleted = handle_backup_delete(&config, &json!({ "name": "oopbot-config-x.tar.gz" }));
         assert_eq!(deleted["ok"], true);
         assert!(!archive.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn credentials_bound_state_tri_state_no_manifest_text() {
+        let known = json!({ "credentialsBound": KNOWN_CREDENTIALS_BOUND });
+        assert_eq!(credentials_bound_state(Some(&known)), "known");
+        for m in [
+            json!({}),
+            json!({ "credentialsBound": "" }),
+            json!({ "credentialsBound": "suntikan <b>teks</b>" }),
+            json!({ "credentialsBound": 42 }),
+            json!({ "credentialsBound": null }),
+        ] {
+            assert_eq!(credentials_bound_state(Some(&m)), "unknown_legacy", "{m}");
+        }
+        assert_eq!(credentials_bound_state(None), "unreadable");
     }
 }
