@@ -1,7 +1,7 @@
 //! Daftar nama persis berkas kredensial policy
 //! backup, dipindah verbatim dari policy.rs agar
 //! policy tidak tumbuh melewati gate; kandidat
-//! formal #84/#85 ditambah di akhir daftar.
+//! formal #84/#85/#87 ditambah di akhir daftar.
 
 pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "credentials.json", "credentials", "token.json", "token",
@@ -32,4 +32,10 @@ pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "datadog.yaml", "fluent.conf", "logstash.conf", "filebeat.yml",
     "metricbeat.yml", "zabbix_agentd.conf", "nagios.cfg", "icinga2.conf",
     "helm-values.yaml", "values.yaml",
+    "argocd.yaml", "flux.yaml", "kustomization.yaml", "skaffold.yaml",
+    "tiltfile", "earthfile", "dagger.json", "serverless.yml",
+    "samconfig.toml", "amplify.yml", "netlify.toml", "vercel.json",
+    "firebase.json", ".firebaserc", "supabase.toml", "wrangler.toml",
+    "fly.toml", "render.yaml", "railway.json", "heroku.yml",
+    "app.yaml", "app.yml",
 ];

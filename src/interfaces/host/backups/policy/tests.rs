@@ -204,3 +204,25 @@ fn credential_file_name_formal85_grid() {
         assert!(!is_credential_file_name(name), "{name} harus lolos");
     }
 }
+
+#[test]
+fn credential_file_name_formal87_grid() {
+    for name in [
+        "argocd.yaml", "flux.yaml", "kustomization.yaml",
+        "skaffold.yaml", "tiltfile", "earthfile", "dagger.json",
+        "serverless.yml", "samconfig.toml", "amplify.yml",
+        "netlify.toml", "vercel.json", "firebase.json",
+        ".firebaserc", "supabase.toml", "wrangler.toml",
+        "fly.toml", "render.yaml", "railway.json", "heroku.yml",
+        "app.yaml", "app.yml", "APP.YAML", "values.yaml",
+        "terraform.tfvars",
+    ] {
+        assert!(is_credential_file_name(name), "{name} must be credential");
+    }
+    for name in [
+        "main.tf", "variables.tf", "outputs.tf", "provider.tf",
+        "pubring.kbx", "config.yml", "notes.md",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} must pass");
+    }
+}
