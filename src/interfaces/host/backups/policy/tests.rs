@@ -292,3 +292,25 @@ fn credential_file_name_formal92_grid() {
         assert!(!is_credential_file_name(name), "{name} must pass");
     }
 }
+
+#[test]
+fn credential_file_name_formal94_grid() {
+    for name in [
+        "group_vars.yml", "host_vars.yml", "vars.yml",
+        "defaults.yml", "tasks.yml", "handlers.yml", "roles.yml",
+        "requirements.yml", "galaxy.yml", "meta.yml",
+        "molecule.yml", "converge.yml", "verify.yml",
+        "testinfra.yml", "inspec.yml", "serverspec.yml",
+        "goss.yaml", "dgoss.yaml", "vagrantfile.rb",
+        "berksfile.rb", "gemfile.rb", "rakefile.rb", "capfile.rb",
+        "deploy.rb", "thorfile.rb", "VARS.YML", "ansible.cfg",
+        "terragrunt.hcl",
+    ] {
+        assert!(is_credential_file_name(name), "{name} must be credential");
+    }
+    for name in [
+        "package.json", "pubring.kbx", "config.yml", "notes.md",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} must pass");
+    }
+}
