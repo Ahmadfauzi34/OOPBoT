@@ -40,6 +40,11 @@ pub(in crate::interfaces::host) const BACKUP_SYSTEM_EXCLUDED: &[&str] = &[
 
 pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
+    // pubring.gpg publik: pengecualian eksplisit dari
+    // sufiks .gpg keluarga PGP di bawah.
+    if lower == "pubring.gpg" {
+        return false;
+    }
     BACKUP_CREDENTIAL_EXCLUDED.contains(&lower.as_str())
         || matches!(
             lower.as_str(),
@@ -65,6 +70,28 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
                 | ".pypirc"
                 | ".git-credentials"
                 | "kubeconfig"
+                // Kandidat formal #81: service-account JSON
+                // dan nama kredensial lazim lain.
+                | "service-account.json"
+                | "service_account.json"
+                | "google-credentials.json"
+                | "keystore.json"
+                | "dockerconfig.json"
+                | ".dockerconfigjson"
+                | "aws-credentials"
+                | ".aws-credentials"
+                | "azure-credentials"
+                | "htpasswd"
+                | ".htpasswd"
+                | "shadow"
+                | "passwd"
+                | "vault.yaml"
+                | "vault.yml"
+                | "ssh_config"
+                | "wallet.dat"
+                | "keystore.dat"
+                | "private.der"
+                | "backup.tar.gz"
         )
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
@@ -73,6 +100,7 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
         // .env.* lama (templat terisi lazim bocor).
         || [
             ".p12", ".pfx", ".kdbx", ".keystore", ".jks", ".keytab", ".ppk", ".env", ".envrc",
+            ".asc", ".gpg", "-key.json",
         ]
         .iter()
         .any(|suffix| lower.ends_with(suffix))
@@ -83,6 +111,7 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
         || lower.starts_with(".env.")
         || lower == ".envrc"
         || lower.starts_with("secret")
+        || lower.starts_with("firebase-adminsdk")
         || lower.starts_with("credentials.")
         || lower.starts_with("token.")
         || lower.ends_with(".bak")

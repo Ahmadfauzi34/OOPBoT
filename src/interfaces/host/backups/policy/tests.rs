@@ -110,3 +110,27 @@ fn credentials_bound_state_tri_state_no_manifest_text() {
     }
     assert_eq!(credentials_bound_state(None), "unreadable");
 }
+
+#[test]
+fn credential_file_name_formal81_grid() {
+    for name in [
+        "key.asc", "private.asc", "secring.gpg", "private.gpg",
+        "service-account.json", "service_account.json",
+        "firebase-adminsdk-abc123.json", "google-credentials.json",
+        "gcp-key.json", "keystore.json", "dockerconfig.json",
+        ".dockerconfigjson", "aws-credentials", ".aws-credentials",
+        "azure-credentials", "htpasswd", ".htpasswd", "shadow",
+        "passwd", "vault.yaml", "vault.yml", "ssh_config",
+        "wallet.dat", "keystore.dat", "private.der",
+        "backup.tar.gz", "KEY.ASC", "prod.env", "id_ecdsa",
+    ] {
+        assert!(is_credential_file_name(name), "{name} harus kredensial");
+    }
+    for name in [
+        "pubring.gpg", "cert.der", "cert.p7b", "settings.json",
+        "id_rsa.pub", "env.example", "notes.md", "key.json",
+        "monkey.json", "vault.md", "backup.zip", "photos.tar.gz",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} harus lolos");
+    }
+}
