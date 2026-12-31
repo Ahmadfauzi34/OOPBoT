@@ -62,6 +62,12 @@ pub(super) fn finish_landed_restore(
     let mut staging_legacy: Option<PathBuf> = None;
     for dir in cleanup_dirs {
         if let Err(e) = std::fs::remove_dir_all(dir) {
+            // Already gone is not retention, mirroring the
+            // abort cell: no code, no warning for a folder
+            // that no longer exists (audit #232 L1).
+            if dir.symlink_metadata().is_err() {
+                continue;
+            }
             notes.codes.push("staging_retained");
             notes.retained.push(dir.to_path_buf());
             if staging_legacy.is_none() && dir.symlink_metadata().is_ok() {
@@ -224,6 +230,20 @@ mod tests {
             serde_json::json!([old.to_string_lossy(), staging.to_string_lossy()])
         );
         assert_eq!(done["data"]["stagingRetained"], old.to_string_lossy().as_ref());
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Cleanup folders already gone (audit #232 L1):
+        // mirroring the abort cell, no code and no
+        // warning for retention that does not exist.
+        let root = temp_root("landed-cleanup-gone");
+        let (config, old, staging) = (root.join("config"), root.join("old"), root.join("staging"));
+        std::fs::create_dir_all(config.join("system")).unwrap();
+        let preserve = root.join("gone-preserve");
+        let done = finish_landed_restore(&config, &preserve, &old, &staging, skips());
+        assert_eq!(done["ok"], true, "{}", done);
+        assert_eq!(done["data"]["receiptCodes"], serde_json::json!([]), "{}", done);
+        assert!(done["data"].get("landedWarning").is_none(), "{}", done);
+        assert_eq!(done["data"]["retainedPaths"], serde_json::json!([]), "{}", done);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
