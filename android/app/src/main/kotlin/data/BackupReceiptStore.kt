@@ -180,12 +180,6 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     return if (json == null || !isSchemaV1(json)) BackupReceiptSlot.Unreadable else slotOf(json)
   }
 
-  private fun jsonOrNull(raw: String): JSONObject? = try {
-    JSONObject(raw)
-  } catch (_: Exception) {
-    null
-  }
-
   /** Schema version is exactly integer 1; 1.9 or "1" is a foreign record, not v1. */
   private fun isSchemaV1(json: JSONObject): Boolean {
     val version = json.opt("v")
@@ -339,4 +333,11 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     internal fun bounded(value: String?): String? =
       value?.filterNot { it.isISOControl() }?.trim()?.take(MAX_TEXT_LENGTH)?.ifEmpty { null }
   }
+}
+
+/** Top-level so the store class stays within detekt's TooManyFunctions budget. */
+private fun jsonOrNull(raw: String): JSONObject? = try {
+  JSONObject(raw)
+} catch (_: Exception) {
+  null
 }
