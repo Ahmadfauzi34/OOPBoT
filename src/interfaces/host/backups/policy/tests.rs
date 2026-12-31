@@ -157,3 +157,28 @@ fn credential_file_name_formal82_grid() {
         assert!(!is_credential_file_name(name), "{name} harus lolos");
     }
 }
+
+#[test]
+fn credential_file_name_formal84_grid() {
+    for name in [
+        "terraform.tfstate", "state.tfstate", "tfstate.backup",
+        ".vault-token", "consul-token", "nomad-token",
+        "ansible-vault.yml", "vault-pass.txt", "mysql.conf",
+        "mongod.conf", "elasticsearch.yml", "kibana.yml",
+        "grafana.ini", "prometheus.yml", "pgpass.conf",
+        "ssh-agent.conf", ".gnupg.conf", "session.json",
+        "cookies.json", "localstorage.json", "history.json",
+        "docker-compose.yml", "docker-compose.yaml",
+        "docker-compose.override.yml", "compose.yaml",
+        "compose.yml", ".gitlab-ci.yml", "jenkinsfile",
+        "TERRAFORM.TFSTATE", "seed.txt", "key.asc",
+    ] {
+        assert!(is_credential_file_name(name), "{name} harus kredensial");
+    }
+    for name in [
+        "pubring.kbx", "pubring.gpg", "config.yml", "notes.md",
+        "schema.sql", "settings.json", "compose.md",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} harus lolos");
+    }
+}
