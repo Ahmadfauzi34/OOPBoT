@@ -23,15 +23,37 @@ internal data class BackupRestoreOutcome(
       retainedPaths = strings(data.optJSONArray("retainedPaths")),
     )
 
-    /** The host sends the skipped credential names; the receipt records only how many. */
+    /** The host sends the skipped credential names; the receipt records only how many string names. */
     private fun skipCount(value: Any?): Int? = when (value) {
-      is JSONArray -> value.length()
-      is Number -> value.takeIf { it is Int || it is Long }?.toInt()?.takeIf { it >= 0 }
+      is JSONArray -> (0 until value.length()).count { value.opt(it) is String }
+      is Number -> value.toLongExact()?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
       else -> null
     }
 
+    /** Integral JSON numbers only; overflow and fractions degrade to null, never wrap. */
+    private fun Number.toLongExact(): Long? = when (this) {
+      is Int, is Long, is Short, is Byte -> toLong()
+
+      is Double -> takeIf {
+        it.isFinite() && it % 1.0 == 0.0 &&
+          it >= Long.MIN_VALUE.toDouble() && it <= Long.MAX_VALUE.toDouble()
+      }?.toLong()
+
+      else -> null
+    }
+
+    /**
+     * Filter and distinct before cap (formal #86, audit #226): a valid code behind non-string or
+     * repeated foreign entries is never lost. Bound: 16 distinct foreign strings still fill the cap
+     * and bury a later specific code; those foreign codes degrade to UNKNOWN_CODE downstream, so the
+     * receipt still reads WARNING, just without naming the buried code.
+     */
     private fun strings(array: JSONArray?): List<String> = array?.let { entries ->
-      (0 until minOf(entries.length(), MAX_NOTES)).mapNotNull { entries.opt(it) as? String }
+      (0 until entries.length()).asSequence()
+        .mapNotNull { entries.opt(it) as? String }
+        .distinct()
+        .take(MAX_NOTES)
+        .toList()
     }.orEmpty()
 
     private const val MAX_NOTES = 16

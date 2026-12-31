@@ -137,7 +137,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       .put("seq", seq)
       .put("status", receipt.status.name)
       .put("codes", JSONArray(receipt.codes.take(MAX_CODES).map { it.wire }))
-      .put("retainedPaths", JSONArray(receipt.retainedPaths.mapNotNull(::bounded).take(MAX_RETAINED_PATHS)))
+      .put("retainedPaths", JSONArray(receipt.retainedPaths.mapNotNull(::boundedReceiptPath).take(MAX_RETAINED_PATHS)))
       .put("finishedAt", receipt.finishedAt)
       .put("acked", false)
     receipt.boundState?.let { json.put("boundState", it.name) }
@@ -203,7 +203,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       codes = codesField(json, degraded),
       boundState = boundField(json, degraded),
       skipCount = skipCountField(json, degraded),
-      retainedPaths = pathsField(json, degraded),
+      retainedPaths = receiptPathsField(json, degraded),
       backupName = validatedField(json, "backupName", BackupReceiptField.BACKUP_NAME, degraded, ::validBackupName),
       engineVersion = validatedField(json, "engineVersion", BackupReceiptField.ENGINE_VERSION, degraded) {
         validVersion(it)
@@ -217,7 +217,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
 
   private fun statusField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): BackupReceiptStatus {
     val status = BackupReceiptStatus.entries.firstOrNull {
-      it.name == json.opt("status") && it != BackupReceiptStatus.UNKNOWN
+      it.name == json.opt("status")
     }
     if (status == null) degraded += BackupReceiptField.STATUS
     return status ?: BackupReceiptStatus.UNKNOWN
@@ -234,7 +234,9 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
 
   private fun skipCountField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): Int? {
     val value = json.opt("skipCount")
-    val count = (value as? Number)?.takeIf { it.isIntegral() }?.toInt()?.coerceAtLeast(0)
+    // KAMBUHAN-kelas permukaan store (audit #226): overflow degrades by name, never wraps to 0.
+    val count = (value as? Number)?.takeIf { it.isIntegral() }?.toLong()
+      ?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
     if (count == null && json.has("skipCount") && !json.isNull("skipCount")) {
       degraded += BackupReceiptField.SKIP_COUNT
     }
@@ -301,30 +303,29 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     return value == true
   }
 
-  /** Absent or wrong-typed codes degrade by name, distinct from a legitimately empty list; capped like paths. */
+  /**
+   * Absent or wrong-typed codes degrade by name, distinct from a legitimately empty list.
+   * KAMBUHAN-kelas permukaan store (audit #226): filter and distinct before cap like the wire, so
+   * non-string or repeated foreign entries cannot bury a later valid code; a non-string entry
+   * degrades CODES by name instead of minting UNKNOWN_CODE rows. Bound: 16 distinct foreign
+   * strings still fill the cap (each UNKNOWN_CODE, receipt stays prominent).
+   */
   private fun codesField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): List<BackupReceiptCode> {
     val array = json.opt("codes") as? JSONArray
     if (array == null) degraded += BackupReceiptField.CODES
     return array?.let { codes ->
-      (0 until minOf(codes.length(), MAX_CODES)).map { index ->
-        (codes.opt(index) as? String)?.let { BackupReceiptCode.fromWire(it) } ?: BackupReceiptCode.UNKNOWN_CODE
-      }
+      (0 until codes.length()).asSequence()
+        .map { index ->
+          val entry = codes.opt(index)
+          if (entry !is String) degraded += BackupReceiptField.CODES
+          entry as? String
+        }
+        .filterNotNull()
+        .distinct()
+        .take(MAX_CODES)
+        .map { BackupReceiptCode.fromWire(it) }
+        .toList()
     }.orEmpty()
-  }
-
-  private fun pathsField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): List<String> {
-    val array = json.opt("retainedPaths") as? JSONArray
-    if (array == null && json.has("retainedPaths") && !json.isNull("retainedPaths")) {
-      degraded += BackupReceiptField.RETAINED_PATHS
-    }
-    val paths = array?.let { entries ->
-      (0 until entries.length()).map { index ->
-        val entry = entries.opt(index)
-        if (entry !is String) degraded += BackupReceiptField.RETAINED_PATHS
-        bounded(entry as? String)
-      }
-    }.orEmpty()
-    return paths.filterNotNull().take(MAX_RETAINED_PATHS)
   }
 
   companion object {
@@ -336,8 +337,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     private const val STATE_TERMINAL = "terminal"
 
     /** Bounds stored text: control characters stripped, length capped, blank becomes absent. */
-    internal fun bounded(value: String?): String? =
-      value?.filterNot { it.isISOControl() }?.trim()?.take(MAX_TEXT_LENGTH)?.ifEmpty { null }
+    internal fun bounded(value: String?): String? = cleanedReceiptText(value)?.take(MAX_TEXT_LENGTH)
   }
 }
 
