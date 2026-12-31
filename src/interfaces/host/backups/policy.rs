@@ -51,9 +51,31 @@ pub(in crate::interfaces::host) fn is_credential_file_name(name: &str) -> bool {
                 | "oauth_creds.json"
                 | "id_ed25519"
                 | "id_rsa"
+                // Debt berkas policy: keluarga kunci SSH lain
+                // dan nama berkas kredensial lazim. id_rsa.pub
+                // dan sertifikat .crt/.cer publik tetap lolos.
+                | "id_ecdsa"
+                | "id_dsa"
+                | "id_ecdsa_sk"
+                | "id_ed25519_sk"
+                | "passwords.txt"
+                | "password.txt"
+                | ".netrc"
+                | ".npmrc"
+                | ".pypirc"
+                | ".git-credentials"
+                | "kubeconfig"
         )
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
+        // Wadah kunci/arsip kredensial dan env bernama
+        // (prod.env); .env.example tetap tertangkap pola
+        // .env.* lama (templat terisi lazim bocor).
+        || [
+            ".p12", ".pfx", ".kdbx", ".keystore", ".jks", ".keytab", ".ppk", ".env", ".envrc",
+        ]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
         // Varian lazim: .env.local/.env.production/.envrc,
         // secret*.json, credentials.*/token.* bentuk apa pun,
         // salinan editor/backup config (.bak/.old/.orig/~ bukan
@@ -212,60 +234,4 @@ pub(in crate::interfaces::host) fn handle_backup_delete(config_dir: &Path, param
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn policy_seam_validate_credential_and_delete_list() {
-        let root = std::env::temp_dir().join(format!(
-            "oopbot-policy-seam-{}",
-            std::process::id()
-        ));
-        let config = root.join("config");
-        std::fs::create_dir_all(backups_dir(&config)).unwrap();
-        // Nama sah lolos, traversal/dotfile/ekstensi salah ditolak.
-        assert!(validate_backup_path(&config, "oopbot-config-x.tar.gz").is_ok());
-        for bad in ["", ".hidden.tar.gz", "../evil.tar.gz", "a/b.tar.gz", "x.zip"] {
-            let err = validate_backup_path(&config, bad).unwrap_err();
-            assert_eq!(err["code"], "bad_name", "{bad}");
-        }
-        // Policy nama kredensial: varian tertangkap, berkas biasa lolos.
-        for name in ["auth.json", ".ENV.local", "token.json", "id_rsa", "x.pem", "settings.json.bak"] {
-            assert!(is_credential_file_name(name), "{name}");
-        }
-        for name in ["settings.json", "models.json", "notes.md"] {
-            assert!(!is_credential_file_name(name), "{name}");
-        }
-        // List kosong jujur, delete tak-ada ok, delete ada menghapus.
-        let listed = handle_list_backups(&config);
-        assert_eq!(listed["data"]["backups"].as_array().unwrap().len(), 0);
-        let gone = handle_backup_delete(&config, &json!({ "name": "nope.tar.gz" }));
-        assert_eq!(gone["ok"], true);
-        let archive = backups_dir(&config).join("oopbot-config-x.tar.gz");
-        std::fs::write(&archive, b"not-a-tar").unwrap();
-        let listed = handle_list_backups(&config);
-        assert_eq!(listed["data"]["backups"][0]["name"], "oopbot-config-x.tar.gz");
-        assert!(listed["data"]["backups"][0]["error"].is_string());
-        assert_eq!(listed["data"]["backups"][0]["credentialsBoundState"], "unreadable");
-        let deleted = handle_backup_delete(&config, &json!({ "name": "oopbot-config-x.tar.gz" }));
-        assert_eq!(deleted["ok"], true);
-        assert!(!archive.exists());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn credentials_bound_state_tri_state_no_manifest_text() {
-        let known = json!({ "credentialsBound": KNOWN_CREDENTIALS_BOUND });
-        assert_eq!(credentials_bound_state(Some(&known)), "known");
-        for m in [
-            json!({}),
-            json!({ "credentialsBound": "" }),
-            json!({ "credentialsBound": "suntikan <b>teks</b>" }),
-            json!({ "credentialsBound": 42 }),
-            json!({ "credentialsBound": null }),
-        ] {
-            assert_eq!(credentials_bound_state(Some(&m)), "unknown_legacy", "{m}");
-        }
-        assert_eq!(credentials_bound_state(None), "unreadable");
-    }
-}
+mod tests;
