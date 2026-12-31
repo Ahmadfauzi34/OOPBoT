@@ -47,31 +47,12 @@ internal class AccountRepository(
   val refreshError: StateFlow<String?> = refreshErrorState.asStateFlow()
 
   // Returns this refresh's failure; a later refreshError read can race. Every producer counts.
-  // Cancellation carries the collected failures instead of dropping them.
-  @Suppress("TooGenericExceptionCaught") // Any producer failure is coded; cancellation rethrows.
   suspend fun refresh(): String? = refreshLock.withLock {
-    val failures = mutableListOf<String>()
-    try {
-      try {
-        statusState.value = hostClient.authStatus()
-      } catch (failure: Exception) {
-        if (failure is CancellationException) throw failure
-        failures += refreshFailureText(failure)
-      }
-      try {
-        enginesState.value = hostClient.engineList()
-      } catch (failure: Exception) {
-        if (failure is CancellationException) throw failure
-        failures += refreshFailureText(failure)
-      }
-    } catch (cancelled: CancellationException) {
-      val error = (failures + "refresh failed").distinct().joinToString("; ")
-      refreshErrorState.value = error
-      throw RefreshCancelledException(error).apply { initCause(cancelled) }
-    }
-    val error = failures.distinct().joinToString("; ").ifEmpty { null }
-    refreshErrorState.value = error
-    error
+    collectAccountRefreshFailures(
+      auth = { statusState.value = hostClient.authStatus() },
+      engines = { enginesState.value = hostClient.engineList() },
+      setError = { refreshErrorState.value = it },
+    )
   }
 
   /** Re-reads `engine_list` only, preserving the previous list on failure. */

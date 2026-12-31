@@ -4,8 +4,6 @@ import app.oopbot.core.platform.AgentPoolControl
 import app.oopbot.core.platform.KeepAliveHandle
 import app.oopbot.host.Backups
 import app.oopbot.host.HostClient
-import app.oopbot.host.HostRejected
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -91,8 +89,8 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
       BackupReceiptWrite.Failed
     }
     if (write == BackupReceiptWrite.Failed) {
-      // The old slot stays as it was; only the failure is named. The caller aborts, so no
-      // running marker may claim an operation that never started.
+      // No marker claims an operation that never started; the old slot stays until the
+      // caller's terminal write, and writeFailed stays named until a clean write to this slot.
       receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
       return false
     }
@@ -250,7 +248,6 @@ internal class ConfigBackups(
       created.info.receiptTerminal(System.currentTimeMillis(), report, created.credentialsSkipped)
   }
 
-  @Suppress("TooGenericExceptionCaught") // Any refresh failure is coded; cancellation rethrows.
   fun restore(name: String) = run(BackupTask.Restoring(name), BackupReceiptKind.RESTORE, name) {
     val (outcome, report) = keepAlive.acquire("restoring").use {
       registry.stopAll()
@@ -261,25 +258,15 @@ internal class ConfigBackups(
         withContext(NonCancellable) { registry.restartShown() }
       }
     }
-    // Code every refresh producer; messages join, none replaces another. Cancellation keeps
-    // the collected failures in the terminal instead of dropping them.
-    val failures = mutableListOf<String>()
-    try {
-      swallowedRefreshFailure(accounts.refresh())?.let { failures += it }
-      try {
-        sessions.listNow()
-      } catch (failure: Exception) {
-        if (failure is CancellationException) throw failure
-        failures += refreshFailureText(failure)
-      }
-    } catch (cancelled: CancellationException) {
-      failures += (cancelled as? RefreshCancelledException)?.collected ?: "refresh failed"
-      val refreshFailure = failures.distinct().joinToString("; ")
-      cancelledTerminal =
-        restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, refreshFailure).second
-      throw cancelled
-    }
-    val refreshFailure = failures.distinct().joinToString("; ").ifEmpty { null }
+    // Code every refresh producer; cancellation keeps collected failures in the terminal.
+    val refreshFailure = collectRestoreRefreshFailures(
+      accounts = { accounts.refresh() },
+      sessions = { sessions.listNow() },
+      onCancelled = { failure ->
+        cancelledTerminal =
+          restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, failure).second
+      },
+    )
     restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, refreshFailure)
   }
 
@@ -293,7 +280,6 @@ internal class ConfigBackups(
     }
   }
 
-  @Suppress("TooGenericExceptionCaught") // Terminal receipt must land on any failure.
   private fun run(
     task: BackupTask,
     kind: BackupReceiptKind,
@@ -304,43 +290,21 @@ internal class ConfigBackups(
     taskState.value = task
     outcomeState.value = null
     scope.launch {
-      outcomeState.value = try {
-        if (!withContext(Dispatchers.IO) { recorder.markRunning(kind, backupName) }) {
-          // No durable running marker: run nothing, but record the refused start as ERROR.
-          recordFailure(kind, backupName, null)
-          BackupOutcome.Failed(null)
-        } else {
-          val (outcome, terminal) = work()
-          withContext(Dispatchers.IO) { recorder.writeTerminal(kind, terminal) }
-          outcome
-        }
-      } catch (failure: CancellationException) {
-        recordFailure(kind, backupName, null)
-        throw failure
-      } catch (rejected: HostRejected) {
-        recordFailure(kind, backupName, rejected)
-        BackupOutcome.Failed(rejected.error)
-      } catch (failure: Exception) {
-        recordFailure(kind, backupName, null)
-        BackupOutcome.Failed(failure.message)
-      } catch (failure: Throwable) {
-        recordFailure(kind, backupName, null)
-        throw failure
+      try {
+        outcomeState.value = runBackupReceiptOperation(
+          recorder,
+          kind,
+          backupName,
+          pendingTerminal = {
+            val pending = cancelledTerminal
+            cancelledTerminal = null
+            pending
+          },
+          work = work,
+        )
       } finally {
         taskState.value = null
       }
-    }
-  }
-
-  private suspend fun recordFailure(kind: BackupReceiptKind, backupName: String?, rejected: HostRejected?) {
-    val pending = cancelledTerminal
-    cancelledTerminal = null
-    // Terminal must land even when the caller was cancelled.
-    withContext(NonCancellable + Dispatchers.IO) {
-      recorder.writeTerminal(
-        kind,
-        pending ?: failureTerminal(backupName, System.currentTimeMillis(), rejected),
-      )
     }
   }
 }
