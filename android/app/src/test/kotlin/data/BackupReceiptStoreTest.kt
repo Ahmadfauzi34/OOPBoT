@@ -139,6 +139,7 @@ class BackupReceiptStoreTest {
     assertEquals(9L, partial.finishedAt)
     assertEquals(setOf(BackupReceiptField.STATUS), partial.degradedFields)
     assertTrue(partial.prominent)
+
     assertEquals(BackupReceiptWrite.Written(8), store.markRunning(BackupReceiptKind.CREATE, 10L, null))
 
     fun slot(json: String): BackupReceiptSlot.Terminal = BackupReceiptStore(
@@ -251,5 +252,32 @@ class BackupReceiptStoreTest {
       terminal.degradedFields,
     )
     assertTrue(terminal.prominent)
+  }
+
+  @Test
+  fun unknownStatusReadsBackCleanAndLongRetainedDrops() {
+    // Formal #86: stored UNKNOWN reads back clean; over-long retained drops whole, named.
+    val unknown = BackupReceiptStore(
+      InMemorySharedPreferences(
+        mapOf(
+          BackupReceiptKind.CREATE.key to
+            "{\"v\":1,\"state\":\"terminal\",\"seq\":1,\"status\":\"UNKNOWN\",\"codes\":[],\"finishedAt\":1}",
+        ),
+      ),
+    ).read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.UNKNOWN, unknown.status)
+    assertEquals(emptySet<BackupReceiptField>(), unknown.degradedFields)
+    val longPath = "/" + "a".repeat(300)
+    val retained = BackupReceiptStore(
+      InMemorySharedPreferences(
+        mapOf(
+          BackupReceiptKind.CREATE.key to
+            "{\"v\":1,\"state\":\"terminal\",\"seq\":1,\"status\":\"WARNING\",\"codes\":[],\"finishedAt\":1," +
+            "\"retainedPaths\":[\"$longPath\",\"/home/.oopbot/auth.json\"]}",
+        ),
+      ),
+    ).read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
+    assertEquals(listOf("/home/.oopbot/auth.json"), retained.retainedPaths)
+    assertEquals(setOf(BackupReceiptField.RETAINED_PATHS), retained.degradedFields)
   }
 }

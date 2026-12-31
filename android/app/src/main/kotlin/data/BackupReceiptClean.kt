@@ -2,6 +2,8 @@ package app.oopbot.data
 
 import app.oopbot.host.EngineVersionReport
 import app.oopbot.host.EngineVersionState
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * The recorder boundary (formal #77): every terminal receipt is cleaned here, whatever builder or
@@ -13,7 +15,7 @@ import app.oopbot.host.EngineVersionState
 internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal = receipt.copy(
   codes = receipt.codes.distinct().take(BackupReceiptStore.MAX_CODES),
   skipCount = receipt.skipCount?.coerceAtLeast(0),
-  retainedPaths = receipt.retainedPaths.mapNotNull { BackupReceiptStore.bounded(it) }
+  retainedPaths = receipt.retainedPaths.mapNotNull { boundedReceiptPath(it) }
     .distinct()
     .take(BackupReceiptStore.MAX_RETAINED_PATHS),
   backupName = validBackupName(receipt.backupName),
@@ -55,4 +57,29 @@ internal fun receiptTerminal(
     apkVersion = null,
     finishedAt = finishedAt,
   )
+}
+
+/** Retained path: over-long foreign text drops whole, never a collapsing prefix. */
+internal fun boundedReceiptPath(value: String?): String? =
+  cleanedReceiptText(value)?.takeIf { it.length <= BackupReceiptStore.MAX_TEXT_LENGTH }
+
+/** Single cleaned-text definition; store bounded() truncates this, retained path drops over-long. */
+internal fun cleanedReceiptText(value: String?): String? =
+  value?.filterNot { it.isISOControl() }?.trim()?.ifEmpty { null }
+
+internal fun receiptPathsField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): List<String> {
+  val array = json.opt("retainedPaths") as? JSONArray
+  if (array == null && json.has("retainedPaths") && !json.isNull("retainedPaths")) {
+    degraded += BackupReceiptField.RETAINED_PATHS
+  }
+  val paths = array?.let { entries ->
+    (0 until entries.length()).map { index ->
+      val entry = entries.opt(index)
+      if (entry !is String) degraded += BackupReceiptField.RETAINED_PATHS
+      val path = boundedReceiptPath(entry as? String)
+      if (entry is String && path == null) degraded += BackupReceiptField.RETAINED_PATHS
+      path
+    }
+  }.orEmpty()
+  return paths.filterNotNull().take(BackupReceiptStore.MAX_RETAINED_PATHS)
 }

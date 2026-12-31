@@ -23,15 +23,31 @@ internal data class BackupRestoreOutcome(
       retainedPaths = strings(data.optJSONArray("retainedPaths")),
     )
 
-    /** The host sends the skipped credential names; the receipt records only how many. */
+    /** The host sends the skipped credential names; the receipt records only how many string names. */
     private fun skipCount(value: Any?): Int? = when (value) {
-      is JSONArray -> value.length()
-      is Number -> value.takeIf { it is Int || it is Long }?.toInt()?.takeIf { it >= 0 }
+      is JSONArray -> (0 until value.length()).count { value.opt(it) is String }
+      is Number -> value.toLongExact()?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
       else -> null
     }
 
+    /** Integral JSON numbers only; overflow and fractions degrade to null, never wrap. */
+    private fun Number.toLongExact(): Long? = when (this) {
+      is Int, is Long, is Short, is Byte -> toLong()
+
+      is Double -> takeIf {
+        it.isFinite() && it % 1.0 == 0.0 &&
+          it >= Long.MIN_VALUE.toDouble() && it <= Long.MAX_VALUE.toDouble()
+      }?.toLong()
+
+      else -> null
+    }
+
+    /** Filter before cap (formal #86): a valid code behind foreign entries is never lost. */
     private fun strings(array: JSONArray?): List<String> = array?.let { entries ->
-      (0 until minOf(entries.length(), MAX_NOTES)).mapNotNull { entries.opt(it) as? String }
+      (0 until entries.length()).asSequence()
+        .mapNotNull { entries.opt(it) as? String }
+        .take(MAX_NOTES)
+        .toList()
     }.orEmpty()
 
     private const val MAX_NOTES = 16

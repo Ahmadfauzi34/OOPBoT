@@ -137,7 +137,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       .put("seq", seq)
       .put("status", receipt.status.name)
       .put("codes", JSONArray(receipt.codes.take(MAX_CODES).map { it.wire }))
-      .put("retainedPaths", JSONArray(receipt.retainedPaths.mapNotNull(::bounded).take(MAX_RETAINED_PATHS)))
+      .put("retainedPaths", JSONArray(receipt.retainedPaths.mapNotNull(::boundedReceiptPath).take(MAX_RETAINED_PATHS)))
       .put("finishedAt", receipt.finishedAt)
       .put("acked", false)
     receipt.boundState?.let { json.put("boundState", it.name) }
@@ -203,7 +203,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       codes = codesField(json, degraded),
       boundState = boundField(json, degraded),
       skipCount = skipCountField(json, degraded),
-      retainedPaths = pathsField(json, degraded),
+      retainedPaths = receiptPathsField(json, degraded),
       backupName = validatedField(json, "backupName", BackupReceiptField.BACKUP_NAME, degraded, ::validBackupName),
       engineVersion = validatedField(json, "engineVersion", BackupReceiptField.ENGINE_VERSION, degraded) {
         validVersion(it)
@@ -217,7 +217,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
 
   private fun statusField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): BackupReceiptStatus {
     val status = BackupReceiptStatus.entries.firstOrNull {
-      it.name == json.opt("status") && it != BackupReceiptStatus.UNKNOWN
+      it.name == json.opt("status")
     }
     if (status == null) degraded += BackupReceiptField.STATUS
     return status ?: BackupReceiptStatus.UNKNOWN
@@ -312,21 +312,6 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     }.orEmpty()
   }
 
-  private fun pathsField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): List<String> {
-    val array = json.opt("retainedPaths") as? JSONArray
-    if (array == null && json.has("retainedPaths") && !json.isNull("retainedPaths")) {
-      degraded += BackupReceiptField.RETAINED_PATHS
-    }
-    val paths = array?.let { entries ->
-      (0 until entries.length()).map { index ->
-        val entry = entries.opt(index)
-        if (entry !is String) degraded += BackupReceiptField.RETAINED_PATHS
-        bounded(entry as? String)
-      }
-    }.orEmpty()
-    return paths.filterNotNull().take(MAX_RETAINED_PATHS)
-  }
-
   companion object {
     const val SCHEMA_VERSION = 1
     const val MAX_RETAINED_PATHS = 16
@@ -336,8 +321,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     private const val STATE_TERMINAL = "terminal"
 
     /** Bounds stored text: control characters stripped, length capped, blank becomes absent. */
-    internal fun bounded(value: String?): String? =
-      value?.filterNot { it.isISOControl() }?.trim()?.take(MAX_TEXT_LENGTH)?.ifEmpty { null }
+    internal fun bounded(value: String?): String? = cleanedReceiptText(value)?.take(MAX_TEXT_LENGTH)
   }
 }
 
