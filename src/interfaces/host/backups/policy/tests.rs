@@ -182,3 +182,25 @@ fn credential_file_name_formal84_grid() {
         assert!(!is_credential_file_name(name), "{name} harus lolos");
     }
 }
+
+#[test]
+fn credential_file_name_formal85_grid() {
+    for name in [
+        "kubeconfig.yaml", ".kubeconfig", "terraform.tfvars",
+        "vars.tfvars", "backend.hcl", "consul.hcl", "vault.hcl",
+        "nomad.hcl", "packer.json", "vagrantfile",
+        "sentry.properties", "newrelic.yml", "datadog.yaml",
+        "fluent.conf", "logstash.conf", "filebeat.yml",
+        "metricbeat.yml", "zabbix_agentd.conf", "nagios.cfg",
+        "icinga2.conf", "helm-values.yaml", "values.yaml",
+        "VALUES.YAML", "terraform.tfstate", "seed.txt",
+    ] {
+        assert!(is_credential_file_name(name), "{name} harus kredensial");
+    }
+    for name in [
+        "chart.yaml", "berksfile", "gemfile.lock",
+        "podfile.lock", "pubring.kbx", "config.yml", "notes.md",
+    ] {
+        assert!(!is_credential_file_name(name), "{name} harus lolos");
+    }
+}
