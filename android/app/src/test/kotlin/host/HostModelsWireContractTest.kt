@@ -352,6 +352,16 @@ class HostModelsWireContractTest {
     assertEquals(listOf("staging_retained"), failed.receiptCodes)
     assertEquals(listOf("/home/backups/.staging-1"), failed.retainedPaths)
     assertNull(failed.credentialsSkipped)
+    // Landed warning (formal #90 candidates): machine message for the outcome, absent/blank/foreign null.
+    val landed = BackupRestoreOutcome.from(
+      JSONObject()
+        .put("receiptCodes", JSONArray(listOf("rollback_incomplete")))
+        .put("landedWarning", "Restore landed but preserved credentials could not be put back"),
+    )
+    assertEquals("Restore landed but preserved credentials could not be put back", landed.landedWarning)
+    assertNull(BackupRestoreOutcome.from(JSONObject()).landedWarning)
+    assertNull(BackupRestoreOutcome.from(JSONObject().put("landedWarning", "  ")).landedWarning)
+    assertNull(BackupRestoreOutcome.from(JSONObject().put("landedWarning", 42)).landedWarning)
   }
 
   private companion object {

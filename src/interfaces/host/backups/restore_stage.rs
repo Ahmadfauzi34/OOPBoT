@@ -43,12 +43,15 @@ pub(super) fn restore_abort_coded(
         Ok(()) => String::new(),
         Err(e) => {
             // NotFound after cleanup is not retention: the
-            // code only when staging truly still exists.
+            // code and the retained text only when staging
+            // truly still exists (formal #90 candidates).
             if staging.symlink_metadata().is_ok() {
                 codes.push("staging_retained");
                 retained.push(staging.to_path_buf());
+                format!("; staging retained at {}: {}", staging.display(), e)
+            } else {
+                String::new()
             }
-            format!("; staging retained at {}: {}", staging.display(), e)
         }
     };
     json!({
@@ -232,8 +235,32 @@ pub(super) fn stage_backup_restore(
 
 #[cfg(test)]
 mod tests {
-    use super::stage_backup_restore;
+    use super::{restore_abort, stage_backup_restore};
     use serde_json::json;
+
+    #[test]
+    fn abort_notfound_claims_no_retention_present_keeps_both() {
+        let root = std::env::temp_dir().join(format!(
+            "oopbot-restore-abort-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        // Staging already gone: no retained text, no code.
+        let gone = restore_abort(&root.join("gone"), "io_error", "Restore stopped".into());
+        assert_eq!(gone["error"], "Restore stopped", "{}", gone);
+        assert_eq!(gone["data"], json!({}), "{}", gone);
+        // Staging still present (a file cleanup cannot remove
+        // as a folder): text and code both kept.
+        let present = root.join("present");
+        std::fs::write(&present, "x").unwrap();
+        let kept = restore_abort(&present, "io_error", "Restore stopped".into());
+        let text = format!("staging retained at {}", present.display());
+        assert!(kept["error"].as_str().unwrap().contains(&text), "{}", kept);
+        assert_eq!(kept["data"]["receiptCodes"], json!(["staging_retained"]), "{}", kept);
+        assert_eq!(kept["data"]["retainedPaths"], json!([present.to_string_lossy()]), "{}", kept);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn restore_stage_seam_purges_staged_credentials_before_landing() {

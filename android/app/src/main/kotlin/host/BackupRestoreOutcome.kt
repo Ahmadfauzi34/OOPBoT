@@ -18,6 +18,13 @@ internal data class BackupRestoreOutcome(
   val credentialsSkipped: Int?,
   val receiptCodes: List<String>,
   val retainedPaths: List<String>,
+  /**
+   * Machine message when the restore landed but preserve put-back or cleanup then failed (formal
+   * #90 candidates): the outcome reads Failed with it, while the receipt stays coded WARNING and
+   * never carries this text. Absent on a clean landing and from an older engine; a blank or
+   * wrong-typed value degrades to null.
+   */
+  val landedWarning: String? = null,
 ) {
   companion object {
     /** Create success data: the new backup plus its skipped-credential count, same seam as restore. */
@@ -30,6 +37,7 @@ internal data class BackupRestoreOutcome(
       credentialsSkipped = skipCount(data.opt("credentialsSkipped")),
       receiptCodes = strings(data.optJSONArray("receiptCodes")),
       retainedPaths = strings(data.optJSONArray("retainedPaths")),
+      landedWarning = (data.opt("landedWarning") as? String)?.takeIf { it.isNotBlank() },
     )
 
     /** The host sends the skipped credential names; the receipt records only how many string names. */

@@ -393,4 +393,123 @@ class ConfigBackupsReceiptTest {
     assertTrue(terminal.codes.isEmpty())
     assertNull(info(BackupCredentialsBoundState.KNOWN).receiptTerminal(9_000L, match).skipCount)
   }
+
+  @Test
+  fun createBoundUnreadableIsWarningCodedOthersUnchanged() {
+    // Unreadable (including degraded foreign, read as UNREADABLE at the host seam): WARNING + code.
+    val unreadable = info(BackupCredentialsBoundState.UNREADABLE).receiptTerminal(9_000L, match, skipCount = 1)
+    assertEquals(BackupReceiptStatus.WARNING, unreadable.status)
+    assertEquals(listOf(BackupReceiptCode.BOUND_UNREADABLE), unreadable.codes)
+    assertEquals(BackupBoundState.UNREADABLE, unreadable.boundState)
+    assertEquals(1, unreadable.skipCount)
+    val degraded = info(BackupCredentialsBoundState.UNREADABLE).copy(credentialsBoundDegraded = true)
+      .receiptTerminal(9_000L, match)
+    assertEquals(BackupReceiptStatus.WARNING, degraded.status)
+    assertEquals(listOf(BackupReceiptCode.BOUND_UNREADABLE), degraded.codes)
+    // Prominent until acked: the stored WARNING slot reads prominent.
+    val store = BackupReceiptStore(InMemorySharedPreferences())
+    store.writeTerminal(BackupReceiptKind.CREATE, unreadable)
+    assertTrue((store.read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal).prominent)
+    // Known / unknown-legacy / absent-legacy on a match stay OK with no code.
+    for (bound in listOf(
+      BackupCredentialsBoundState.KNOWN,
+      BackupCredentialsBoundState.UNKNOWN_LEGACY,
+      BackupCredentialsBoundState.ABSENT_LEGACY,
+    )) {
+      val terminal = info(bound).receiptTerminal(9_000L, match)
+      assertEquals(BackupReceiptStatus.OK, terminal.status)
+      assertTrue(terminal.codes.isEmpty())
+    }
+    // Skew plus unreadable carries both codes; skew alone is unchanged.
+    val both = info(BackupCredentialsBoundState.UNREADABLE).receiptTerminal(9_000L, older)
+    assertEquals(BackupReceiptStatus.WARNING, both.status)
+    assertEquals(
+      listOf(BackupReceiptCode.ENGINE_VERSION_SKEW, BackupReceiptCode.BOUND_UNREADABLE),
+      both.codes,
+    )
+    val skewOnly = info(BackupCredentialsBoundState.UNKNOWN_LEGACY).receiptTerminal(9_000L, older)
+    assertEquals(listOf(BackupReceiptCode.ENGINE_VERSION_SKEW), skewOnly.codes)
+    val unknownEngine = info(BackupCredentialsBoundState.UNREADABLE).receiptTerminal(9_000L, unknown)
+    assertEquals(
+      listOf(BackupReceiptCode.ENGINE_VERSION_UNKNOWN, BackupReceiptCode.BOUND_UNREADABLE),
+      unknownEngine.codes,
+    )
+  }
+
+  @Test
+  fun landedWarningIsWarningReceiptFailedOutcomeEvenWhenRefreshClean() {
+    val outcome = BackupRestoreOutcome(
+      credentialsSkipped = 2,
+      receiptCodes = listOf("rollback_incomplete"),
+      retainedPaths = listOf("/home/.oopbot.old-1/.system-preserve"),
+      landedWarning = "Restore landed but preserved credentials could not be put back",
+    )
+    val (failed, terminal) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, outcome, null)
+    assertEquals(
+      BackupOutcome.Failed("Restore landed but preserved credentials could not be put back"),
+      failed,
+    )
+    assertEquals(BackupReceiptStatus.WARNING, terminal.status)
+    assertEquals(listOf(BackupReceiptCode.ROLLBACK_INCOMPLETE), terminal.codes)
+    assertEquals(2, terminal.skipCount)
+    assertEquals(listOf("/home/.oopbot.old-1/.system-preserve"), terminal.retainedPaths)
+    // Refresh failure on top: refresh_failed coded too, both messages in the outcome.
+    val (bothFailed, both) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, outcome, "refresh dead")
+    assertEquals(
+      BackupOutcome.Failed(
+        "Restore landed but preserved credentials could not be put back; refresh dead",
+      ),
+      bothFailed,
+    )
+    assertEquals(BackupReceiptStatus.WARNING, both.status)
+    assertEquals(
+      listOf(BackupReceiptCode.ROLLBACK_INCOMPLETE, BackupReceiptCode.REFRESH_FAILED),
+      both.codes,
+    )
+    // Landed warning without wire codes still forces WARNING + Failed, never OK/Restored.
+    val bare = outcome.copy(receiptCodes = emptyList(), retainedPaths = emptyList())
+    val (bareFailed, bareTerminal) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, bare, null)
+    assertTrue(bareFailed is BackupOutcome.Failed)
+    assertEquals(BackupReceiptStatus.WARNING, bareTerminal.status)
+    assertTrue(bareTerminal.codes.isEmpty())
+    // Clean landing and refresh stays Restored.
+    val clean = outcome.copy(receiptCodes = emptyList(), retainedPaths = emptyList(), landedWarning = null)
+    val (restored, cleanTerminal) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, clean, null)
+    assertEquals(BackupOutcome.Restored, restored)
+    assertEquals(BackupReceiptStatus.OK, cleanTerminal.status)
+  }
+
+  @Test
+  fun swallowedRefreshErrorCodesRefreshFailedLikeThrowingProducer() {
+    // accounts.refresh() swallows into refreshError; read back after, it codes refresh_failed
+    // with the restore's own codes preserved, exactly like the throwing-producer cell.
+    assertNull(swallowedRefreshFailure(null))
+    assertEquals("refresh failed", swallowedRefreshFailure(""))
+    assertEquals("auth dead", swallowedRefreshFailure("auth dead"))
+    val outcome = BackupRestoreOutcome(2, listOf("staging_retained"), listOf("/home/.oopbot.old-1"))
+    val (failed, terminal) = restoreOutcomeTerminal(
+      "backup-1.tar.gz",
+      9_000L,
+      match,
+      outcome,
+      swallowedRefreshFailure("auth dead"),
+    )
+    assertEquals(BackupOutcome.Failed("auth dead"), failed)
+    assertEquals(BackupReceiptStatus.WARNING, terminal.status)
+    assertEquals(
+      listOf(BackupReceiptCode.STAGING_RETAINED, BackupReceiptCode.REFRESH_FAILED),
+      terminal.codes,
+    )
+    assertEquals(2, terminal.skipCount)
+    // Clean refreshError null: no refresh code, outcome Restored.
+    val (restored, clean) = restoreOutcomeTerminal(
+      "backup-1.tar.gz",
+      9_000L,
+      match,
+      outcome.copy(receiptCodes = emptyList(), retainedPaths = emptyList()),
+      swallowedRefreshFailure(null),
+    )
+    assertEquals(BackupOutcome.Restored, restored)
+    assertTrue(clean.codes.isEmpty())
+  }
 }
