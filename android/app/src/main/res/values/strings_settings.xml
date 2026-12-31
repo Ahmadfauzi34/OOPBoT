@@ -135,7 +135,9 @@
     <string name="backups_restore_skew_newer">The engine serving this restore (%1$s) is newer than this app expects (%2$s), so it may restore with rules this app does not know. Restore anyway?</string>
     <string name="backups_restore_skew_unknown">The engine version serving this restore is unknown (this app expects %1$s), so its restore rules are unknown. Restore anyway?</string>
     <string name="backups_restore_anyway">Restore anyway</string>
-    <string name="backups_delete_skew">The engine serving this delete differs from what this app expects (%1$s), or its version is unknown. Delete anyway?</string>
+    <string name="backups_delete_skew_older">The engine serving this delete (%1$s) is older than this app expects (%2$s), so it may delete with older rules. Delete anyway?</string>
+    <string name="backups_delete_skew_newer">The engine serving this delete (%1$s) is newer than this app expects (%2$s), so it may delete with rules this app does not know. Delete anyway?</string>
+    <string name="backups_delete_skew_unknown">The engine version serving this delete is unknown (this app expects %1$s), so its delete rules are unknown. Delete anyway?</string>
     <string name="backups_delete_anyway">Delete anyway</string>
     <string name="backups_version_unreadable">version unreadable</string>
     <string name="backups_caption">A backup holds OOPBoT\'s configuration: settings, models, extensions, skills, prompts and themes. Known credential files and fields are excluded, but workspace, memori and data are copied as-is, so secrets kept there are in the backup. Chats aren\'t part of it, and a restore leaves them as they are. Backups are kept in Termux at %1$s, where the Files app can reach them under Termux. Uninstalling Termux or clearing its data deletes them too.</string>

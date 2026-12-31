@@ -27,7 +27,7 @@ internal fun BackupDeleteDialog(
       }
       ) + (
       report?.takeIf { !it.isMatch }?.let {
-        "\n\n" + stringResource(R.string.backups_delete_skew, it.expected)
+        "\n\n" + deleteSkewText(it)
       }.orEmpty()
       ),
     confirmLabel = stringResource(

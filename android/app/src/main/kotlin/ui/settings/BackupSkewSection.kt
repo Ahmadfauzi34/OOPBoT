@@ -48,6 +48,20 @@ internal fun restoreSkewText(report: EngineVersionReport): String = when (report
   else -> stringResource(R.string.backups_restore_skew_unknown, report.expected)
 }
 
+/** Delete confirmation text resource per skew direction (D3); unknown never names a reported version. */
+internal fun deleteSkewStringRes(state: EngineVersionState): Int = when (state) {
+  EngineVersionState.SKEW_OLDER -> R.string.backups_delete_skew_older
+  EngineVersionState.SKEW_NEWER -> R.string.backups_delete_skew_newer
+  else -> R.string.backups_delete_skew_unknown
+}
+
+@Composable
+internal fun deleteSkewText(report: EngineVersionReport): String = if (report.state == EngineVersionState.UNKNOWN) {
+  stringResource(deleteSkewStringRes(report.state), report.expected)
+} else {
+  stringResource(deleteSkewStringRes(report.state), report.reported.orEmpty(), report.expected)
+}
+
 /** Prominent skew caption with per-pair ack (D3); match or an acked pair renders nothing. */
 @Composable
 internal fun BackupSkewSection(
