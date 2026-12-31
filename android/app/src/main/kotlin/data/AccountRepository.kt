@@ -46,21 +46,21 @@ internal class AccountRepository(
   /** Why the last refresh failed; null after a successful one. */
   val refreshError: StateFlow<String?> = refreshErrorState.asStateFlow()
 
-  /** Re-reads `auth_status` and `engine_list`. Never throws; a failure lands in [refreshError]. */
-  suspend fun refresh() {
-    refreshLock.withLock {
-      refreshErrorState.value = try {
-        statusState.value = hostClient.authStatus()
-        enginesState.value = runCatching { hostClient.engineList() }.getOrElse { enginesState.value }
-        null
-      } catch (failure: IOException) {
-        failure.message ?: refreshFailed()
-      } catch (rejected: HostRejected) {
-        rejected.error
-      } catch (error: JSONException) {
-        error.message ?: refreshFailed()
-      }
+  /** Returns this refresh's failure; reading [refreshError] later can race a concurrent refresh. */
+  suspend fun refresh(): String? = refreshLock.withLock {
+    val error = try {
+      statusState.value = hostClient.authStatus()
+      enginesState.value = runCatching { hostClient.engineList() }.getOrElse { enginesState.value }
+      null
+    } catch (failure: IOException) {
+      failure.message ?: refreshFailed()
+    } catch (rejected: HostRejected) {
+      rejected.error
+    } catch (error: JSONException) {
+      error.message ?: refreshFailed()
     }
+    refreshErrorState.value = error
+    error
   }
 
   /** Re-reads `engine_list` only, preserving the previous list on failure. */

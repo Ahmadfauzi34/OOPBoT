@@ -64,6 +64,7 @@ internal fun BackupInfo.receiptTerminal(
     engineVersion = validVersion(report.reported),
     apkVersion = null,
     finishedAt = finishedAt,
+    degradedFields = if (credentialsBoundDegraded) setOf(BackupReceiptField.BOUND_STATE) else emptySet(),
   )
 }
 
@@ -143,7 +144,11 @@ internal fun restoreOutcomeTerminal(
   outcome: BackupRestoreOutcome,
   refreshFailure: String?,
 ): Pair<BackupOutcome, BackupReceiptTerminal> {
-  val failure = listOfNotNull(outcome.landedWarning, refreshFailure).joinToString("; ").ifEmpty { null }
+  // Landed codes alone still mean Failed: the warning text can degrade away at the wire seam.
+  val landed = outcome.landedWarning ?: outcome.receiptCodes
+    .takeIf { codes -> codes.any { it == "rollback_incomplete" || it == "staging_retained" } }
+    ?.let { "Restore landed but cleanup failed" }
+  val failure = listOfNotNull(landed, refreshFailure).joinToString("; ").ifEmpty { null }
   val terminal = receiptTerminal(
     if (failure == null) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
     name,

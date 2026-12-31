@@ -406,10 +406,14 @@ class ConfigBackupsReceiptTest {
       .receiptTerminal(9_000L, match)
     assertEquals(BackupReceiptStatus.WARNING, degraded.status)
     assertEquals(listOf(BackupReceiptCode.BOUND_UNREADABLE), degraded.codes)
-    // Prominent until acked: the stored WARNING slot reads prominent.
+    // Degraded marker survives snapshot and read-back; genuine unreadable has none.
+    assertEquals(setOf(BackupReceiptField.BOUND_STATE), degraded.degradedFields)
+    assertTrue(unreadable.degradedFields.isEmpty())
     val store = BackupReceiptStore(InMemorySharedPreferences())
-    store.writeTerminal(BackupReceiptKind.CREATE, unreadable)
-    assertTrue((store.read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal).prominent)
+    store.writeTerminal(BackupReceiptKind.CREATE, degraded)
+    val readBack = store.read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
+    assertTrue(readBack.prominent)
+    assertEquals(setOf(BackupReceiptField.BOUND_STATE), readBack.degradedFields)
     // Known / unknown-legacy / absent-legacy on a match stay OK with no code.
     for (bound in listOf(
       BackupCredentialsBoundState.KNOWN,
@@ -472,6 +476,20 @@ class ConfigBackupsReceiptTest {
     assertTrue(bareFailed is BackupOutcome.Failed)
     assertEquals(BackupReceiptStatus.WARNING, bareTerminal.status)
     assertTrue(bareTerminal.codes.isEmpty())
+    // Warning degraded away: landed codes alone still read Failed, matching the WARNING receipt.
+    val noWarning = outcome.copy(landedWarning = null)
+    val (codeFailed, codeTerminal) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, noWarning, null)
+    assertTrue(codeFailed is BackupOutcome.Failed)
+    assertEquals(BackupReceiptStatus.WARNING, codeTerminal.status)
+    // Best-effort code alone is not a landed failure: Restored with WARNING receipt.
+    val bestEffort = outcome.copy(
+      receiptCodes = listOf("best_effort_failed"),
+      retainedPaths = emptyList(),
+      landedWarning = null,
+    )
+    val (restoredBest, bestTerminal) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, bestEffort, null)
+    assertEquals(BackupOutcome.Restored, restoredBest)
+    assertEquals(BackupReceiptStatus.WARNING, bestTerminal.status)
     // Clean landing and refresh stays Restored.
     val clean = outcome.copy(receiptCodes = emptyList(), retainedPaths = emptyList(), landedWarning = null)
     val (restored, cleanTerminal) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, match, clean, null)
@@ -481,8 +499,7 @@ class ConfigBackupsReceiptTest {
 
   @Test
   fun swallowedRefreshErrorCodesRefreshFailedLikeThrowingProducer() {
-    // accounts.refresh() swallows into refreshError; read back after, it codes refresh_failed
-    // with the restore's own codes preserved, exactly like the throwing-producer cell.
+    // The returned swallowed failure codes refresh_failed, restore codes preserved.
     assertNull(swallowedRefreshFailure(null))
     assertEquals("refresh failed", swallowedRefreshFailure(""))
     assertEquals("auth dead", swallowedRefreshFailure("auth dead"))
@@ -494,7 +511,7 @@ class ConfigBackupsReceiptTest {
       outcome,
       swallowedRefreshFailure("auth dead"),
     )
-    assertEquals(BackupOutcome.Failed("auth dead"), failed)
+    assertEquals(BackupOutcome.Failed("Restore landed but cleanup failed; auth dead"), failed)
     assertEquals(BackupReceiptStatus.WARNING, terminal.status)
     assertEquals(
       listOf(BackupReceiptCode.STAGING_RETAINED, BackupReceiptCode.REFRESH_FAILED),

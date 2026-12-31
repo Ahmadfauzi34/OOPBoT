@@ -128,6 +128,7 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
           apkVersion = clean.apkVersion,
           finishedAt = clean.finishedAt,
           acked = false,
+          degradedFields = clean.degradedFields,
         ),
         failed = write == BackupReceiptWrite.Failed,
       )
@@ -238,26 +239,14 @@ internal class ConfigBackups(
         withContext(NonCancellable) { registry.restartShown() }
       }
     }
-    // A refresh failure after landing must not erase the
-    // restore's codes: WARNING receipt with refresh_failed
-    // plus the wire codes, outcome still Failed (KAMBUHAN
-    // silent-after-success class, formal #86/#88/#90). The
-    // accounts producer swallows its failure into
-    // refreshError instead of throwing, so read it back
-    // after refresh() and code it exactly like a throwing
-    // producer; the sessions refresh only enqueues an
-    // async load, so its later failure stays uncoded
-    // (stated bound), as does a non-IOException /
-    // non-HostRejected throw, which leaves the running
-    // marker (stated bound).
+    // Code the refresh this restore ran: refresh() returns
+    // its own failure, a later refreshError read can race.
+    // Sessions-async and non-IO throws stay uncoded bounds.
     val refreshFailure = try {
-      accounts.refresh()
-      val swallowed = accounts.refreshError.value
+      val swallowed = accounts.refresh()
       sessions.refresh()
       swallowedRefreshFailure(swallowed)
     } catch (failure: IOException) {
-      // Null message must not read as success (audit #228 L2):
-      // null is the success value of refreshFailure.
       failure.message ?: "refresh failed"
     } catch (rejected: HostRejected) {
       rejected.error.ifBlank { "refresh failed" }
