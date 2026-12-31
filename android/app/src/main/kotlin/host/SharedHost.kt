@@ -28,11 +28,16 @@ internal class SharedHost(
   private var nextId = 0L
 
   /** Sends [message] with a fresh id and returns the reply carrying that id. */
-  suspend fun request(message: JSONObject, timeoutMillis: Long): JSONObject {
+  suspend fun request(message: JSONObject, timeoutMillis: Long): JSONObject =
+    requestWithHello(message, timeoutMillis).first
+
+  /** As [request], with the hello of the very channel that served it (D3 skew capture). */
+  suspend fun requestWithHello(message: JSONObject, timeoutMillis: Long): Pair<JSONObject, JSONObject> {
     idleClose?.cancel()
     inFlight++
     try {
-      return connection().request(message.put("id", ++nextId), timeoutMillis)
+      val connection = connection()
+      return connection.request(message.put("id", ++nextId), timeoutMillis) to connection.hello
     } finally {
       inFlight--
       if (inFlight == 0) {
@@ -59,6 +64,7 @@ internal class SharedHost(
   }
 
   private class Connection(private val channel: HostChannel, scope: CoroutineScope) {
+    val hello: JSONObject get() = channel.hello
     private val pending = HashMap<Long, CompletableDeferred<JSONObject>>()
     private val reader = scope.launch {
       channel.lines.collect { line -> pending.remove(line.optLong("id", -1))?.complete(line) }
