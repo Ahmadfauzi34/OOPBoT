@@ -2,11 +2,14 @@ package app.oopbot.data
 
 import app.oopbot.core.platform.AgentPoolControl
 import app.oopbot.core.platform.KeepAliveHandle
+import app.oopbot.host.BackupCredentialsBoundState
+import app.oopbot.host.BackupInfo
 import app.oopbot.host.Backups
 import app.oopbot.host.HostClient
 import app.oopbot.host.HostRejected
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,11 +37,156 @@ internal sealed interface BackupOutcome {
 }
 
 /**
+ * The last create/restore receipts (D2), seeded from the durable store when one is wired.
+ * [writeFailed] names the slot whose synchronous store write failed this session: the snapshot
+ * still shows what happened, but it is not durable — named, never silent.
+ */
+internal data class BackupReceipts(
+  val create: BackupReceiptSlot,
+  val restore: BackupReceiptSlot,
+  val writeFailed: BackupReceiptKind? = null,
+) {
+  fun slot(kind: BackupReceiptKind): BackupReceiptSlot = when (kind) {
+    BackupReceiptKind.CREATE -> create
+    BackupReceiptKind.RESTORE -> restore
+  }
+
+  fun withSlot(kind: BackupReceiptKind, slot: BackupReceiptSlot, writeFailed: BackupReceiptKind?): BackupReceipts =
+    when (kind) {
+      BackupReceiptKind.CREATE -> copy(create = slot, writeFailed = writeFailed)
+      BackupReceiptKind.RESTORE -> copy(restore = slot, writeFailed = writeFailed)
+    }
+}
+
+/**
+ * Records create/restore receipts into [store] when one is wired (D2 wiring step 2; AppGraph
+ * passes the real store in the next PR, so until then [store] is null in production and receipts
+ * live only in this session's snapshot — the stated intermediate state). The running marker is
+ * written before the operation and replaced by the terminal receipt, so a process death
+ * mid-operation reads back as unknown instead of reviving the previous receipt. Store writes are
+ * synchronous `commit()`s; callers run them off the main thread.
+ */
+internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, private val now: () -> Long) {
+  private val receiptsState = MutableStateFlow(
+    BackupReceipts(
+      create = store?.read(BackupReceiptKind.CREATE) ?: BackupReceiptSlot.Absent,
+      restore = store?.read(BackupReceiptKind.RESTORE) ?: BackupReceiptSlot.Absent,
+    ),
+  )
+
+  val receipts: StateFlow<BackupReceipts> = receiptsState.asStateFlow()
+
+  /**
+   * Marks [kind] running before its operation starts. Returns false only when a wired store
+   * refused the marker: the caller must not run the operation, or a process death mid-operation
+   * would revive the old receipt as the last one.
+   */
+  fun markRunning(kind: BackupReceiptKind, backupName: String?): Boolean {
+    val startedAt = now()
+    val write = store?.markRunning(kind, startedAt, backupName)
+    if (write == BackupReceiptWrite.Failed) {
+      // The old slot stays as it was; only the failure is named. The caller aborts, so no
+      // running marker may claim an operation that never started.
+      receiptsState.update { it.copy(writeFailed = kind) }
+      return false
+    }
+    val seq = (write as? BackupReceiptWrite.Written)?.seq ?: nextSessionSeq(kind)
+    receiptsState.update {
+      it.withSlot(
+        kind,
+        BackupReceiptSlot.Running(seq, startedAt, BackupReceiptStore.bounded(backupName)),
+        writeFailed = null,
+      )
+    }
+    return true
+  }
+
+  /**
+   * Writes the terminal receipt, replacing the running marker. A refused write keeps the
+   * terminal in the session snapshot with [BackupReceipts.writeFailed] named; the operation's
+   * own outcome is the caller's and does not change.
+   */
+  fun writeTerminal(kind: BackupReceiptKind, receipt: BackupReceiptTerminal) {
+    val write = store?.writeTerminal(kind, receipt)
+    val seq = (write as? BackupReceiptWrite.Written)?.seq ?: nextSessionSeq(kind)
+    receiptsState.update {
+      it.withSlot(
+        kind,
+        BackupReceiptSlot.Terminal(
+          seq = seq,
+          status = receipt.status,
+          codes = receipt.codes,
+          boundState = receipt.boundState,
+          skipCount = receipt.skipCount,
+          retainedPaths = receipt.retainedPaths,
+          backupName = BackupReceiptStore.bounded(receipt.backupName),
+          engineVersion = BackupReceiptStore.bounded(receipt.engineVersion),
+          apkVersion = BackupReceiptStore.bounded(receipt.apkVersion),
+          finishedAt = receipt.finishedAt,
+          acked = false,
+        ),
+        writeFailed = if (write == BackupReceiptWrite.Failed) kind else null,
+      )
+    }
+  }
+
+  /** Session-local sequence when no store assigns one; a wired store's sequence wins when written. */
+  private fun nextSessionSeq(kind: BackupReceiptKind): Long = when (val slot = receiptsState.value.slot(kind)) {
+    is BackupReceiptSlot.Running -> slot.seq + 1
+    is BackupReceiptSlot.Terminal -> slot.seq + 1
+    else -> 1
+  }
+}
+
+/**
+ * Coded terminal receipt for a created backup. The host outcome carries no warning codes,
+ * skip count, or retained paths yet, and ConfigBackups has no APK version source, so those
+ * stay empty/null — the stated bound, not a claim of completeness. An older engine that did
+ * not report the bound ([BackupCredentialsBoundState.ABSENT_LEGACY]) records bound null
+ * (not recorded), never known and never a legacy manifest's unknown.
+ */
+internal fun BackupInfo.receiptTerminal(finishedAt: Long): BackupReceiptTerminal = BackupReceiptTerminal(
+  status = BackupReceiptStatus.OK,
+  codes = emptyList(),
+  boundState = when (credentialsBoundState) {
+    BackupCredentialsBoundState.KNOWN -> BackupBoundState.KNOWN
+    BackupCredentialsBoundState.UNKNOWN_LEGACY -> BackupBoundState.UNKNOWN_LEGACY
+    BackupCredentialsBoundState.UNREADABLE -> BackupBoundState.UNREADABLE
+    BackupCredentialsBoundState.ABSENT_LEGACY -> null
+  },
+  skipCount = null,
+  retainedPaths = emptyList(),
+  backupName = name,
+  engineVersion = oopbotVersion,
+  apkVersion = null,
+  finishedAt = finishedAt,
+)
+
+/** Coded terminal receipt for a restore or a failure; machine messages never enter the store. */
+internal fun receiptTerminal(
+  status: BackupReceiptStatus,
+  backupName: String?,
+  finishedAt: Long,
+): BackupReceiptTerminal = BackupReceiptTerminal(
+  status = status,
+  codes = emptyList(),
+  boundState = null,
+  skipCount = null,
+  retainedPaths = emptyList(),
+  backupName = backupName,
+  engineVersion = null,
+  apkVersion = null,
+  finishedAt = finishedAt,
+)
+
+/**
  * Backups of the engine's configuration, kept in Termux. Backups and restores run in [scope], so leaving the screen that
  * started one neither cancels it nor loses its outcome; one runs at a time. A restore replaces the configuration but
  * never the sessions, so every chat's engine is stopped first and the chats on screen start again afterwards with the
- * restored settings. Main thread only.
+ * restored settings. Each operation records a durable receipt (D2) when [receiptStore] is wired; AppGraph passes the
+ * real store in the next PR, so the default null keeps receipts session-only until then. Main thread only.
  */
+@Suppress("LongParameterList") // AppGraph wires each dependency in by hand, as the app has no DI container.
 internal class ConfigBackups(
   private val hostClient: HostClient,
   private val registry: AgentPoolControl,
@@ -46,7 +194,9 @@ internal class ConfigBackups(
   private val accounts: AccountRepository,
   private val sessions: SessionRepository,
   private val scope: CoroutineScope,
+  receiptStore: BackupReceiptStore? = null,
 ) {
+  private val recorder = BackupReceiptRecorder(receiptStore, System::currentTimeMillis)
   private val taskState = MutableStateFlow<BackupTask?>(null)
   private val outcomeState = MutableStateFlow<BackupOutcome?>(null)
 
@@ -55,18 +205,21 @@ internal class ConfigBackups(
 
   val outcome: StateFlow<BackupOutcome?> = outcomeState.asStateFlow()
 
+  /** The last create/restore receipts, seeded from the durable store when wired (D2). */
+  val receipts: StateFlow<BackupReceipts> = recorder.receipts
+
   /** Throws [HostFailure][app.oopbot.host.HostFailure] or [HostRejected]. */
   suspend fun list(): Backups = hostClient.backups()
 
   /** Throws [HostFailure][app.oopbot.host.HostFailure] or [HostRejected]. */
   suspend fun delete(name: String) = hostClient.deleteBackup(name)
 
-  fun create() = run(BackupTask.Creating()) {
-    keepAlive.acquire("backing up").use { hostClient.createBackup(::progress) }
-    BackupOutcome.Created
+  fun create() = run(BackupTask.Creating(), BackupReceiptKind.CREATE, null) {
+    val info = keepAlive.acquire("backing up").use { hostClient.createBackup(::progress) }
+    BackupOutcome.Created to info.receiptTerminal(System.currentTimeMillis())
   }
 
-  fun restore(name: String) = run(BackupTask.Restoring(name)) {
+  fun restore(name: String) = run(BackupTask.Restoring(name), BackupReceiptKind.RESTORE, name) {
     keepAlive.acquire("restoring").use {
       registry.stopAll()
       try {
@@ -78,7 +231,7 @@ internal class ConfigBackups(
     }
     accounts.refresh()
     sessions.refresh()
-    BackupOutcome.Restored
+    BackupOutcome.Restored to receiptTerminal(BackupReceiptStatus.OK, name, System.currentTimeMillis())
   }
 
   private fun progress(line: String) {
@@ -91,20 +244,41 @@ internal class ConfigBackups(
     }
   }
 
-  private fun run(task: BackupTask, work: suspend () -> BackupOutcome) {
+  private fun run(
+    task: BackupTask,
+    kind: BackupReceiptKind,
+    backupName: String?,
+    work: suspend () -> Pair<BackupOutcome, BackupReceiptTerminal>,
+  ) {
     if (taskState.value != null) return
     taskState.value = task
     outcomeState.value = null
     scope.launch {
       outcomeState.value = try {
-        work()
+        if (!withContext(Dispatchers.IO) { recorder.markRunning(kind, backupName) }) {
+          // No running marker could be made durable: starting would let a process death
+          // mid-operation revive the previous receipt as the last one. Named in receipts.
+          BackupOutcome.Failed(null)
+        } else {
+          val (outcome, terminal) = work()
+          withContext(Dispatchers.IO) { recorder.writeTerminal(kind, terminal) }
+          outcome
+        }
       } catch (failure: IOException) {
+        recordFailure(kind, backupName)
         BackupOutcome.Failed(failure.message)
       } catch (rejected: HostRejected) {
+        recordFailure(kind, backupName)
         BackupOutcome.Failed(rejected.error)
       } finally {
         taskState.value = null
       }
+    }
+  }
+
+  private suspend fun recordFailure(kind: BackupReceiptKind, backupName: String?) {
+    withContext(Dispatchers.IO) {
+      recorder.writeTerminal(kind, receiptTerminal(BackupReceiptStatus.ERROR, backupName, System.currentTimeMillis()))
     }
   }
 }
