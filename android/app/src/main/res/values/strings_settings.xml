@@ -120,6 +120,7 @@
     <string name="backups_receipt_not_saved">Not saved durably</string>
     <string name="backups_receipt_ack">Mark seen</string>
     <string name="backups_receipt_skipped">%1$d known credentials skipped</string>
+    <string name="backups_receipt_retained">Retained: %1$s</string>
     <string name="backups_receipt_code_credentials_skipped">Known credentials skipped</string>
     <string name="backups_receipt_code_best_effort_failed">Some cleanup failed</string>
     <string name="backups_receipt_code_staging_retained">Staging retained</string>

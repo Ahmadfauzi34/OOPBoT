@@ -2,6 +2,7 @@ mod copy;
 mod create;
 mod policy;
 mod restore;
+mod restore_best_effort;
 mod restore_stage;
 mod staged_guard;
 mod staging;

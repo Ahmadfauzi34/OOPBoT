@@ -177,6 +177,7 @@ private fun receiptSubtitle(slot: BackupReceiptSlot, row: BackupReceiptRow): Str
       slot.backupName?.let { lines += receiptName(it, row.nameGone) }
       slot.boundState?.let { lines += stringResource(boundTextRes(it)) }
       slot.codes.forEach { lines += stringResource(BackupReceiptCodeCaption.of(it).textRes) }
+      slot.retainedPaths.forEach { lines += stringResource(R.string.backups_receipt_retained, it) }
       slot.skipCount?.let { lines += stringResource(R.string.backups_receipt_skipped, it) }
       slot.engineVersion?.let { lines += stringResource(R.string.settings_oopbot_version, it) }
       if (slot.degradedFields.isNotEmpty()) lines += stringResource(R.string.backups_receipt_degraded)
