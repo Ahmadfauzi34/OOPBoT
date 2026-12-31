@@ -18,6 +18,12 @@ import org.json.JSONObject
  */
 internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal = receipt.copy(
   codes = receipt.codes.distinct().take(BackupReceiptStore.MAX_CODES),
+  // Bound marker only on a genuinely unreadable, coded bound; injected markers drop.
+  degradedFields = if (receipt.boundState == BackupBoundState.UNREADABLE) {
+    receipt.degradedFields
+  } else {
+    receipt.degradedFields - BackupReceiptField.BOUND_STATE
+  },
   skipCount = receipt.skipCount?.coerceAtLeast(0),
   retainedPaths = receipt.retainedPaths.mapNotNull { boundedReceiptPath(it) }
     .distinct()
@@ -172,6 +178,12 @@ internal fun restoreOutcomeTerminal(
  * blank message still names the failure instead of reading as success.
  */
 internal fun swallowedRefreshFailure(refreshError: String?): String? = refreshError?.ifBlank { "refresh failed" }
+
+// One fallback for every refresh producer; a blank message still names the failure.
+internal fun refreshFailureText(failure: Exception): String = when (failure) {
+  is HostRejected -> failure.error.ifBlank { "refresh failed" }
+  else -> failure.message?.ifBlank { "refresh failed" } ?: "refresh failed"
+}
 
 /**
  * Failure terminal: a host rejection's coded data (rollback/staging codes, retained paths) rides

@@ -35,7 +35,7 @@ internal data class BackupRestoreOutcome(
 
     fun from(data: JSONObject): BackupRestoreOutcome = BackupRestoreOutcome(
       credentialsSkipped = skipCount(data.opt("credentialsSkipped")),
-      receiptCodes = strings(data.optJSONArray("receiptCodes")),
+      receiptCodes = codes(data.optJSONArray("receiptCodes")),
       retainedPaths = strings(data.optJSONArray("retainedPaths")),
       landedWarning = (data.opt("landedWarning") as? String)?.takeIf { it.isNotBlank() },
     )
@@ -59,12 +59,7 @@ internal data class BackupRestoreOutcome(
       else -> null
     }
 
-    /**
-     * Filter and distinct before cap (formal #86, audit #226): a valid code behind non-string or
-     * repeated foreign entries is never lost. Bound: 16 distinct foreign strings still fill the cap
-     * and bury a later specific code; those foreign codes degrade to UNKNOWN_CODE downstream, so the
-     * receipt still reads WARNING, just without naming the buried code.
-     */
+    // Filter/distinct before cap; known codes win the cap over foreign strings.
     private fun strings(array: JSONArray?): List<String> = array?.let { entries ->
       (0 until entries.length()).asSequence()
         .mapNotNull { entries.opt(it) as? String }
@@ -73,6 +68,21 @@ internal data class BackupRestoreOutcome(
         .toList()
     }.orEmpty()
 
+    private fun codes(array: JSONArray?): List<String> {
+      val all = array?.let { entries ->
+        (0 until entries.length()).mapNotNull { entries.opt(it) as? String }.distinct()
+      }.orEmpty()
+      val (known, foreign) = all.partition { it in KNOWN_CODES }
+      return (known + foreign).take(MAX_NOTES)
+    }
+
     private const val MAX_NOTES = 16
+
+    // Wire vocabulary; mirrors data BackupReceiptCode, pinned equal by the receipt grid test.
+    private val KNOWN_CODES = setOf(
+      "credentials_skipped", "best_effort_failed", "staging_retained", "rollback_incomplete",
+      "engine_version_skew", "engine_version_unknown", "refresh_failed", "bound_unreadable",
+      "retained_truncated",
+    )
   }
 }

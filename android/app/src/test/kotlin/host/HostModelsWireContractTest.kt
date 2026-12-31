@@ -325,10 +325,27 @@ class HostModelsWireContractTest {
         },
       ),
     )
-    assertEquals(listOf("future_code", "best_effort_failed"), repeated.receiptCodes)
+    assertEquals(listOf("best_effort_failed", "future_code"), repeated.receiptCodes)
     assertNull(BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 3_000_000_000L)).credentialsSkipped)
     assertNull(BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 2.5)).credentialsSkipped)
     assertEquals(2, BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 2.0)).credentialsSkipped)
+  }
+
+  @Test
+  fun knownCodesWinWireCapOverForeignStrings() {
+    // Known codes win the cap over 16 distinct foreign strings.
+    val knownBuried = BackupRestoreOutcome.from(
+      JSONObject().put(
+        "receiptCodes",
+        JSONArray().apply {
+          repeat(16) { put("future_code_$it") }
+          put("rollback_incomplete")
+          put("retained_truncated")
+        },
+      ),
+    )
+    assertEquals(listOf("rollback_incomplete", "retained_truncated"), knownBuried.receiptCodes.take(2))
+    assertEquals(16, knownBuried.receiptCodes.size)
   }
 
   @Test

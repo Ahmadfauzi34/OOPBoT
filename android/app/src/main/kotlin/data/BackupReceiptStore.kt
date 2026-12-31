@@ -187,11 +187,17 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     if (json.opt("state") != STATE_TERMINAL) degraded += BackupReceiptField.STATE
     val status = statusField(json, degraded)
     degraded += storedDegradedFields(json, degraded)
+    val codes = codesField(json, degraded)
+    val boundState = boundField(json, degraded)
+    // Injected bound marker on a readable bound drops, same rule as the recorder.
+    if (boundState != BackupBoundState.UNREADABLE) {
+      degraded -= BackupReceiptField.BOUND_STATE
+    }
     return BackupReceiptSlot.Terminal(
       seq = seqField(json, degraded),
       status = status,
-      codes = codesField(json, degraded),
-      boundState = boundField(json, degraded),
+      codes = codes,
+      boundState = boundState,
       skipCount = skipCountField(json, degraded),
       retainedPaths = receiptPathsField(json, degraded),
       backupName = validatedField(json, "backupName", BackupReceiptField.BACKUP_NAME, degraded, ::validBackupName),

@@ -50,12 +50,24 @@ pub(super) fn restore_abort_coded(
             }
         }
     };
+    let mut data = super::restore_best_effort::failure_data(&codes, &retained);
+    // Staging may vanish before recording; then claim neither text nor code.
+    let staging_named = data
+        .get("retainedPaths")
+        .and_then(|paths| paths.as_array())
+        .is_some_and(|paths| paths.iter().any(|p| p.as_str() == Some(&staging.to_string_lossy())));
+    let cleanup_note = if staging_named { cleanup_note } else { String::new() };
+    if !staging_named {
+        if let Some(list) = data.get_mut("receiptCodes").and_then(|c| c.as_array_mut()) {
+            list.retain(|c| c.as_str() != Some("staging_retained"));
+        }
+    }
     json!({
         "type": "oopbot_result",
         "ok": false,
         "code": code,
         "error": format!("{}{}", msg, cleanup_note),
-        "data": super::restore_best_effort::failure_data(&codes, &retained)
+        "data": data
     })
 }
 
@@ -267,6 +279,13 @@ mod tests {
         let paths = capped["data"]["retainedPaths"].as_array().unwrap();
         assert_eq!(paths.len(), 16, "{}", capped);
         assert_eq!(paths[0], present.to_string_lossy().as_ref(), "{}", capped);
+        // The dropped caller tail is coded, not silent.
+        assert_eq!(
+            capped["data"]["receiptCodes"],
+            json!(["staging_retained", "retained_truncated"]),
+            "{}",
+            capped
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
