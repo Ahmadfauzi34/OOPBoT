@@ -1,7 +1,7 @@
 //! Exact credential file names for the backup
 //! policy, moved verbatim from policy.rs so the
 //! policy stays under the size gate; formal
-//! #84/#85/#87/#89/#91 candidates are appended at the end.
+//! #84/#85/#87/#89/#91/#92 candidates are appended at the end.
 
 pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "credentials.json", "credentials", "token.json", "token",
@@ -48,4 +48,11 @@ pub(super) const CREDENTIAL_FILE_NAMES: &[&str] = &[
     "levant.hcl", "nomad-pack.hcl", "pulumi.yaml", "pulumi.dev.yaml",
     "cdktf.json", "serverless.yaml", "sam.yaml", "template.yaml",
     "cloudformation.yaml",
+    "ansible.cfg", "ansible.yml", "playbook.yml", "site.yml",
+    "inventory.ini", "hosts.ini", "chef.rb", "solo.rb",
+    "berksfile.lock", "kitchen.yml", "puppet.conf", "hiera.yaml",
+    "salt.yml", "minion.conf", "master.conf", "cfengine.cf",
+    "vagrant.yaml", "packer.hcl", "packer.pkr.hcl", "terraform.rc",
+    ".terraformrc", "terragrunt.hcl", "atmos.yaml", "spacelift.yml",
+    "env0.yml", "scalr.yml",
 ];
