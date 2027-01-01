@@ -279,9 +279,7 @@ pub(in crate::interfaces::host) fn handle_backup_create(
     let receipt = receipt_data(&extra_codes, migration_count);
     let mut data = json!({
         "backup": info,
-        // Hasil backup menampilkan batasnya (debt Lina):
-        // tanpa ini "ok" + daftar skip terbaca seolah
-        // backup tanpa kunci absolut.
+        // Show the bound: "ok" alone reads as no absolute keys.
         "credentialsExcluded": CREDENTIALS_EXCLUDED,
         "credentialsBound": CREDENTIALS_BOUND,
         "corruptConfigExcluded": corrupt,
