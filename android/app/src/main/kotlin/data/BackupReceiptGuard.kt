@@ -70,3 +70,8 @@ internal suspend fun <T> restoreWithRestart(
     GuardedResult(value, failure)
   }
 }
+
+/** Progress is cosmetic; its throw must never overwrite the landing. */
+internal fun swallowProgressThrow(update: () -> Unit) {
+  runCatching(update)
+}

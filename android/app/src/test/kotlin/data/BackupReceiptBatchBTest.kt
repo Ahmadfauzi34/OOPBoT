@@ -370,6 +370,50 @@ class BackupReceiptBatchBTest {
     assertEquals(2, early.migrationCount)
   }
 
+  @Test
+  fun clockThrowCancelNoPendingAndProgressThrowCells() = runBlocking {
+    // B-04: markRunning clock throws; no work, honest ERROR terminal.
+    val clock = BackupReceiptRecorder(null) { throw IllegalStateException("clock dead") }
+    var ran = false
+    val clockOutcome = runBackupReceiptOperation(
+      clock,
+      BackupReceiptKind.CREATE,
+      null,
+      pendingTerminal = { null },
+    ) {
+      ran = true
+      BackupOutcome.Created to info().receiptTerminal(2_000L, match)
+    }
+    assertFalse(ran)
+    assertEquals(BackupOutcome.Failed("clock dead"), clockOutcome)
+    val clockSlot = clock.receipts.value.create as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.ERROR, clockSlot.status)
+
+    // B-09: cancellation with no pending records uncoded ERROR, rethrows.
+    val cancelled = BackupReceiptRecorder(null) { 1_000L }
+    var rethrown = false
+    try {
+      runBackupReceiptOperation(
+        cancelled,
+        BackupReceiptKind.RESTORE,
+        "backup-1.tar.gz",
+        pendingTerminal = { null },
+      ) { throw CancellationException("cancelled") }
+    } catch (_: CancellationException) {
+      rethrown = true
+    }
+    assertTrue(rethrown)
+    val cancelSlot = cancelled.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.ERROR, cancelSlot.status)
+    assertTrue(cancelSlot.codes.isEmpty())
+
+    // B-23 progress cell: a throwing progress update is swallowed.
+    var updated = false
+    swallowProgressThrow { updated = true }
+    assertTrue(updated)
+    swallowProgressThrow { throw AssertionError("progress dead") }
+  }
+
   /** SharedPreferences whose read throws for one key. */
   private class ThrowingReadPreferences(private val throwKey: String) : SharedPreferences {
     private val delegate = InMemorySharedPreferences()

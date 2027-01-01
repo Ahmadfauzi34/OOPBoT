@@ -143,8 +143,7 @@ internal class ConfigBackups(
   }
 
   private fun progress(line: String) {
-    // Progress is cosmetic; its throw must never overwrite the landing.
-    runCatching {
+    swallowProgressThrow {
       taskState.update { task ->
         when (task) {
           is BackupTask.Creating -> task.copy(progress = line)
