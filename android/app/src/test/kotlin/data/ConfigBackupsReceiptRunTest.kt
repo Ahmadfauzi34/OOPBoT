@@ -352,6 +352,56 @@ class ConfigBackupsReceiptRunTest {
     assertEquals(full, pendingCancelledTerminal(fallback = { fallback }, full = { full }))
   }
 
+  @Test
+  fun pendingAndFailureBuildsAreTotal() = runBlocking {
+    // Formal #102: both pending builds throwing still leaves a coded WARNING pending.
+    val full = receiptTerminal(BackupReceiptStatus.OK, "backup-1.tar.gz", 3_000L, match)
+    assertEquals(
+      full,
+      pendingCancelledTerminal(fallback = { throw AssertionError("fallback dead") }, full = { full }),
+    )
+    val minimal = pendingCancelledTerminal(
+      fallback = { throw AssertionError("fallback dead") },
+      full = { throw AssertionError("full dead") },
+    )
+    assertEquals(BackupReceiptStatus.WARNING, minimal.status)
+    assertEquals(listOf(BackupReceiptCode.REFRESH_FAILED), minimal.codes)
+    // Failure build throwing twice lands a minimal ERROR, not the running marker.
+    val recorder = BackupReceiptRecorder(null) { 1_000L }
+    recorder.markRunning(BackupReceiptKind.RESTORE, "backup-1.tar.gz")
+    recordFailure(
+      recorder,
+      BackupReceiptKind.RESTORE,
+      "backup-1.tar.gz",
+      null,
+      pendingTerminal = { null },
+      buildFailure = { _, _, _ -> throw AssertionError("build dead") },
+    )
+    val slot = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.ERROR, slot.status)
+    // Cleaning throwing clears bound/skip/name/versions too, writeFailed named.
+    val cleanDead = BackupReceiptRecorder(null, clean = { throw AssertionError("clean dead") }) { 1_000L }
+    cleanDead.writeTerminal(
+      BackupReceiptKind.CREATE,
+      info().receiptTerminal(2_000L, match, skipCount = 3),
+    )
+    val cleaned = cleanDead.receipts.value.create as BackupReceiptSlot.Terminal
+    assertEquals(null, cleaned.boundState)
+    assertEquals(null, cleaned.skipCount)
+    assertEquals(null, cleaned.backupName)
+    assertEquals(null, cleaned.engineVersion)
+    assertEquals(setOf(BackupReceiptKind.CREATE), cleanDead.receipts.value.writeFailed)
+    // refreshEngines keeps the stale list on an Error; cancellation rethrows.
+    refreshEnginesKeepingStale { throw AssertionError("engines dead") }
+    var rethrown = false
+    try {
+      refreshEnginesKeepingStale { throw CancellationException("cancelled") }
+    } catch (_: CancellationException) {
+      rethrown = true
+    }
+    assertTrue(rethrown)
+  }
+
   /** SharedPreferences whose commit refuses or throws on demand. */
   private class RefusingSharedPreferences(private val refuseAll: Boolean = true) : SharedPreferences {
     var refuseNextCommits = 0

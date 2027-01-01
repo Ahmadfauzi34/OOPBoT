@@ -668,4 +668,46 @@ class ConfigBackupsReceiptTest {
     assertEquals(16, slot.retainedPaths.size)
     assertEquals(listOf(BackupReceiptCode.RETAINED_TRUNCATED), slot.codes)
   }
+
+  @Test
+  fun retainedDropsNamedAndOkUpgraded() {
+    // Formal #102: wire retained duplicates/non-strings are named, not silent.
+    val dupRetained = BackupRestoreOutcome.from(
+      JSONObject().put("retainedPaths", JSONArray().put("/tmp/a").put("/tmp/a")),
+    )
+    assertEquals(listOf("/tmp/a"), dupRetained.retainedPaths)
+    assertEquals(listOf("retained_truncated"), dupRetained.receiptCodes)
+    val nonStringRetained = BackupRestoreOutcome.from(
+      JSONObject().put("retainedPaths", JSONArray().put("/tmp/a").put(7)),
+    )
+    assertEquals(listOf("retained_truncated"), nonStringRetained.receiptCodes)
+    // OK upgraded to WARNING by any code cleaning leaves, including its own cut code.
+    val upgraded = BackupReceiptRecorder(null) { 1_000L }
+    upgraded.writeTerminal(
+      BackupReceiptKind.RESTORE,
+      receiptTerminal(
+        BackupReceiptStatus.OK,
+        "backup-1.tar.gz",
+        1_000L,
+        retainedPaths = (0..16).map { "/tmp/kept-$it" },
+      ),
+    )
+    val upgradedSlot = upgraded.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.WARNING, upgradedSlot.status)
+    assertTrue(upgradedSlot.prominent)
+    // Duplicate retained at recorder clean degrades by name.
+    val dup = BackupReceiptRecorder(null) { 1_000L }
+    dup.writeTerminal(
+      BackupReceiptKind.RESTORE,
+      receiptTerminal(
+        BackupReceiptStatus.OK,
+        "backup-1.tar.gz",
+        1_000L,
+        retainedPaths = listOf("/tmp/a", "/tmp/a"),
+      ),
+    )
+    val dupSlot = dup.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(setOf(BackupReceiptField.RETAINED_PATHS), dupSlot.degradedFields)
+    assertTrue(dupSlot.prominent)
+  }
 }

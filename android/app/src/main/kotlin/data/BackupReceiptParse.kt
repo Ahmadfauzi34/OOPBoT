@@ -6,7 +6,8 @@ import org.json.JSONObject
 /** Known codes win the cap; a cut or collapsed tail degrades by name. */
 internal fun codesField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): List<BackupReceiptCode> {
   val array = json.opt("codes") as? JSONArray
-  if (array == null) degraded += BackupReceiptField.CODES
+  // Absent codes (old record) read clean; a present non-array value degrades.
+  if (array == null && json.has("codes")) degraded += BackupReceiptField.CODES
   val raw = array?.let { codes -> (0 until codes.length()).map { codes.opt(it) } }.orEmpty()
   if (raw.any { it !is String }) degraded += BackupReceiptField.CODES
   val strings = raw.filterIsInstance<String>().distinct()

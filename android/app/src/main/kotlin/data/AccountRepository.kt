@@ -55,14 +55,10 @@ internal class AccountRepository(
     )
   }
 
-  /** Re-reads `engine_list` only, preserving the previous list on failure. */
+  /** Re-reads `engine_list` only, preserving the previous list on any failure. */
   @Suppress("TooGenericExceptionCaught") // Stale list kept; cancellation rethrows.
-  suspend fun refreshEngines() {
-    try {
-      enginesState.value = hostClient.engineList()
-    } catch (failure: Exception) {
-      if (failure is CancellationException) throw failure
-    }
+  suspend fun refreshEngines() = refreshEnginesKeepingStale {
+    enginesState.value = hostClient.engineList()
   }
 
   /** Installs or updates an external ACP engine in Termux, streaming progress to [onProgress]. */
@@ -137,5 +133,15 @@ internal class AccountRepository(
     refresh()
     // The registry is main-thread confined.
     withContext(Dispatchers.Main.immediate) { registry.reloadIdle() }
+  }
+}
+
+/** Engine re-read keeping the stale list on any failure; cancellation rethrows. */
+@Suppress("TooGenericExceptionCaught") // Stale list kept; cancellation rethrows.
+internal suspend fun refreshEnginesKeepingStale(engines: suspend () -> Unit) {
+  try {
+    engines()
+  } catch (failure: Throwable) {
+    if (failure is CancellationException) throw failure
   }
 }

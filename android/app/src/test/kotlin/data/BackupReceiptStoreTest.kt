@@ -160,11 +160,11 @@ class BackupReceiptStoreTest {
       InMemorySharedPreferences(mapOf(BackupReceiptKind.RESTORE.key to json)),
     ).read(BackupReceiptKind.RESTORE) as BackupReceiptSlot.Terminal
 
-    // codes absen / tipe-salah terbedakan dari codes kosong sah.
+    // Absent codes (old record) read clean; wrong-typed codes degrade by name.
     val codesAbsent = slot("""{"v":1,"state":"terminal","seq":1,"status":"OK","finishedAt":1}""")
     assertEquals(emptyList<BackupReceiptCode>(), codesAbsent.codes)
-    assertEquals(setOf(BackupReceiptField.CODES), codesAbsent.degradedFields)
-    assertTrue(codesAbsent.prominent)
+    assertEquals(emptySet<BackupReceiptField>(), codesAbsent.degradedFields)
+    assertFalse(codesAbsent.prominent)
     val codesWrong = slot("""{"v":1,"state":"terminal","seq":1,"status":"OK","codes":"x","finishedAt":1}""")
     assertEquals(setOf(BackupReceiptField.CODES), codesWrong.degradedFields)
     val codesEmpty = slot("""{"v":1,"state":"terminal","seq":1,"status":"OK","codes":[],"finishedAt":1}""")

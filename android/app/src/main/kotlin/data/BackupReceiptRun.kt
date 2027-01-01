@@ -113,21 +113,38 @@ internal suspend fun runBackupReceiptOperation(
 }
 
 /**
- * Pending terminal for a cancelled restore: the coded [fallback] is built first, so the full
- * terminal build throwing keeps it instead of losing the code.
+ * Pending terminal for a cancelled restore, total: the coded [fallback] is built first, a
+ * throwing fallback falls to the full build, and both throwing lands a minimal coded WARNING
+ * instead of losing the pending terminal to an uncoded ERROR.
  */
-@Suppress("TooGenericExceptionCaught") // A throwing full build keeps the coded fallback.
+@Suppress("TooGenericExceptionCaught") // Either build throwing keeps a coded terminal.
 internal fun pendingCancelledTerminal(
   fallback: () -> BackupReceiptTerminal,
   full: () -> BackupReceiptTerminal,
 ): BackupReceiptTerminal {
-  val coded = fallback()
+  val coded = runCatching { fallback() }.getOrNull()
   return try {
     full()
   } catch (_: Throwable) {
-    coded
+    coded ?: minimalTerminal(BackupReceiptStatus.WARNING, listOf(BackupReceiptCode.REFRESH_FAILED))
   }
 }
+
+// Last-resort terminal when every build threw; direct construction cannot throw.
+internal fun minimalTerminal(
+  status: BackupReceiptStatus,
+  codes: List<BackupReceiptCode> = emptyList(),
+): BackupReceiptTerminal = BackupReceiptTerminal(
+  status = status,
+  codes = codes,
+  boundState = null,
+  skipCount = null,
+  retainedPaths = emptyList(),
+  backupName = null,
+  engineVersion = null,
+  apkVersion = null,
+  finishedAt = System.currentTimeMillis(),
+)
 
 @Suppress("TooGenericExceptionCaught") // Recording itself must still land a terminal.
 internal suspend fun recordFailure(
@@ -145,7 +162,9 @@ internal suspend fun recordFailure(
   val terminal = try {
     pendingTerminal() ?: buildFailure(backupName, System.currentTimeMillis(), rejected)
   } catch (_: Throwable) {
-    buildFailure(backupName, System.currentTimeMillis(), null)
+    // The build throwing twice still lands a terminal, not the running marker.
+    runCatching { buildFailure(backupName, System.currentTimeMillis(), null) }
+      .getOrElse { minimalTerminal(BackupReceiptStatus.ERROR) }
   }
   try {
     writeTerminal(terminal)
@@ -153,3 +172,16 @@ internal suspend fun recordFailure(
     runCatching { recorder.nameWriteFailed(kind) }
   }
 }
+
+/** ERROR snapshot when cleaning itself threw: nothing uncleaned rides through. */
+internal fun cleaningFailedTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal = receipt.copy(
+  status = BackupReceiptStatus.ERROR,
+  codes = emptyList(),
+  boundState = null,
+  skipCount = null,
+  retainedPaths = emptyList(),
+  backupName = null,
+  engineVersion = null,
+  apkVersion = null,
+  degradedFields = emptySet(),
+)

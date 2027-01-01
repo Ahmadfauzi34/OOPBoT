@@ -124,12 +124,7 @@ internal class BackupReceiptRecorder(
       clean(receipt)
     } catch (_: Throwable) {
       cleanFailed = true
-      receipt.copy(
-        status = BackupReceiptStatus.ERROR,
-        codes = emptyList(),
-        retainedPaths = emptyList(),
-        degradedFields = emptySet(),
-      )
+      cleaningFailedTerminal(receipt)
     }
     val write = try {
       store?.writeTerminal(kind, cleaned)
