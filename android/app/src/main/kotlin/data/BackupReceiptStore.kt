@@ -32,6 +32,9 @@ internal enum class BackupReceiptField {
   ACKED,
   DEGRADED_FIELDS,
   MIGRATION_COUNT,
+  CORRUPT_CONFIG_COUNT,
+  NON_JSON_CONFIG_COUNT,
+  SKIPPED_LINKS_COUNT,
 }
 
 /** What one receipt slot holds. Absent, unreadable, running-unknown, and terminal are distinct states. */
@@ -56,6 +59,9 @@ internal sealed interface BackupReceiptSlot {
     val finishedAt: Long,
     val acked: Boolean,
     val migrationCount: Int? = null,
+    val corruptConfigCount: Int? = null,
+    val nonJsonConfigCount: Int? = null,
+    val skippedLinksCount: Int? = null,
     /** Fields degraded by name; empty only when every present field was readable as written. */
     val degradedFields: Set<BackupReceiptField> = emptySet(),
   ) : BackupReceiptSlot {
@@ -84,6 +90,9 @@ internal data class BackupReceiptTerminal(
   val finishedAt: Long,
   val degradedFields: Set<BackupReceiptField> = emptySet(),
   val migrationCount: Int? = null,
+  val corruptConfigCount: Int? = null,
+  val nonJsonConfigCount: Int? = null,
+  val skippedLinksCount: Int? = null,
 )
 
 /**
@@ -135,6 +144,9 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     }
     receipt.skipCount?.let { json.put("skipCount", it.coerceAtLeast(0)) }
     receipt.migrationCount?.let { json.put("migrationCount", it.coerceAtLeast(0)) }
+    receipt.corruptConfigCount?.let { json.put("corruptConfigCount", it.coerceAtLeast(0)) }
+    receipt.nonJsonConfigCount?.let { json.put("nonJsonConfigCount", it.coerceAtLeast(0)) }
+    receipt.skippedLinksCount?.let { json.put("skippedLinksCount", it.coerceAtLeast(0)) }
     bounded(receipt.backupName)?.let { json.put("backupName", it) }
     bounded(receipt.engineVersion)?.let { json.put("engineVersion", it) }
     bounded(receipt.apkVersion)?.let { json.put("apkVersion", it) }
@@ -204,6 +216,9 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       boundState = boundState,
       skipCount = countField(json, "skipCount", BackupReceiptField.SKIP_COUNT, degraded),
       migrationCount = countField(json, "migrationCount", BackupReceiptField.MIGRATION_COUNT, degraded),
+      corruptConfigCount = countField(json, "corruptConfigCount", BackupReceiptField.CORRUPT_CONFIG_COUNT, degraded),
+      nonJsonConfigCount = countField(json, "nonJsonConfigCount", BackupReceiptField.NON_JSON_CONFIG_COUNT, degraded),
+      skippedLinksCount = countField(json, "skippedLinksCount", BackupReceiptField.SKIPPED_LINKS_COUNT, degraded),
       retainedPaths = receiptPathsField(json, degraded),
       backupName = validatedField(json, "backupName", BackupReceiptField.BACKUP_NAME, degraded, ::validBackupName),
       engineVersion = validatedField(json, "engineVersion", BackupReceiptField.ENGINE_VERSION, degraded) {

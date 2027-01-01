@@ -104,6 +104,10 @@ internal class ConfigBackups(
       wireCodes = created.receiptCodes,
       migrationCount = created.migrationCount,
       extraCodes = extra,
+      corruptConfigCount = created.corruptConfigSkipped,
+      nonJsonConfigCount = created.nonJsonConfigSkipped,
+      skippedLinksCount = created.skippedLinks,
+      degradedFields = wireDegradedFields(created.degradedFields),
     )
   }
 

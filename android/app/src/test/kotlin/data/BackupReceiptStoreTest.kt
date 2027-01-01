@@ -211,7 +211,8 @@ class BackupReceiptStoreTest {
     // codes dibatasi simetris retainedPaths.
     val many = (1..100).joinToString(",") { "\"future_$it\"" }
     val capped = slot("""{"v":1,"state":"terminal","seq":1,"status":"WARNING","codes":[$many],"finishedAt":1}""")
-    assertEquals(BackupReceiptStore.MAX_CODES, capped.codes.size)
+    assertEquals(listOf(BackupReceiptCode.UNKNOWN_CODE), capped.codes)
+    assertTrue(BackupReceiptField.CODES in capped.degradedFields)
   }
 
   @Test
@@ -352,7 +353,7 @@ class BackupReceiptStoreTest {
         "\"finishedAt\":1,\"degradedFields\":[\"BOUND_STATE\"]}",
     )
     assertEquals(BackupReceiptCode.BOUND_UNREADABLE, bound.codes.first())
-    assertEquals(16, bound.codes.size)
+    assertEquals(2, bound.codes.size)
     assertTrue(BackupReceiptField.BOUND_STATE in bound.degradedFields)
     assertTrue(BackupReceiptField.CODES in bound.degradedFields)
     // Stored retained tail cut degrades by name.

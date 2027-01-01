@@ -97,6 +97,7 @@ internal enum class BackupReceiptCodeCaption(@StringRes val textRes: Int) {
   MIGRATION_INCOMPLETE(R.string.backups_receipt_code_migration_incomplete),
   PRE_STAGING_FAILED(R.string.backups_receipt_code_pre_staging_failed),
   RESTART_FAILED(R.string.backups_receipt_code_restart_failed),
+  CORRUPT_CONFIG_SKIPPED(R.string.backups_receipt_code_corrupt_config_skipped),
   UNKNOWN_CODE(R.string.backups_receipt_code_unknown),
   ;
 
@@ -115,6 +116,7 @@ internal enum class BackupReceiptCodeCaption(@StringRes val textRes: Int) {
       BackupReceiptCode.MIGRATION_INCOMPLETE -> MIGRATION_INCOMPLETE
       BackupReceiptCode.PRE_STAGING_FAILED -> PRE_STAGING_FAILED
       BackupReceiptCode.RESTART_FAILED -> RESTART_FAILED
+      BackupReceiptCode.CORRUPT_CONFIG_SKIPPED -> CORRUPT_CONFIG_SKIPPED
       BackupReceiptCode.UNKNOWN_CODE -> UNKNOWN_CODE
     }
   }
@@ -194,6 +196,7 @@ private fun receiptSubtitle(slot: BackupReceiptSlot, row: BackupReceiptRow): Str
       slot.retainedPaths.forEach { lines += stringResource(R.string.backups_receipt_retained, it) }
       slot.skipCount?.let { lines += stringResource(R.string.backups_receipt_skipped, it) }
       slot.migrationCount?.let { lines += stringResource(R.string.backups_receipt_migration, it) }
+      lines += countLines(slot)
       slot.engineVersion?.let { lines += stringResource(R.string.settings_oopbot_version, it) }
       if (slot.degradedFields.isNotEmpty()) lines += stringResource(R.string.backups_receipt_degraded)
     }
@@ -201,6 +204,13 @@ private fun receiptSubtitle(slot: BackupReceiptSlot, row: BackupReceiptRow): Str
   if (row.writeFailed) lines += stringResource(R.string.backups_receipt_not_saved)
   return lines.joinToString("\n")
 }
+
+@Composable
+private fun countLines(slot: BackupReceiptSlot.Terminal): List<String> = listOfNotNull(
+  slot.corruptConfigCount?.let { stringResource(R.string.backups_receipt_corrupt_config, it) },
+  slot.nonJsonConfigCount?.let { stringResource(R.string.backups_receipt_non_json_config, it) },
+  slot.skippedLinksCount?.let { stringResource(R.string.backups_receipt_skipped_links, it) },
+)
 
 @Composable
 private fun receiptName(name: String, gone: Boolean): String =

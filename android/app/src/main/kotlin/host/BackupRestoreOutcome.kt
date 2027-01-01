@@ -4,19 +4,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Coded notes a backup operation carries for its durable receipt: how many known credentials were
- * skipped, note codes as wire strings (the data layer maps them to its enum; a foreign code degrades
- * there, never verbatim), and retained paths that still exist after a best-effort/rollback/cleanup
- * step failed. An older engine sends none of these fields: empty/null, distinct from a
- * present-but-foreign value, which degrades per-field here (non-string entries dropped, wrong-typed
- * skip count null) instead of crashing or forwarding machine text. A created backup's outcome
- * carries the new backup plus its skipped count; an older engine records null, not zero.
+ * Coded notes a backup operation carries for its durable receipt: skip counts (names never
+ * cross), note codes as wire strings, retained paths still existing, and degraded field names
+ * for every drop/collapse/cut this seam sees. An older engine sends none of these fields:
+ * empty/null clean, distinct from a present-but-foreign value, which degrades by name here
+ * instead of crashing or forwarding machine text.
  */
 internal data class BackupCreateOutcome(
   val info: BackupInfo,
   val credentialsSkipped: Int?,
   val receiptCodes: List<String> = emptyList(),
   val migrationCount: Int? = null,
+  val corruptConfigSkipped: Int? = null,
+  val nonJsonConfigSkipped: Int? = null,
+  val skippedLinks: Int? = null,
+  val degradedFields: Set<String> = emptySet(),
 )
 
 internal data class BackupRestoreOutcome(
@@ -24,74 +26,176 @@ internal data class BackupRestoreOutcome(
   val receiptCodes: List<String>,
   val retainedPaths: List<String>,
   val migrationCount: Int? = null,
-  /**
-   * Machine message when the restore landed but preserve put-back or cleanup then failed (formal
-   * #90 candidates): the outcome reads Failed with it, while the receipt stays coded WARNING and
-   * never carries this text. Absent on a clean landing and from an older engine; a blank or
-   * wrong-typed value degrades to null.
-   */
+  /** Machine landed-warning for the outcome only; never enters the receipt. */
   val landedWarning: String? = null,
+  val corruptConfigSkipped: Int? = null,
+  val nonJsonConfigSkipped: Int? = null,
+  val skippedLinks: Int? = null,
+  val degradedFields: Set<String> = emptySet(),
 ) {
   companion object {
-    /** Create success data: the new backup plus its skipped-credential count, same seam as restore. */
-    fun createFrom(data: JSONObject): BackupCreateOutcome = BackupCreateOutcome(
-      info = BackupInfo.from(data.getJSONObject("backup")),
-      credentialsSkipped = skipCount(data.opt("skippedCredentials")),
-      receiptCodes = codes(data.optJSONArray("receiptCodes"), emptyList()),
-      migrationCount = countValue(data.opt("migrationCount")),
-    )
-
-    fun from(data: JSONObject): BackupRestoreOutcome {
-      val (retained, retainedTruncated) = retainedPaths(data.optJSONArray("retainedPaths"))
-      return BackupRestoreOutcome(
-        credentialsSkipped = skipCount(data.opt("credentialsSkipped")),
-        receiptCodes = codes(
-          data.optJSONArray("receiptCodes"),
-          if (retainedTruncated) listOf(BackupReceiptWireCodes.RETAINED_TRUNCATED) else emptyList(),
+    /** Create success data: the new backup plus its skip counts, same seam as restore. */
+    fun createFrom(data: JSONObject): BackupCreateOutcome {
+      val degraded = mutableSetOf<String>()
+      val corrupt = countList(
+        data,
+        "corruptConfigExcluded",
+        "corruptConfigSkippedCount",
+        "CORRUPT_CONFIG_COUNT",
+        degraded,
+      )
+      return BackupCreateOutcome(
+        info = BackupInfo.from(data.getJSONObject("backup")),
+        credentialsSkipped = countList(
+          data,
+          "skippedCredentials",
+          "skippedCredentialsCount",
+          "SKIP_COUNT",
+          degraded,
         ),
-        retainedPaths = retained,
-        migrationCount = countValue(data.opt("migrationCount")),
-        landedWarning = (data.opt("landedWarning") as? String)?.takeIf { it.isNotBlank() },
+        receiptCodes = codes(data, corrupt),
+        migrationCount = countValue(data, "migrationCount", "MIGRATION_COUNT", degraded),
+        corruptConfigSkipped = corrupt,
+        nonJsonConfigSkipped = countList(
+          data,
+          "nonJsonConfigExcluded",
+          "nonJsonConfigSkippedCount",
+          "NON_JSON_CONFIG_COUNT",
+          degraded,
+        ),
+        skippedLinks = countList(
+          data,
+          "skippedLinks",
+          "skippedLinksCount",
+          "SKIPPED_LINKS_COUNT",
+          degraded,
+        ),
+        degradedFields = degraded,
       )
     }
 
-    /** The host sends the skipped credential names; the receipt records only how many string names. */
-    private fun skipCount(value: Any?): Int? = when (value) {
-      is JSONArray -> (0 until value.length()).count { value.opt(it) is String }
-      is Number -> value.toLongExact()?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
-      else -> null
+    fun from(data: JSONObject): BackupRestoreOutcome {
+      val degraded = mutableSetOf<String>()
+      val (retained, retainedTruncated) = retainedPaths(data)
+      val corrupt = countList(
+        data,
+        "corruptConfigSkipped",
+        "corruptConfigSkippedCount",
+        "CORRUPT_CONFIG_COUNT",
+        degraded,
+      )
+      val forced = listOfNotNull(
+        BackupReceiptWireCodes.RETAINED_TRUNCATED.takeIf { retainedTruncated },
+      )
+      return BackupRestoreOutcome(
+        credentialsSkipped = countList(
+          data,
+          "credentialsSkipped",
+          "credentialsSkippedCount",
+          "SKIP_COUNT",
+          degraded,
+        ),
+        receiptCodes = codes(data, corrupt, forced),
+        retainedPaths = retained,
+        migrationCount = countValue(data, "migrationCount", "MIGRATION_COUNT", degraded),
+        landedWarning = (data.opt("landedWarning") as? String)?.takeIf { it.isNotBlank() },
+        corruptConfigSkipped = corrupt,
+        nonJsonConfigSkipped = countList(
+          data,
+          "nonJsonConfigSkipped",
+          "nonJsonConfigSkippedCount",
+          "NON_JSON_CONFIG_COUNT",
+          degraded,
+        ),
+        skippedLinks = countList(
+          data,
+          "skippedLinks",
+          "skippedLinksCount",
+          "SKIPPED_LINKS_COUNT",
+          degraded,
+        ),
+        degradedFields = degraded,
+      )
     }
 
-    /** Migration errors plus quarantined, count only; entry names never cross. */
-    private fun countValue(value: Any?): Int? =
-      (value as? Number)?.toLongExact()?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
+    // Count from the count field when present, else distinct valid names; every
+    // invalid, duplicate, blank, over-long, or lossy name degrades by field name.
+    private fun countList(
+      data: JSONObject,
+      arrayField: String,
+      countField: String,
+      degradedName: String,
+      degraded: MutableSet<String>,
+    ): Int? {
+      var arrayCount: Int? = null
+      var arraySize = 0
+      if (data.has(arrayField) && !data.isNull(arrayField)) {
+        val raw = data.opt(arrayField)
+        val array = raw as? JSONArray
+        if (raw is Number) {
+          // Older engines sent the count itself in the list field.
+          arrayCount = countValue(data, arrayField, degradedName, degraded)
+        } else if (array == null) {
+          degraded += degradedName
+        } else {
+          arraySize = array.length()
+          val names = (0 until arraySize).map { array.opt(it) }
+          val valid = names.filterIsInstance<String>()
+            .filter { it.isNotBlank() && it.length <= MAX_TEXT && '\uFFFD' !in it }
+          if (valid.size != names.size || valid.distinct().size != valid.size) degraded += degradedName
+          arrayCount = valid.distinct().size
+        }
+      }
+      val count = countValue(data, countField, degradedName, degraded)
+      if (count != null && arrayCount != null &&
+        (count < arrayCount || (count > arrayCount && arraySize < MAX_NOTES))
+      ) {
+        degraded += degradedName
+      }
+      return listOfNotNull(count, arrayCount).maxOrNull()
+    }
 
-    /** Integral JSON numbers only; overflow and fractions degrade to null, never wrap. */
-    private fun Number.toLongExact(): Long? = when (this) {
-      is Int, is Long, is Short, is Byte -> toLong()
-
-      is Double -> takeIf {
-        it.isFinite() && it % 1.0 == 0.0 &&
-          it >= Long.MIN_VALUE.toDouble() && it <= Long.MAX_VALUE.toDouble()
-      }?.toLong()
-
-      else -> null
+    // Present invalid count degrades by name; absent/null stays clean (older engine).
+    private fun countValue(data: JSONObject, field: String, degradedName: String, degraded: MutableSet<String>): Int? {
+      if (!data.has(field) || data.isNull(field)) return null
+      val value = data.opt(field)
+      val count = (value as? Number)
+        ?.takeIf { it is Int || it is Long || it is Short || it is Byte }
+        ?.toLong()?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
+      if (count == null) degraded += degradedName
+      return count
     }
 
     // Distinct before cap; a cut tail or dropped entry is named, never silent.
-    private fun retainedPaths(array: JSONArray?): Pair<List<String>, Boolean> {
-      val raw = array?.let { entries -> (0 until entries.length()).map { entries.opt(it) } }.orEmpty()
-      val all = raw.filterIsInstance<String>().distinct()
-      return all.take(MAX_NOTES) to (all.size > MAX_NOTES || raw.size != all.size)
+    private fun retainedPaths(data: JSONObject): Pair<List<String>, Boolean> {
+      if (!data.has("retainedPaths") || data.isNull("retainedPaths")) return emptyList<String>() to false
+      val array = data.opt("retainedPaths") as? JSONArray
+        ?: return emptyList<String>() to true
+      val raw = (0 until array.length()).map { array.opt(it) }
+      val cleaned = raw.filterIsInstance<String>().mapNotNull { value ->
+        value.filterNot { it.isISOControl() }.trim()
+          .takeIf { it.isNotEmpty() && it.length <= MAX_TEXT }
+      }
+      val all = cleaned.distinct()
+      val dropped = raw.size != all.size ||
+        raw.filterIsInstance<String>().any { it.filterNot { c -> c.isISOControl() }.trim() != it }
+      return all.take(MAX_NOTES) to (all.size > MAX_NOTES || dropped)
     }
 
-    private fun codes(array: JSONArray?, forced: List<String>): List<String> {
+    private fun codes(data: JSONObject, corrupt: Int?, forced: List<String> = emptyList()): List<String> {
+      val present = data.has("receiptCodes")
+      val array = data.opt("receiptCodes") as? JSONArray
       val raw = array?.let { entries -> (0 until entries.length()).map { entries.opt(it) } }.orEmpty()
-      val all = (raw.filterIsInstance<String>().distinct() + forced).distinct()
+      val strings = raw.filterIsInstance<String>().distinct()
+      val extra = forced + listOfNotNull(
+        BackupReceiptWireCodes.CORRUPT_CONFIG_SKIPPED.takeIf { (corrupt ?: 0) > 0 },
+      )
+      val all = (strings + extra).distinct()
       val (known, foreign) = all.partition { it in KNOWN_CODES }
       val kept = (known + foreign).take(MAX_NOTES)
-      // Duplicates, non-strings, and a cut tail degrade by name, not as a clean fit.
-      val degraded = raw.size != raw.filterIsInstance<String>().distinct().size || kept.size < all.size
+      // Non-array, duplicates, non-strings, foreign collapse, and a cut tail degrade by name.
+      val degraded = (present && array == null) ||
+        raw.size != strings.size || kept.size < all.size || foreign.size > 1
       return if (degraded && BackupReceiptWireCodes.CODES_TRUNCATED !in kept) {
         kept.take(MAX_NOTES - 1) + BackupReceiptWireCodes.CODES_TRUNCATED
       } else {
@@ -100,6 +204,7 @@ internal data class BackupRestoreOutcome(
     }
 
     private const val MAX_NOTES = 16
+    private const val MAX_TEXT = 256
 
     // One vocabulary definition; the data enum reads the same constants.
     internal val KNOWN_CODES = BackupReceiptWireCodes.KNOWN

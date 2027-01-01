@@ -135,6 +135,10 @@
     <string name="backups_receipt_code_pre_staging_failed">Failed before staging the backup</string>
     <string name="backups_receipt_code_restart_failed">Shown chats did not restart</string>
     <string name="backups_receipt_migration">%1$d entries not migrated cleanly</string>
+    <string name="backups_receipt_code_corrupt_config_skipped">Corrupt config excluded</string>
+    <string name="backups_receipt_corrupt_config">%1$d corrupt config excluded</string>
+    <string name="backups_receipt_non_json_config">%1$d non-JSON config excluded</string>
+    <string name="backups_receipt_skipped_links">%1$d links skipped</string>
     <string name="backups_receipt_code_unknown">Unrecognized note</string>
     <string name="backups_skew_older">Engine %1$s is older than this app expects (%2$s). Backups still work; some notes may be missing. Update the engine in Termux when you can.</string>
     <string name="backups_skew_newer">Engine %1$s is newer than this app expects (%2$s). Backups still work; some notes may be unrecognized. Update the app when you can.</string>

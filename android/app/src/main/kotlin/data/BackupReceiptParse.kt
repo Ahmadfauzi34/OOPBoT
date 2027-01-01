@@ -13,8 +13,11 @@ internal fun codesField(json: JSONObject, degraded: MutableSet<BackupReceiptFiel
   val strings = raw.filterIsInstance<String>().distinct()
   val known = BackupReceiptCode.entries.filter { it != BackupReceiptCode.UNKNOWN_CODE }.map { it.wire }.toSet()
   val (knownCodes, foreign) = strings.partition { it in known }
-  val kept = (knownCodes + foreign).take(BackupReceiptStore.MAX_CODES)
-  if (raw.size != strings.size || kept.size < strings.size) degraded += BackupReceiptField.CODES
+  // Foreign codes collapse to one UNKNOWN_CODE, degraded when more than one distinct.
+  if (foreign.size > 1) degraded += BackupReceiptField.CODES
+  val collapsed = knownCodes + if (foreign.isEmpty()) emptyList() else listOf(foreign.first())
+  val kept = collapsed.take(BackupReceiptStore.MAX_CODES)
+  if (raw.size != strings.size || kept.size < collapsed.size) degraded += BackupReceiptField.CODES
   return kept.map { BackupReceiptCode.fromWire(it) }
 }
 
@@ -35,3 +38,8 @@ internal fun storedDegradedFields(
     field
   }.toSet()
 }
+
+/** Wire degraded names map to fields; an unknown name degrades as DEGRADED_FIELDS. */
+internal fun wireDegradedFields(names: Set<String>): Set<BackupReceiptField> = names.map { name ->
+  BackupReceiptField.entries.firstOrNull { it.name == name } ?: BackupReceiptField.DEGRADED_FIELDS
+}.toSet()

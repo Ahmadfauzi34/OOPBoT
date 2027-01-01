@@ -108,6 +108,10 @@ fn create_seam_archive_excludes_credentials_and_names_skips() {
     let settings = String::from_utf8_lossy(&settings.stdout).to_string();
     assert!(!settings.contains("kunci-rahasia"), "{}", settings);
     assert!(settings.contains("dark"), "{}", settings);
+    // Batch A: clean create omits migrationCount, counts present.
+    assert!(result["data"].get("migrationCount").is_none(), "{}", result);
+    assert!(result["data"]["skippedCredentialsCount"].as_u64().unwrap() >= 1);
+    assert_eq!(result["data"]["corruptConfigSkippedCount"], 0);
     let _ = std::fs::remove_dir_all(&root);
 }
 
