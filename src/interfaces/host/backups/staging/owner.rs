@@ -104,7 +104,9 @@ mod tests {
         write(&aged.join("system/settings.json"), "{}");
         let no_pid = root.join(".staging-abc-4");
         write(&no_pid.join("x"), "y");
-        super::super::sweep_receipts_with(&config, Duration::from_secs(3600), &probe);
+        // Huge max_age: no-pid kept however long the runner stalls;
+        // the exact max_age boundary is pinned in the grid below.
+        super::super::sweep_receipts_with(&config, Duration::MAX, &probe);
         assert!(!reused.exists(), "reused pid swept");
         assert!(kept.exists(), "live owner kept");
         assert!(!aged.exists(), "age cap sweeps live owner");
