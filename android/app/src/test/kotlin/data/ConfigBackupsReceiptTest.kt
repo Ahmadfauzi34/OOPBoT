@@ -632,4 +632,40 @@ class ConfigBackupsReceiptTest {
       assertEquals(code.wire, code.wire, parsed.receiptCodes.first())
     }
   }
+
+  @Test
+  fun wireDropsAndRetainedCapAreNamed() {
+    // Formal #101: duplicates/non-strings and a retained tail degrade by name.
+    val duplicate = BackupRestoreOutcome.from(
+      JSONObject().put("receiptCodes", JSONArray().put("best_effort_failed").put("best_effort_failed")),
+    )
+    assertEquals(listOf("best_effort_failed", "codes_truncated"), duplicate.receiptCodes)
+    val nonString = BackupRestoreOutcome.from(
+      JSONObject().put("receiptCodes", JSONArray().put("best_effort_failed").put(7)),
+    )
+    assertEquals(listOf("best_effort_failed", "codes_truncated"), nonString.receiptCodes)
+    val retained = BackupRestoreOutcome.from(
+      JSONObject().put("retainedPaths", JSONArray().apply { repeat(17) { put("/tmp/kept-$it") } }),
+    )
+    assertEquals(16, retained.retainedPaths.size)
+    assertEquals(listOf("retained_truncated"), retained.receiptCodes)
+    val exact = BackupRestoreOutcome.from(
+      JSONObject().put("retainedPaths", JSONArray().apply { repeat(16) { put("/tmp/kept-$it") } }),
+    )
+    assertTrue(exact.receiptCodes.isEmpty())
+    // Recorder clean names its own retained cut.
+    val recorder = BackupReceiptRecorder(null) { 1_000L }
+    recorder.writeTerminal(
+      BackupReceiptKind.RESTORE,
+      receiptTerminal(
+        BackupReceiptStatus.WARNING,
+        "backup-1.tar.gz",
+        1_000L,
+        retainedPaths = (0..16).map { "/tmp/kept-$it" },
+      ),
+    )
+    val slot = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(16, slot.retainedPaths.size)
+    assertEquals(listOf(BackupReceiptCode.RETAINED_TRUNCATED), slot.codes)
+  }
 }

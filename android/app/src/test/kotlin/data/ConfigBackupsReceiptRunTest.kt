@@ -217,6 +217,67 @@ class ConfigBackupsReceiptRunTest {
     )
   }
 
+  @Test
+  fun errorProducerCodedAndThrowingCallbacksKeepCancellation() = runBlocking {
+    // Formal #101: an Error producer codes like any failure, joined not replacing.
+    val accountError = collectAccountRefreshFailures(
+      auth = { throw AssertionError("auth error") },
+      engines = {},
+      setError = {},
+    )
+    assertEquals("auth error", accountError)
+    val joined = collectRestoreRefreshFailures(
+      accounts = { "auth dead" },
+      sessions = { throw AssertionError("sessions error") },
+      onCancelled = {},
+    )
+    assertEquals("auth dead; sessions error", joined)
+    val accountsError = collectRestoreRefreshFailures(
+      accounts = { throw AssertionError("accounts error") },
+      sessions = {},
+      onCancelled = {},
+    )
+    assertEquals("accounts error", accountsError)
+    // Throwing setError/onCancelled must not replace the cancellation.
+    var cancelled: String? = null
+    try {
+      collectAccountRefreshFailures(
+        auth = { throw IllegalStateException("auth dead") },
+        engines = { throw CancellationException("cancelled") },
+        setError = { throw AssertionError("state dead") },
+      )
+    } catch (failure: RefreshCancelledException) {
+      cancelled = failure.collected
+    }
+    assertEquals("auth dead; refresh failed", cancelled)
+    var rethrown = false
+    try {
+      collectRestoreRefreshFailures(
+        accounts = { "auth dead" },
+        sessions = { throw CancellationException("cancelled") },
+        onCancelled = { throw AssertionError("callback dead") },
+      )
+    } catch (_: CancellationException) {
+      rethrown = true
+    }
+    assertTrue(rethrown)
+  }
+
+  @Test
+  fun throwingPendingLookupStillLandsTerminal() = runBlocking {
+    // Formal #101: recording itself throwing lands ERROR, not the running marker.
+    val recorder = BackupReceiptRecorder(null) { 1_000L }
+    val outcome = runBackupReceiptOperation(
+      recorder,
+      BackupReceiptKind.RESTORE,
+      "backup-1.tar.gz",
+      pendingTerminal = { throw AssertionError("pending dead") },
+    ) { throw IllegalStateException("work dead") }
+    assertEquals(BackupOutcome.Failed("work dead"), outcome)
+    val slot = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.ERROR, slot.status)
+  }
+
   /** SharedPreferences whose commit refuses or throws on demand. */
   private class RefusingSharedPreferences(private val refuseAll: Boolean = true) : SharedPreferences {
     var refuseNextCommits = 0

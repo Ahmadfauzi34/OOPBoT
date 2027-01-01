@@ -114,7 +114,19 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
   fun writeTerminal(kind: BackupReceiptKind, receipt: BackupReceiptTerminal) {
     // Cleaned at this boundary whatever the builder gave (formal #77): the snapshot matches
     // what the store writes and reads back, foreign name/version records as not recorded.
-    val clean = cleanBackupReceiptTerminal(receipt)
+    // Cleaning itself throwing still lands a named terminal, not the running marker.
+    var cleanFailed = false
+    val clean = try {
+      cleanBackupReceiptTerminal(receipt)
+    } catch (_: Throwable) {
+      cleanFailed = true
+      receipt.copy(
+        status = BackupReceiptStatus.ERROR,
+        codes = emptyList(),
+        retainedPaths = emptyList(),
+        degradedFields = emptySet(),
+      )
+    }
     val write = try {
       store?.writeTerminal(kind, clean)
     } catch (_: Throwable) {
@@ -138,7 +150,7 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
           acked = false,
           degradedFields = clean.degradedFields,
         ),
-        failed = write == BackupReceiptWrite.Failed,
+        failed = cleanFailed || write == BackupReceiptWrite.Failed,
       )
     }
   }
@@ -168,6 +180,11 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
         receipts
       }
     }
+  }
+
+  /** Names [kind] write-failed when recording itself threw before a terminal landed. */
+  fun nameWriteFailed(kind: BackupReceiptKind) {
+    receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
   }
 
   @Suppress("TooGenericExceptionCaught") // A throwing store write is named, never silent.
@@ -263,6 +280,17 @@ internal class ConfigBackups(
       accounts = { accounts.refresh() },
       sessions = { sessions.listNow() },
       onCancelled = { failure ->
+        // Fallback first: building the full terminal throwing keeps a coded pending.
+        cancelledTerminal = receiptTerminal(
+          BackupReceiptStatus.WARNING,
+          name,
+          System.currentTimeMillis(),
+          report,
+          wireCodes = outcome.receiptCodes,
+          extraCodes = listOf(BackupReceiptCode.REFRESH_FAILED),
+          skipCount = outcome.credentialsSkipped,
+          retainedPaths = outcome.retainedPaths,
+        )
         cancelledTerminal =
           restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, failure).second
       },

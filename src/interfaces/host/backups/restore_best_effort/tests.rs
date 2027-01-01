@@ -161,3 +161,19 @@ fn failure_data_code_once_retained_only_existing() {
     assert_eq!(exact["receiptCodes"], serde_json::json!([]), "{}", exact);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn failure_data_metadata_error_keeps_path_named() {
+    let root = temp_root("failure-metadata-error");
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("file");
+    std::fs::write(&file, "x").unwrap();
+    // Under a file: metadata errors, not not-found; the path stays named.
+    let under_file = file.join("child");
+    let data = failure_data(&["staging_retained"], &[under_file.clone(), root.join("gone")]);
+    assert_eq!(
+        data["retainedPaths"],
+        serde_json::json!([under_file.to_string_lossy()])
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -85,7 +85,7 @@ class BackupReceiptStoreTest {
     assertEquals(7L, degraded.seq)
     assertEquals(BackupReceiptStatus.WARNING, degraded.status)
     assertEquals(
-      listOf(BackupReceiptCode.UNKNOWN_CODE, BackupReceiptCode.STAGING_RETAINED),
+      listOf(BackupReceiptCode.STAGING_RETAINED, BackupReceiptCode.UNKNOWN_CODE),
       degraded.codes,
     )
     assertEquals(BackupBoundState.UNREADABLE, degraded.boundState)
@@ -334,8 +334,35 @@ class BackupReceiptStoreTest {
         "\"codes\":[$repeated,\"best_effort_failed\"],\"finishedAt\":1}",
     )
     assertEquals(
-      listOf(BackupReceiptCode.UNKNOWN_CODE, BackupReceiptCode.BEST_EFFORT_FAILED),
+      listOf(BackupReceiptCode.BEST_EFFORT_FAILED, BackupReceiptCode.UNKNOWN_CODE),
       distinct.codes,
     )
+  }
+
+  @Test
+  fun readBackKnownCodeWinsCapAndCutsDegradeByName() {
+    fun slot(json: String): BackupReceiptSlot.Terminal = BackupReceiptStore(
+      InMemorySharedPreferences(mapOf(BackupReceiptKind.RESTORE.key to json)),
+    ).read(BackupReceiptKind.RESTORE) as BackupReceiptSlot.Terminal
+    // Formal #101: bound_unreadable behind 16 foreign strings survives with its marker.
+    val foreign = (0..15).joinToString(",") { "\"future_$it\"" }
+    val bound = slot(
+      "{\"v\":1,\"state\":\"terminal\",\"seq\":1,\"status\":\"WARNING\"," +
+        "\"codes\":[$foreign,\"bound_unreadable\"],\"boundState\":\"UNREADABLE\"," +
+        "\"finishedAt\":1,\"degradedFields\":[\"BOUND_STATE\"]}",
+    )
+    assertEquals(BackupReceiptCode.BOUND_UNREADABLE, bound.codes.first())
+    assertEquals(16, bound.codes.size)
+    assertTrue(BackupReceiptField.BOUND_STATE in bound.degradedFields)
+    assertTrue(BackupReceiptField.CODES in bound.degradedFields)
+    // Stored retained tail cut degrades by name.
+    val paths = (0..16).joinToString(",") { "\"/tmp/kept-$it\"" }
+    val retained = slot(
+      "{\"v\":1,\"state\":\"terminal\",\"seq\":1,\"status\":\"WARNING\",\"codes\":[]," +
+        "\"retainedPaths\":[$paths],\"finishedAt\":1}",
+    )
+    assertEquals(16, retained.retainedPaths.size)
+    assertTrue(BackupReceiptField.RETAINED_PATHS in retained.degradedFields)
+    assertTrue(retained.prominent)
   }
 }

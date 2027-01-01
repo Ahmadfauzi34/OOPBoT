@@ -33,12 +33,18 @@ internal data class BackupRestoreOutcome(
       credentialsSkipped = skipCount(data.opt("skippedCredentials")),
     )
 
-    fun from(data: JSONObject): BackupRestoreOutcome = BackupRestoreOutcome(
-      credentialsSkipped = skipCount(data.opt("credentialsSkipped")),
-      receiptCodes = codes(data.optJSONArray("receiptCodes")),
-      retainedPaths = strings(data.optJSONArray("retainedPaths")),
-      landedWarning = (data.opt("landedWarning") as? String)?.takeIf { it.isNotBlank() },
-    )
+    fun from(data: JSONObject): BackupRestoreOutcome {
+      val (retained, retainedTruncated) = retainedPaths(data.optJSONArray("retainedPaths"))
+      return BackupRestoreOutcome(
+        credentialsSkipped = skipCount(data.opt("credentialsSkipped")),
+        receiptCodes = codes(
+          data.optJSONArray("receiptCodes"),
+          if (retainedTruncated) listOf(BackupReceiptWireCodes.RETAINED_TRUNCATED) else emptyList(),
+        ),
+        retainedPaths = retained,
+        landedWarning = (data.opt("landedWarning") as? String)?.takeIf { it.isNotBlank() },
+      )
+    }
 
     /** The host sends the skipped credential names; the receipt records only how many string names. */
     private fun skipCount(value: Any?): Int? = when (value) {
@@ -59,24 +65,23 @@ internal data class BackupRestoreOutcome(
       else -> null
     }
 
-    // Filter/distinct before cap; known codes win the cap over foreign strings.
-    private fun strings(array: JSONArray?): List<String> = array?.let { entries ->
-      (0 until entries.length()).asSequence()
-        .mapNotNull { entries.opt(it) as? String }
-        .distinct()
-        .take(MAX_NOTES)
-        .toList()
-    }.orEmpty()
-
-    private fun codes(array: JSONArray?): List<String> {
+    // Distinct before cap; a cut tail is named, never a silent drop.
+    private fun retainedPaths(array: JSONArray?): Pair<List<String>, Boolean> {
       val all = array?.let { entries ->
         (0 until entries.length()).mapNotNull { entries.opt(it) as? String }.distinct()
       }.orEmpty()
+      return all.take(MAX_NOTES) to (all.size > MAX_NOTES)
+    }
+
+    private fun codes(array: JSONArray?, forced: List<String>): List<String> {
+      val raw = array?.let { entries -> (0 until entries.length()).map { entries.opt(it) } }.orEmpty()
+      val all = (raw.filterIsInstance<String>().distinct() + forced).distinct()
       val (known, foreign) = all.partition { it in KNOWN_CODES }
       val kept = (known + foreign).take(MAX_NOTES)
-      // Foreign tail past the cap is named, never a silent drop.
-      return if (kept.size < all.size && "codes_truncated" !in kept) {
-        kept.take(MAX_NOTES - 1) + "codes_truncated"
+      // Duplicates, non-strings, and a cut tail degrade by name, not as a clean fit.
+      val degraded = raw.size != raw.filterIsInstance<String>().distinct().size || kept.size < all.size
+      return if (degraded && BackupReceiptWireCodes.CODES_TRUNCATED !in kept) {
+        kept.take(MAX_NOTES - 1) + BackupReceiptWireCodes.CODES_TRUNCATED
       } else {
         kept
       }
@@ -84,11 +89,7 @@ internal data class BackupRestoreOutcome(
 
     private const val MAX_NOTES = 16
 
-    // Wire vocabulary; mirrors data BackupReceiptCode, pinned equal both ways by grid tests.
-    internal val KNOWN_CODES = setOf(
-      "credentials_skipped", "best_effort_failed", "staging_retained", "rollback_incomplete",
-      "engine_version_skew", "engine_version_unknown", "refresh_failed", "bound_unreadable",
-      "retained_truncated", "codes_truncated",
-    )
+    // One vocabulary definition; the data enum reads the same constants.
+    internal val KNOWN_CODES = BackupReceiptWireCodes.KNOWN
   }
 }

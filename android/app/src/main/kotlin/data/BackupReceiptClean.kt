@@ -16,26 +16,34 @@ import org.json.JSONObject
  * control-stripped/trimmed/capped/deduped, a negative stamp unknown (0), foreign name/version
  * not recorded. The store applies the same bounds on write and read.
  */
-internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal = receipt.copy(
-  codes = receipt.codes.distinct().take(BackupReceiptStore.MAX_CODES),
-  // Bound marker only on a genuinely unreadable, coded bound; injected markers drop.
-  degradedFields = if (
-    receipt.boundState == BackupBoundState.UNREADABLE &&
-    BackupReceiptCode.BOUND_UNREADABLE in receipt.codes
-  ) {
-    receipt.degradedFields
-  } else {
-    receipt.degradedFields - BackupReceiptField.BOUND_STATE
-  },
-  skipCount = receipt.skipCount?.coerceAtLeast(0),
-  retainedPaths = receipt.retainedPaths.mapNotNull { boundedReceiptPath(it) }
-    .distinct()
-    .take(BackupReceiptStore.MAX_RETAINED_PATHS),
-  backupName = validBackupName(receipt.backupName),
-  engineVersion = validVersion(receipt.engineVersion),
-  apkVersion = validVersion(receipt.apkVersion),
-  finishedAt = receipt.finishedAt.coerceAtLeast(0),
-)
+internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal {
+  val retained = receipt.retainedPaths.mapNotNull { boundedReceiptPath(it) }.distinct()
+  // A retained tail cut here is named, not silent.
+  val codes = receipt.codes.distinct() +
+    if (retained.size > BackupReceiptStore.MAX_RETAINED_PATHS) {
+      listOf(BackupReceiptCode.RETAINED_TRUNCATED)
+    } else {
+      emptyList()
+    }
+  return receipt.copy(
+    codes = codes.distinct().take(BackupReceiptStore.MAX_CODES),
+    // Bound marker only on a genuinely unreadable, coded bound; injected markers drop.
+    degradedFields = if (
+      receipt.boundState == BackupBoundState.UNREADABLE &&
+      BackupReceiptCode.BOUND_UNREADABLE in receipt.codes
+    ) {
+      receipt.degradedFields
+    } else {
+      receipt.degradedFields - BackupReceiptField.BOUND_STATE
+    },
+    skipCount = receipt.skipCount?.coerceAtLeast(0),
+    retainedPaths = retained.take(BackupReceiptStore.MAX_RETAINED_PATHS),
+    backupName = validBackupName(receipt.backupName),
+    engineVersion = validVersion(receipt.engineVersion),
+    apkVersion = validVersion(receipt.apkVersion),
+    finishedAt = receipt.finishedAt.coerceAtLeast(0),
+  )
+}
 
 /**
  * Coded terminal receipt for a created backup; skew/unknown of the serving engine (D3) is a
@@ -136,7 +144,12 @@ internal fun receiptPathsField(json: JSONObject, degraded: MutableSet<BackupRece
       path
     }
   }.orEmpty()
-  return paths.filterNotNull().take(BackupReceiptStore.MAX_RETAINED_PATHS)
+  val valid = paths.filterNotNull()
+  // A stored tail cut or collapsed here degrades by name, not silently.
+  if (valid.size != valid.distinct().size || valid.distinct().size > BackupReceiptStore.MAX_RETAINED_PATHS) {
+    degraded += BackupReceiptField.RETAINED_PATHS
+  }
+  return valid.distinct().take(BackupReceiptStore.MAX_RETAINED_PATHS)
 }
 
 /**
@@ -155,7 +168,12 @@ internal fun restoreOutcomeTerminal(
 ): Pair<BackupOutcome, BackupReceiptTerminal> {
   // Landed codes alone still mean Failed: the warning text can degrade away at the wire seam.
   val landed = outcome.landedWarning ?: outcome.receiptCodes
-    .takeIf { codes -> codes.any { it == "rollback_incomplete" || it == "staging_retained" } }
+    .takeIf { codes ->
+      codes.any {
+        it == BackupReceiptCode.ROLLBACK_INCOMPLETE.wire ||
+          it == BackupReceiptCode.STAGING_RETAINED.wire
+      }
+    }
     ?.let { "Restore landed but cleanup failed" }
   val failure = listOfNotNull(landed, refreshFailure).joinToString("; ").ifEmpty { null }
   val terminal = receiptTerminal(
@@ -183,7 +201,7 @@ internal fun restoreOutcomeTerminal(
 internal fun swallowedRefreshFailure(refreshError: String?): String? = refreshError?.ifBlank { "refresh failed" }
 
 // One fallback for every refresh producer; a blank message still names the failure.
-internal fun refreshFailureText(failure: Exception): String = when (failure) {
+internal fun refreshFailureText(failure: Throwable): String = when (failure) {
   is HostRejected -> failure.error.ifBlank { "refresh failed" }
   else -> failure.message?.ifBlank { "refresh failed" } ?: "refresh failed"
 }

@@ -21,23 +21,24 @@ internal suspend fun collectAccountRefreshFailures(
   try {
     try {
       auth()
-    } catch (failure: Exception) {
+    } catch (failure: Throwable) {
       if (failure is CancellationException) throw failure
       failures += refreshFailureText(failure)
     }
     try {
       engines()
-    } catch (failure: Exception) {
+    } catch (failure: Throwable) {
       if (failure is CancellationException) throw failure
       failures += refreshFailureText(failure)
     }
   } catch (cancelled: CancellationException) {
     val error = (failures + "refresh failed").distinct().joinToString("; ")
-    if (failures.isNotEmpty()) setError(error)
+    // A throwing callback must not replace the cancellation.
+    if (failures.isNotEmpty()) runCatching { setError(error) }
     throw RefreshCancelledException(error).apply { initCause(cancelled) }
   }
   val error = failures.distinct().joinToString("; ").ifEmpty { null }
-  setError(error)
+  runCatching { setError(error) }
   return error
 }
 
@@ -54,16 +55,22 @@ internal suspend fun collectRestoreRefreshFailures(
 ): String? {
   val failures = mutableListOf<String>()
   try {
-    swallowedRefreshFailure(accounts())?.let { failures += it }
+    try {
+      swallowedRefreshFailure(accounts())?.let { failures += it }
+    } catch (failure: Throwable) {
+      if (failure is CancellationException) throw failure
+      failures += refreshFailureText(failure)
+    }
     try {
       sessions()
-    } catch (failure: Exception) {
+    } catch (failure: Throwable) {
       if (failure is CancellationException) throw failure
       failures += refreshFailureText(failure)
     }
   } catch (cancelled: CancellationException) {
     failures += (cancelled as? RefreshCancelledException)?.collected ?: "refresh failed"
-    onCancelled(failures.distinct().joinToString("; "))
+    // A throwing callback must not replace the cancellation.
+    runCatching { onCancelled(failures.distinct().joinToString("; ")) }
     throw cancelled
   }
   return failures.distinct().joinToString("; ").ifEmpty { null }
@@ -105,6 +112,7 @@ internal suspend fun runBackupReceiptOperation(
   throw failure
 }
 
+@Suppress("TooGenericExceptionCaught") // Recording itself must still land a terminal.
 private suspend fun recordFailure(
   recorder: BackupReceiptRecorder,
   kind: BackupReceiptKind,
@@ -112,12 +120,15 @@ private suspend fun recordFailure(
   rejected: HostRejected?,
   pendingTerminal: () -> BackupReceiptTerminal?,
 ) {
-  val pending = pendingTerminal()
+  val terminal = try {
+    pendingTerminal() ?: failureTerminal(backupName, System.currentTimeMillis(), rejected)
+  } catch (_: Throwable) {
+    failureTerminal(backupName, System.currentTimeMillis(), null)
+  }
   // Terminal must land even when the caller was cancelled.
-  withContext(NonCancellable + Dispatchers.IO) {
-    recorder.writeTerminal(
-      kind,
-      pending ?: failureTerminal(backupName, System.currentTimeMillis(), rejected),
-    )
+  try {
+    withContext(NonCancellable + Dispatchers.IO) { recorder.writeTerminal(kind, terminal) }
+  } catch (_: Throwable) {
+    runCatching { recorder.nameWriteFailed(kind) }
   }
 }

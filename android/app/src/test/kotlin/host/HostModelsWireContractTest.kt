@@ -290,7 +290,8 @@ class HostModelsWireContractTest {
         .put("retainedPaths", "bukan-array"),
     )
     assertNull(foreign.credentialsSkipped)
-    assertEquals(listOf("best_effort_failed"), foreign.receiptCodes)
+    // Formal #101: the dropped non-string entry is named, not a clean fit.
+    assertEquals(listOf("best_effort_failed", "codes_truncated"), foreign.receiptCodes)
     assertTrue(foreign.retainedPaths.isEmpty())
 
     // Formal #86: filter before cap, skip overflow/fraction null, array counts string names only.
@@ -313,7 +314,7 @@ class HostModelsWireContractTest {
         ),
     )
     assertEquals(2, buried.credentialsSkipped)
-    assertEquals(listOf("best_effort_failed"), buried.receiptCodes)
+    assertEquals(listOf("best_effort_failed", "codes_truncated"), buried.receiptCodes)
     assertEquals(listOf("/home/.oopbot/auth.json"), buried.retainedPaths)
     // Audit #226: repeated foreign strings distinct-collapse before cap; distinct foreign bound stated.
     val repeated = BackupRestoreOutcome.from(
@@ -325,7 +326,7 @@ class HostModelsWireContractTest {
         },
       ),
     )
-    assertEquals(listOf("best_effort_failed", "future_code"), repeated.receiptCodes)
+    assertEquals(listOf("best_effort_failed", "future_code", "codes_truncated"), repeated.receiptCodes)
     assertNull(BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 3_000_000_000L)).credentialsSkipped)
     assertNull(BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 2.5)).credentialsSkipped)
     assertEquals(2, BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 2.0)).credentialsSkipped)
