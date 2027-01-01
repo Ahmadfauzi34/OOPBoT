@@ -80,7 +80,7 @@ internal fun BackupInfo.receiptTerminal(
     }
   return BackupReceiptTerminal(
     status = if (codes.isEmpty()) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
-    codes = codes.take(BackupReceiptStore.MAX_CODES),
+    codes = codes.distinct().take(BackupReceiptStore.MAX_CODES),
     boundState = when (credentialsBoundState) {
       BackupCredentialsBoundState.KNOWN -> BackupBoundState.KNOWN
       BackupCredentialsBoundState.UNKNOWN_LEGACY -> BackupBoundState.UNKNOWN_LEGACY
@@ -123,7 +123,8 @@ internal fun receiptTerminal(
     report?.let { skewCodes(it) }.orEmpty()
   return BackupReceiptTerminal(
     status = if (status == BackupReceiptStatus.OK && codes.isNotEmpty()) BackupReceiptStatus.WARNING else status,
-    codes = codes.take(BackupReceiptStore.MAX_CODES),
+    // Distinct first: foreign copies must not push extra/skew codes past the cap.
+    codes = codes.distinct().take(BackupReceiptStore.MAX_CODES),
     boundState = null,
     skipCount = skipCount,
     retainedPaths = retainedPaths,
