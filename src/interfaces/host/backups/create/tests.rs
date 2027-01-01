@@ -1,4 +1,4 @@
-use super::{create_error, handle_backup_create};
+use super::{create_error, handle_backup_create, pre_staging_error};
 
 #[test]
 fn create_seam_archive_excludes_credentials_and_names_skips() {
@@ -124,13 +124,33 @@ fn create_error_codes_only_real_retention() {
     std::fs::create_dir_all(&root).unwrap();
     let retained = root.join("staging");
     std::fs::create_dir_all(&retained).unwrap();
-    let coded = create_error("failed".into(), vec![retained.clone(), root.join("gone")]);
+    let coded = create_error("failed".into(), vec![retained.clone(), root.join("gone")], 0);
     assert_eq!(coded["data"]["receiptCodes"][0], "staging_retained");
     assert_eq!(
         coded["data"]["retainedPaths"],
         serde_json::json!([retained.to_string_lossy()])
     );
-    let clean = create_error("failed".into(), vec![root.join("gone")]);
-    assert_eq!(clean["data"], serde_json::json!({}));
+    let clean = create_error("failed".into(), vec![root.join("gone")], 0);
+    assert_eq!(clean["data"]["receiptCodes"], serde_json::json!([]));
+    // Migration failure is named with its count, clean or retained.
+    let migrated = create_error("failed".into(), vec![root.join("gone")], 3);
+    assert_eq!(
+        migrated["data"]["receiptCodes"],
+        serde_json::json!(["migration_incomplete"])
+    );
+    assert_eq!(migrated["data"]["migrationCount"], 3);
+    // Early failure carries the generic pre-staging cause code.
+    let early = pre_staging_error("failed".into(), 2);
+    assert_eq!(
+        early["data"]["receiptCodes"],
+        serde_json::json!(["pre_staging_failed", "migration_incomplete"])
+    );
+    assert_eq!(early["data"]["migrationCount"], 2);
+    let early_clean = pre_staging_error("failed".into(), 0);
+    assert_eq!(
+        early_clean["data"]["receiptCodes"],
+        serde_json::json!(["pre_staging_failed"])
+    );
+    assert!(early_clean["data"]["migrationCount"].is_null());
     let _ = std::fs::remove_dir_all(&root);
 }

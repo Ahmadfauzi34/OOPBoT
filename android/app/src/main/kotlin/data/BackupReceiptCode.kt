@@ -17,6 +17,9 @@ internal enum class BackupReceiptCode(val wire: String) {
   BOUND_UNREADABLE(BackupReceiptWireCodes.BOUND_UNREADABLE),
   RETAINED_TRUNCATED(BackupReceiptWireCodes.RETAINED_TRUNCATED),
   CODES_TRUNCATED(BackupReceiptWireCodes.CODES_TRUNCATED),
+  MIGRATION_INCOMPLETE(BackupReceiptWireCodes.MIGRATION_INCOMPLETE),
+  PRE_STAGING_FAILED(BackupReceiptWireCodes.PRE_STAGING_FAILED),
+  RESTART_FAILED(BackupReceiptWireCodes.RESTART_FAILED),
   UNKNOWN_CODE("unknown-code"),
   ;
 

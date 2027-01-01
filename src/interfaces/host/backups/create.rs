@@ -26,18 +26,66 @@ const CREDENTIALS_EXCLUDED: &str = "known-credential-files-and-fields";
 // (KAMBUHAN gate, audit #228); create only writes it.
 use super::policy::KNOWN_CREDENTIALS_BOUND as CREDENTIALS_BOUND;
 
+/// Pre-create migration, best-effort: create continues, but errors plus
+/// quarantined entries are counted for the receipt. Names never cross.
+fn migration_count(config_dir: &Path) -> usize {
+    match crate::common::system_dir::migrate_machine_entries(config_dir) {
+        Ok(outcome) => {
+            for error in &outcome.errors {
+                eprintln!("[oopbot] system/ migration partly failed: {error}");
+            }
+            outcome.errors.len() + outcome.quarantined
+        }
+        Err(error) => {
+            eprintln!("[oopbot] system/ migration failed ({error}); root fallback kept");
+            1
+        }
+    }
+}
+
+/// Receipt codes plus migration count for one create result data object.
+fn receipt_data(codes: &[&str], migration_count: usize) -> Value {
+    let mut codes: Vec<&str> = codes.to_vec();
+    if migration_count > 0 {
+        codes.push("migration_incomplete");
+    }
+    let mut data = json!({ "receiptCodes": codes });
+    if migration_count > 0 {
+        data["migrationCount"] = json!(migration_count);
+    }
+    data
+}
+
+/// Early failure before staging: one generic cause code in the receipt.
+fn pre_staging_error(error: String, migration_count: usize) -> Value {
+    json!({
+        "type": "oopbot_result",
+        "ok": false,
+        "code": "io_error",
+        "error": error,
+        "data": receipt_data(&["pre_staging_failed"], migration_count)
+    })
+}
+
 /// Coded create error: staging/partial that failed cleanup
 /// and still exists carries staging_retained +
-/// retainedPaths; clean means empty data.
-fn create_error(error: String, retained: Vec<std::path::PathBuf>) -> Value {
+/// retainedPaths; clean means no staging code. A failed
+/// pre-create migration is named either way.
+fn create_error(error: String, retained: Vec<std::path::PathBuf>, migration_count: usize) -> Value {
     let data = super::restore_best_effort::failure_data(&["staging_retained"], &retained);
     // The code is only valid with real retention;
     // failure_data already filtered, empty means clean.
-    let data = if data["retainedPaths"].as_array().is_some_and(|a| !a.is_empty()) {
+    let mut data = if data["retainedPaths"].as_array().is_some_and(|a| !a.is_empty()) {
         data
     } else {
-        json!({})
+        json!({ "receiptCodes": [], "retainedPaths": [] })
     };
+    if migration_count > 0 {
+        if let Some(codes) = data["receiptCodes"].as_array_mut() {
+            codes.push(json!("migration_incomplete"));
+        }
+        data["migrationCount"] = json!(migration_count);
+    }
     json!({
         "type": "oopbot_result",
         "ok": false,
@@ -53,26 +101,20 @@ pub(in crate::interfaces::host) fn handle_backup_create(
 ) -> Value {
     // Normalize legacy root entries into system/ first, so the backup
     // holds one authoritative copy of each machine entry.
-    crate::common::system_dir::migrate_machine_entries_best_effort(config_dir);
+    let migration_count = migration_count(config_dir);
     sweep_stale_backup_staging(config_dir);
     if let Err(e) = crate::config::store::cleanup_legacy_credential_copies(config_dir) {
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to migrate legacy credentials before backup: {}", e),
-            "data": {}
-        });
+        return pre_staging_error(
+            format!("Failed to migrate legacy credentials before backup: {}", e),
+            migration_count,
+        );
     }
     let dir = backups_dir(config_dir);
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        return json!({
-            "type": "oopbot_result",
-            "ok": false,
-            "code": "io_error",
-            "error": format!("Failed to create backups directory: {}", e),
-            "data": {}
-        });
+        return pre_staging_error(
+            format!("Failed to create backups directory: {}", e),
+            migration_count,
+        );
     }
 
     let stamp = compact_iso_stamp();
@@ -107,6 +149,7 @@ pub(in crate::interfaces::host) fn handle_backup_create(
         return create_error(
             format!("Failed to stage backup: {}", e),
             cleanup(&staging, &partial),
+            migration_count,
         );
     }
 
@@ -126,6 +169,7 @@ pub(in crate::interfaces::host) fn handle_backup_create(
         return create_error(
             format!("Failed to write backup manifest: {}", e),
             cleanup(&staging, &partial),
+            migration_count,
         );
     }
 
@@ -141,6 +185,7 @@ pub(in crate::interfaces::host) fn handle_backup_create(
         return create_error(
             format!("Failed to copy configuration: {}", e),
             cleanup(&staging, &partial),
+            migration_count,
         );
     }
 
@@ -156,6 +201,7 @@ pub(in crate::interfaces::host) fn handle_backup_create(
             return create_error(
                 format!("Failed to strip credentials from staged backup: {}", e),
                 cleanup(&staging, &partial),
+                migration_count,
             );
         }
     };
@@ -174,6 +220,7 @@ pub(in crate::interfaces::host) fn handle_backup_create(
         return create_error(
             format!("Failed to remove backup staging {}: {}", staging.display(), e),
             vec![staging.clone(), partial.clone()],
+            migration_count,
         );
     }
     match tar_out {
@@ -183,24 +230,38 @@ pub(in crate::interfaces::host) fn handle_backup_create(
             return create_error(
                 format!("tar failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
                 vec![partial.clone()],
+                migration_count,
             );
         }
         Err(e) => {
             let _ = std::fs::remove_file(&partial);
-            return create_error(format!("tar not available: {}", e), vec![partial.clone()]);
+            return create_error(
+                format!("tar not available: {}", e),
+                vec![partial.clone()],
+                migration_count,
+            );
         }
     }
 
     if let Err(e) = set_mode(&partial, 0o600) {
         let _ = std::fs::remove_file(&partial);
-        return create_error(format!("Failed to secure backup archive: {}", e), vec![partial.clone()]);
+        return create_error(
+            format!("Failed to secure backup archive: {}", e),
+            vec![partial.clone()],
+            migration_count,
+        );
     }
     if let Err(e) = std::fs::rename(&partial, &final_path) {
         let _ = std::fs::remove_file(&partial);
-        return create_error(format!("Failed to finalize backup: {}", e), vec![partial.clone()]);
+        return create_error(
+            format!("Failed to finalize backup: {}", e),
+            vec![partial.clone()],
+            migration_count,
+        );
     }
 
     let info = backup_info_json(&final_path, &candidate_name);
+    let receipt = receipt_data(&[], migration_count);
     json!({
         "type": "oopbot_result",
         "ok": true,
@@ -216,7 +277,9 @@ pub(in crate::interfaces::host) fn handle_backup_create(
             "skippedLinks": copy_state.skipped_links,
             "skippedCredentialsCount": copy_state.skipped_credentials.len(),
             "skippedCredentialPatternFiles": copy_state.skipped_credentials,
-            "skippedCredentials": copy_state.skipped_credentials
+            "skippedCredentials": copy_state.skipped_credentials,
+            "receiptCodes": receipt["receiptCodes"],
+            "migrationCount": receipt["migrationCount"]
         }
     })
 }

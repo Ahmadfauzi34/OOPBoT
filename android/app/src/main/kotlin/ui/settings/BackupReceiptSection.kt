@@ -94,6 +94,9 @@ internal enum class BackupReceiptCodeCaption(@StringRes val textRes: Int) {
   BOUND_UNREADABLE(R.string.backups_receipt_code_bound_unreadable),
   RETAINED_TRUNCATED(R.string.backups_receipt_code_retained_truncated),
   CODES_TRUNCATED(R.string.backups_receipt_code_codes_truncated),
+  MIGRATION_INCOMPLETE(R.string.backups_receipt_code_migration_incomplete),
+  PRE_STAGING_FAILED(R.string.backups_receipt_code_pre_staging_failed),
+  RESTART_FAILED(R.string.backups_receipt_code_restart_failed),
   UNKNOWN_CODE(R.string.backups_receipt_code_unknown),
   ;
 
@@ -109,6 +112,9 @@ internal enum class BackupReceiptCodeCaption(@StringRes val textRes: Int) {
       BackupReceiptCode.BOUND_UNREADABLE -> BOUND_UNREADABLE
       BackupReceiptCode.RETAINED_TRUNCATED -> RETAINED_TRUNCATED
       BackupReceiptCode.CODES_TRUNCATED -> CODES_TRUNCATED
+      BackupReceiptCode.MIGRATION_INCOMPLETE -> MIGRATION_INCOMPLETE
+      BackupReceiptCode.PRE_STAGING_FAILED -> PRE_STAGING_FAILED
+      BackupReceiptCode.RESTART_FAILED -> RESTART_FAILED
       BackupReceiptCode.UNKNOWN_CODE -> UNKNOWN_CODE
     }
   }
@@ -187,6 +193,7 @@ private fun receiptSubtitle(slot: BackupReceiptSlot, row: BackupReceiptRow): Str
       slot.codes.forEach { lines += stringResource(BackupReceiptCodeCaption.of(it).textRes) }
       slot.retainedPaths.forEach { lines += stringResource(R.string.backups_receipt_retained, it) }
       slot.skipCount?.let { lines += stringResource(R.string.backups_receipt_skipped, it) }
+      slot.migrationCount?.let { lines += stringResource(R.string.backups_receipt_migration, it) }
       slot.engineVersion?.let { lines += stringResource(R.string.settings_oopbot_version, it) }
       if (slot.degradedFields.isNotEmpty()) lines += stringResource(R.string.backups_receipt_degraded)
     }

@@ -131,6 +131,10 @@
     <string name="backups_receipt_code_bound_unreadable">Credentials bound unreadable</string>
     <string name="backups_receipt_code_retained_truncated">More retained paths than shown</string>
     <string name="backups_receipt_code_codes_truncated">More notes than shown</string>
+    <string name="backups_receipt_code_migration_incomplete">Some entries did not migrate cleanly</string>
+    <string name="backups_receipt_code_pre_staging_failed">Failed before staging the backup</string>
+    <string name="backups_receipt_code_restart_failed">Shown chats did not restart</string>
+    <string name="backups_receipt_migration">%1$d entries not migrated cleanly</string>
     <string name="backups_receipt_code_unknown">Unrecognized note</string>
     <string name="backups_skew_older">Engine %1$s is older than this app expects (%2$s). Backups still work; some notes may be missing. Update the engine in Termux when you can.</string>
     <string name="backups_skew_newer">Engine %1$s is newer than this app expects (%2$s). Backups still work; some notes may be unrecognized. Update the app when you can.</string>

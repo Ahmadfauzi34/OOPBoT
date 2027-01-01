@@ -31,6 +31,7 @@ internal enum class BackupReceiptField {
   APK_VERSION,
   ACKED,
   DEGRADED_FIELDS,
+  MIGRATION_COUNT,
 }
 
 /** What one receipt slot holds. Absent, unreadable, running-unknown, and terminal are distinct states. */
@@ -54,6 +55,7 @@ internal sealed interface BackupReceiptSlot {
     val apkVersion: String?,
     val finishedAt: Long,
     val acked: Boolean,
+    val migrationCount: Int? = null,
     /** Fields degraded by name; empty only when every present field was readable as written. */
     val degradedFields: Set<BackupReceiptField> = emptySet(),
   ) : BackupReceiptSlot {
@@ -81,6 +83,7 @@ internal data class BackupReceiptTerminal(
   val apkVersion: String?,
   val finishedAt: Long,
   val degradedFields: Set<BackupReceiptField> = emptySet(),
+  val migrationCount: Int? = null,
 )
 
 /**
@@ -131,6 +134,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       json.put("degradedFields", JSONArray(receipt.degradedFields.map { it.name }))
     }
     receipt.skipCount?.let { json.put("skipCount", it.coerceAtLeast(0)) }
+    receipt.migrationCount?.let { json.put("migrationCount", it.coerceAtLeast(0)) }
     bounded(receipt.backupName)?.let { json.put("backupName", it) }
     bounded(receipt.engineVersion)?.let { json.put("engineVersion", it) }
     bounded(receipt.apkVersion)?.let { json.put("apkVersion", it) }
@@ -198,7 +202,8 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       status = status,
       codes = codes,
       boundState = boundState,
-      skipCount = skipCountField(json, degraded),
+      skipCount = countField(json, "skipCount", BackupReceiptField.SKIP_COUNT, degraded),
+      migrationCount = countField(json, "migrationCount", BackupReceiptField.MIGRATION_COUNT, degraded),
       retainedPaths = receiptPathsField(json, degraded),
       backupName = validatedField(json, "backupName", BackupReceiptField.BACKUP_NAME, degraded, ::validBackupName),
       engineVersion = validatedField(json, "engineVersion", BackupReceiptField.ENGINE_VERSION, degraded) {
@@ -228,13 +233,18 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     return bound
   }
 
-  private fun skipCountField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): Int? {
-    val value = json.opt("skipCount")
+  private fun countField(
+    json: JSONObject,
+    name: String,
+    field: BackupReceiptField,
+    degraded: MutableSet<BackupReceiptField>,
+  ): Int? {
+    val value = json.opt(name)
     // KAMBUHAN-kelas permukaan store (audit #226): overflow degrades by name, never wraps to 0.
     val count = (value as? Number)?.takeIf { it.isIntegral() }?.toLong()
       ?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
-    if (count == null && json.has("skipCount") && !json.isNull("skipCount")) {
-      degraded += BackupReceiptField.SKIP_COUNT
+    if (count == null && json.has(name) && !json.isNull(name)) {
+      degraded += field
     }
     return count
   }
@@ -262,7 +272,8 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
   private fun nextSeq(kind: BackupReceiptKind): Long {
     val raw = (rawString(kind) as? Raw.Text)?.value
     val recovered = raw?.let { jsonOrNull(it)?.let(::seqOf) } ?: 0L
-    return recovered + 1
+    // Saturate at Long.MAX: the sequence never wraps negative.
+    return if (recovered == Long.MAX_VALUE) Long.MAX_VALUE else recovered + 1
   }
 
   private fun write(kind: BackupReceiptKind, json: JSONObject, seq: Long): BackupReceiptWrite =

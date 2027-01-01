@@ -350,10 +350,14 @@ class ConfigBackupsReceiptRunTest {
     val kept = pendingCancelledTerminal(
       fallback = { fallback },
       full = { throw AssertionError("full build dead") },
+      minimal = fallback,
     )
     assertEquals(fallback, kept)
     val full = receiptTerminal(BackupReceiptStatus.OK, "backup-1.tar.gz", 3_000L, match)
-    assertEquals(full, pendingCancelledTerminal(fallback = { fallback }, full = { full }))
+    assertEquals(
+      full,
+      pendingCancelledTerminal(fallback = { fallback }, full = { full }, minimal = fallback),
+    )
   }
 
   @Test
@@ -362,14 +366,32 @@ class ConfigBackupsReceiptRunTest {
     val full = receiptTerminal(BackupReceiptStatus.OK, "backup-1.tar.gz", 3_000L, match)
     assertEquals(
       full,
-      pendingCancelledTerminal(fallback = { throw AssertionError("fallback dead") }, full = { full }),
+      pendingCancelledTerminal(
+        fallback = { throw AssertionError("fallback dead") },
+        full = { full },
+        minimal = full,
+      ),
     )
     val minimal = pendingCancelledTerminal(
       fallback = { throw AssertionError("fallback dead") },
       full = { throw AssertionError("full dead") },
+      minimal = minimalCancelledTerminal(
+        "backup-1.tar.gz",
+        listOf("rollback_incomplete"),
+        listOf("/home/.oopbot.old-1"),
+        2,
+        "0.5.49",
+      ),
     )
     assertEquals(BackupReceiptStatus.WARNING, minimal.status)
-    assertEquals(listOf(BackupReceiptCode.REFRESH_FAILED), minimal.codes)
+    assertEquals(
+      listOf(BackupReceiptCode.ROLLBACK_INCOMPLETE, BackupReceiptCode.REFRESH_FAILED),
+      minimal.codes,
+    )
+    assertEquals("backup-1.tar.gz", minimal.backupName)
+    assertEquals(listOf("/home/.oopbot.old-1"), minimal.retainedPaths)
+    assertEquals(2, minimal.skipCount)
+    assertEquals("0.5.49", minimal.engineVersion)
     // Failure build throwing twice lands a minimal ERROR, not the running marker.
     val recorder = BackupReceiptRecorder(null) { 1_000L }
     recorder.markRunning(BackupReceiptKind.RESTORE, "backup-1.tar.gz")
@@ -383,6 +405,10 @@ class ConfigBackupsReceiptRunTest {
     )
     val slot = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
     assertEquals(BackupReceiptStatus.ERROR, slot.status)
+  }
+
+  @Test
+  fun cleaningThrowAndStaleEnginesCells() = runBlocking {
     // Cleaning throwing clears bound/skip/name/versions too, writeFailed named.
     val cleanDead = BackupReceiptRecorder(null, clean = { throw AssertionError("clean dead") }) { 1_000L }
     cleanDead.writeTerminal(

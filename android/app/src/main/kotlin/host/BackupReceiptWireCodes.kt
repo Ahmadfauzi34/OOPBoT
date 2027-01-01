@@ -12,10 +12,14 @@ internal object BackupReceiptWireCodes {
   const val BOUND_UNREADABLE = "bound_unreadable"
   const val RETAINED_TRUNCATED = "retained_truncated"
   const val CODES_TRUNCATED = "codes_truncated"
+  const val MIGRATION_INCOMPLETE = "migration_incomplete"
+  const val PRE_STAGING_FAILED = "pre_staging_failed"
+  const val RESTART_FAILED = "restart_failed"
 
   val KNOWN = setOf(
     CREDENTIALS_SKIPPED, BEST_EFFORT_FAILED, STAGING_RETAINED, ROLLBACK_INCOMPLETE,
     ENGINE_VERSION_SKEW, ENGINE_VERSION_UNKNOWN, REFRESH_FAILED, BOUND_UNREADABLE,
-    RETAINED_TRUNCATED, CODES_TRUNCATED,
+    RETAINED_TRUNCATED, CODES_TRUNCATED, MIGRATION_INCOMPLETE, PRE_STAGING_FAILED,
+    RESTART_FAILED,
   )
 }
