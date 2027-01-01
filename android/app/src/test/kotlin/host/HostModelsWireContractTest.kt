@@ -314,7 +314,7 @@ class HostModelsWireContractTest {
         ),
     )
     assertEquals(2, buried.credentialsSkipped)
-    assertEquals(listOf("best_effort_failed", "codes_truncated"), buried.receiptCodes)
+    assertEquals(listOf("best_effort_failed", "retained_truncated", "codes_truncated"), buried.receiptCodes)
     assertEquals(listOf("/home/.oopbot/auth.json"), buried.retainedPaths)
     // Audit #226: repeated foreign strings distinct-collapse before cap; distinct foreign bound stated.
     val repeated = BackupRestoreOutcome.from(

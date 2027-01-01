@@ -17,25 +17,37 @@ import org.json.JSONObject
  * not recorded. The store applies the same bounds on write and read.
  */
 internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal {
-  val retained = receipt.retainedPaths.mapNotNull { boundedReceiptPath(it) }.distinct()
+  val bounded = receipt.retainedPaths.mapNotNull { boundedReceiptPath(it) }
+  val retained = bounded.distinct()
   // A retained tail cut here is named, not silent.
-  val codes = receipt.codes.distinct() +
+  var codes = receipt.codes.distinct() +
     if (retained.size > BackupReceiptStore.MAX_RETAINED_PATHS) {
       listOf(BackupReceiptCode.RETAINED_TRUNCATED)
     } else {
       emptyList()
     }
+  codes = codes.distinct()
+  // Dropped retained entries degrade by name, not only a cut tail.
+  val retainedDropped = bounded.size != receipt.retainedPaths.size || retained.size != bounded.size
   return receipt.copy(
-    codes = codes.distinct().take(BackupReceiptStore.MAX_CODES),
-    // Bound marker only on a genuinely unreadable, coded bound; injected markers drop.
-    degradedFields = if (
-      receipt.boundState == BackupBoundState.UNREADABLE &&
-      BackupReceiptCode.BOUND_UNREADABLE in receipt.codes
-    ) {
-      receipt.degradedFields
+    // Any code left by cleaning makes an OK receipt a prominent WARNING.
+    status = if (receipt.status == BackupReceiptStatus.OK && codes.isNotEmpty()) {
+      BackupReceiptStatus.WARNING
     } else {
-      receipt.degradedFields - BackupReceiptField.BOUND_STATE
+      receipt.status
     },
+    codes = codes.take(BackupReceiptStore.MAX_CODES),
+    // Bound marker only on a genuinely unreadable, coded bound; injected markers drop.
+    degradedFields = (
+      if (
+        receipt.boundState == BackupBoundState.UNREADABLE &&
+        BackupReceiptCode.BOUND_UNREADABLE in receipt.codes
+      ) {
+        receipt.degradedFields
+      } else {
+        receipt.degradedFields - BackupReceiptField.BOUND_STATE
+      }
+      ) + if (retainedDropped) setOf(BackupReceiptField.RETAINED_PATHS) else emptySet(),
     skipCount = receipt.skipCount?.coerceAtLeast(0),
     retainedPaths = retained.take(BackupReceiptStore.MAX_RETAINED_PATHS),
     backupName = validBackupName(receipt.backupName),
@@ -68,7 +80,7 @@ internal fun BackupInfo.receiptTerminal(
     }
   return BackupReceiptTerminal(
     status = if (codes.isEmpty()) BackupReceiptStatus.OK else BackupReceiptStatus.WARNING,
-    codes = codes,
+    codes = codes.distinct().take(BackupReceiptStore.MAX_CODES),
     boundState = when (credentialsBoundState) {
       BackupCredentialsBoundState.KNOWN -> BackupBoundState.KNOWN
       BackupCredentialsBoundState.UNKNOWN_LEGACY -> BackupBoundState.UNKNOWN_LEGACY
@@ -111,7 +123,8 @@ internal fun receiptTerminal(
     report?.let { skewCodes(it) }.orEmpty()
   return BackupReceiptTerminal(
     status = if (status == BackupReceiptStatus.OK && codes.isNotEmpty()) BackupReceiptStatus.WARNING else status,
-    codes = codes,
+    // Distinct first: foreign copies must not push extra/skew codes past the cap.
+    codes = codes.distinct().take(BackupReceiptStore.MAX_CODES),
     boundState = null,
     skipCount = skipCount,
     retainedPaths = retainedPaths,

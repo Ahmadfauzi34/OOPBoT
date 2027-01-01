@@ -65,12 +65,11 @@ internal data class BackupRestoreOutcome(
       else -> null
     }
 
-    // Distinct before cap; a cut tail is named, never a silent drop.
+    // Distinct before cap; a cut tail or dropped entry is named, never silent.
     private fun retainedPaths(array: JSONArray?): Pair<List<String>, Boolean> {
-      val all = array?.let { entries ->
-        (0 until entries.length()).mapNotNull { entries.opt(it) as? String }.distinct()
-      }.orEmpty()
-      return all.take(MAX_NOTES) to (all.size > MAX_NOTES)
+      val raw = array?.let { entries -> (0 until entries.length()).map { entries.opt(it) } }.orEmpty()
+      val all = raw.filterIsInstance<String>().distinct()
+      return all.take(MAX_NOTES) to (all.size > MAX_NOTES || raw.size != all.size)
     }
 
     private fun codes(array: JSONArray?, forced: List<String>): List<String> {

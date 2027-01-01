@@ -3,11 +3,14 @@ package app.oopbot.data
 import android.content.SharedPreferences
 import app.oopbot.host.BackupCredentialsBoundState
 import app.oopbot.host.BackupInfo
+import app.oopbot.host.BackupRestoreOutcome
 import app.oopbot.host.EngineVersionReport
 import app.oopbot.host.EngineVersionState
 import app.oopbot.host.HostRejected
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +19,7 @@ import org.junit.Test
 /** Audit #240 grid: cancellation, Throwable, refused marker, and throwing store cells. */
 class ConfigBackupsReceiptRunTest {
   private val match = EngineVersionReport(EngineVersionState.MATCH, "0.5.49", "0.5.49")
+  private val older = EngineVersionReport(EngineVersionState.SKEW_OLDER, "0.5.48", "0.5.49")
 
   private fun info() = BackupInfo(
     name = "backup-1.tar.gz",
@@ -352,6 +356,56 @@ class ConfigBackupsReceiptRunTest {
     assertEquals(full, pendingCancelledTerminal(fallback = { fallback }, full = { full }))
   }
 
+  @Test
+  fun pendingAndFailureBuildsAreTotal() = runBlocking {
+    // Formal #102: both pending builds throwing still leaves a coded WARNING pending.
+    val full = receiptTerminal(BackupReceiptStatus.OK, "backup-1.tar.gz", 3_000L, match)
+    assertEquals(
+      full,
+      pendingCancelledTerminal(fallback = { throw AssertionError("fallback dead") }, full = { full }),
+    )
+    val minimal = pendingCancelledTerminal(
+      fallback = { throw AssertionError("fallback dead") },
+      full = { throw AssertionError("full dead") },
+    )
+    assertEquals(BackupReceiptStatus.WARNING, minimal.status)
+    assertEquals(listOf(BackupReceiptCode.REFRESH_FAILED), minimal.codes)
+    // Failure build throwing twice lands a minimal ERROR, not the running marker.
+    val recorder = BackupReceiptRecorder(null) { 1_000L }
+    recorder.markRunning(BackupReceiptKind.RESTORE, "backup-1.tar.gz")
+    recordFailure(
+      recorder,
+      BackupReceiptKind.RESTORE,
+      "backup-1.tar.gz",
+      null,
+      pendingTerminal = { null },
+      buildFailure = { _, _, _ -> throw AssertionError("build dead") },
+    )
+    val slot = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.ERROR, slot.status)
+    // Cleaning throwing clears bound/skip/name/versions too, writeFailed named.
+    val cleanDead = BackupReceiptRecorder(null, clean = { throw AssertionError("clean dead") }) { 1_000L }
+    cleanDead.writeTerminal(
+      BackupReceiptKind.CREATE,
+      info().receiptTerminal(2_000L, match, skipCount = 3),
+    )
+    val cleaned = cleanDead.receipts.value.create as BackupReceiptSlot.Terminal
+    assertEquals(null, cleaned.boundState)
+    assertEquals(null, cleaned.skipCount)
+    assertEquals(null, cleaned.backupName)
+    assertEquals(null, cleaned.engineVersion)
+    assertEquals(setOf(BackupReceiptKind.CREATE), cleanDead.receipts.value.writeFailed)
+    // refreshEngines keeps the stale list on an Error; cancellation rethrows.
+    refreshEnginesKeepingStale { throw AssertionError("engines dead") }
+    var rethrown = false
+    try {
+      refreshEnginesKeepingStale { throw CancellationException("cancelled") }
+    } catch (_: CancellationException) {
+      rethrown = true
+    }
+    assertTrue(rethrown)
+  }
+
   /** SharedPreferences whose commit refuses or throws on demand. */
   private class RefusingSharedPreferences(private val refuseAll: Boolean = true) : SharedPreferences {
     var refuseNextCommits = 0
@@ -399,5 +453,64 @@ class ConfigBackupsReceiptRunTest {
       }
       override fun apply() = Unit
     }
+  }
+
+  @Test
+  fun retainedDropsNamedAndOkUpgraded() {
+    // Formal #102: wire retained duplicates/non-strings are named, not silent.
+    val dupRetained = BackupRestoreOutcome.from(
+      JSONObject().put("retainedPaths", JSONArray().put("/tmp/a").put("/tmp/a")),
+    )
+    assertEquals(listOf("/tmp/a"), dupRetained.retainedPaths)
+    assertEquals(listOf("retained_truncated"), dupRetained.receiptCodes)
+    val nonStringRetained = BackupRestoreOutcome.from(
+      JSONObject().put("retainedPaths", JSONArray().put("/tmp/a").put(7)),
+    )
+    assertEquals(listOf("retained_truncated"), nonStringRetained.receiptCodes)
+    // OK upgraded to WARNING by any code cleaning leaves, including its own cut code.
+    val upgraded = BackupReceiptRecorder(null) { 1_000L }
+    upgraded.writeTerminal(
+      BackupReceiptKind.RESTORE,
+      receiptTerminal(
+        BackupReceiptStatus.OK,
+        "backup-1.tar.gz",
+        1_000L,
+        retainedPaths = (0..16).map { "/tmp/kept-$it" },
+      ),
+    )
+    val upgradedSlot = upgraded.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.WARNING, upgradedSlot.status)
+    assertTrue(upgradedSlot.prominent)
+    // Over-long, blank, and duplicate retained at recorder clean degrade by name.
+    val dropCells = listOf(
+      listOf("x".repeat(BackupReceiptStore.MAX_TEXT_LENGTH + 1)),
+      listOf("   "),
+      listOf("/tmp/a", "/tmp/a"),
+    )
+    for (paths in dropCells) {
+      val recorder = BackupReceiptRecorder(null) { 1_000L }
+      recorder.writeTerminal(
+        BackupReceiptKind.RESTORE,
+        receiptTerminal(BackupReceiptStatus.OK, "backup-1.tar.gz", 1_000L, retainedPaths = paths),
+      )
+      val slot = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+      assertEquals(setOf(BackupReceiptField.RETAINED_PATHS), slot.degradedFields)
+      assertTrue(slot.prominent)
+    }
+  }
+
+  @Test
+  fun foreignWireCodesDoNotBuryRefreshOrSkew() {
+    // Audit #242: 16 foreign wire entries collapse to one UNKNOWN_CODE before the cap.
+    val outcome = BackupRestoreOutcome(null, (0 until 16).map { "foreign_$it" }, emptyList())
+    val (_, terminal) = restoreOutcomeTerminal("backup-1.tar.gz", 9_000L, older, outcome, "refresh dead")
+    assertEquals(
+      listOf(
+        BackupReceiptCode.UNKNOWN_CODE,
+        BackupReceiptCode.REFRESH_FAILED,
+        BackupReceiptCode.ENGINE_VERSION_SKEW,
+      ),
+      terminal.codes,
+    )
   }
 }
