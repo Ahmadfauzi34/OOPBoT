@@ -34,6 +34,7 @@ internal class AccountRepository(
   private val statusState = MutableStateFlow<AuthStatus?>(null)
   private val enginesState = MutableStateFlow<List<ExternalEngineInfo>>(emptyList())
   private val refreshErrorState = MutableStateFlow<String?>(null)
+  private val refreshErrorSlot = OwnedRefreshError(refreshErrorState)
   private val refreshLock = Mutex()
   private val localModelsReload = PendingReload()
 
@@ -51,14 +52,17 @@ internal class AccountRepository(
     collectAccountRefreshFailures(
       auth = { statusState.value = hostClient.authStatus() },
       engines = { enginesState.value = hostClient.engineList() },
-      setError = { refreshErrorState.value = it },
+      setError = refreshErrorSlot::otherSet,
     )
   }
 
-  /** Re-reads `engine_list` only, preserving the previous list on any failure. */
-  @Suppress("TooGenericExceptionCaught") // Stale list kept; cancellation rethrows.
-  suspend fun refreshEngines() = refreshEnginesKeepingStale {
-    enginesState.value = hostClient.engineList()
+  /** Re-reads `engine_list` only; failure keeps the stale list and names it in [refreshError]. */
+  suspend fun refreshEngines() = refreshLock.withLock {
+    refreshEnginesNamed(
+      engines = { enginesState.value = hostClient.engineList() },
+      onFailure = refreshErrorSlot::enginesFailed,
+      onSuccess = refreshErrorSlot::enginesSucceeded,
+    )
   }
 
   /** Installs or updates an external ACP engine in Termux, streaming progress to [onProgress]. */
@@ -130,18 +134,58 @@ internal class AccountRepository(
   }
 
   private suspend fun changed() {
-    refresh()
-    // The registry is main-thread confined.
-    withContext(Dispatchers.Main.immediate) { registry.reloadIdle() }
+    changedAfterRefresh(
+      refresh = { refresh() },
+      // The registry is main-thread confined.
+      reload = { withContext(Dispatchers.Main.immediate) { registry.reloadIdle() } },
+    )
   }
 }
 
-/** Engine re-read keeping the stale list on any failure; cancellation rethrows. */
-@Suppress("TooGenericExceptionCaught") // Stale list kept; cancellation rethrows.
-internal suspend fun refreshEnginesKeepingStale(engines: suspend () -> Unit) {
+/**
+ * After a change: a returned refresh failure is ignored (the error state carries it) and
+ * idle reload still runs; a refresh cancellation propagates and reload is skipped.
+ */
+internal suspend fun changedAfterRefresh(refresh: suspend () -> String?, reload: suspend () -> Unit) {
+  refresh()
+  reload()
+}
+
+/** Refresh error with an owner: engines success clears only an error engines set. */
+internal class OwnedRefreshError(private val state: MutableStateFlow<String?>) {
+  private var enginesOwned = false
+
+  fun otherSet(error: String?) {
+    enginesOwned = false
+    state.value = error
+  }
+
+  fun enginesFailed(error: String) {
+    enginesOwned = true
+    state.value = error
+  }
+
+  fun enginesSucceeded() {
+    if (enginesOwned) {
+      enginesOwned = false
+      state.value = null
+    }
+  }
+}
+
+/** Engine re-read: failure keeps the stale list and names it; cancellation rethrows. */
+@Suppress("TooGenericExceptionCaught") // Stale list kept and named; cancellation rethrows.
+internal suspend fun refreshEnginesNamed(
+  engines: suspend () -> Unit,
+  onFailure: (String) -> Unit,
+  onSuccess: () -> Unit,
+) {
   try {
     engines()
   } catch (failure: Throwable) {
     if (failure is CancellationException) throw failure
+    onFailure(refreshFailureText(failure))
+    return
   }
+  onSuccess()
 }

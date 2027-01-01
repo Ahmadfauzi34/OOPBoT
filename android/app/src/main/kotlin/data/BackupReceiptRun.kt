@@ -10,8 +10,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Accounts refresh producers, failures collected in order. Cancellation keeps the collected
- * failures in the thrown [RefreshCancelledException]; the shared error state is set only from
- * failures actually collected, so an empty-collected cancellation leaves it untouched.
+ * failures in the thrown [RefreshCancelledException] and names them in the shared error
+ * state, generic when none were collected, so no stale error survives unnamed (D-R3).
  */
 @Suppress("TooGenericExceptionCaught") // Any producer failure is coded; cancellation rethrows.
 internal suspend fun collectAccountRefreshFailures(
@@ -35,12 +35,11 @@ internal suspend fun collectAccountRefreshFailures(
     }
   } catch (cancelled: CancellationException) {
     val error = (failures + "refresh failed").distinct().joinToString("; ")
-    // A throwing callback must not replace the cancellation.
-    if (failures.isNotEmpty()) runCatching { setError(error) }
+    setErrorTotal(setError, error)
     throw RefreshCancelledException(error).apply { initCause(cancelled) }
   }
   val error = failures.distinct().joinToString("; ").ifEmpty { null }
-  runCatching { setError(error) }
+  setErrorTotal(setError, error)
   return error
 }
 

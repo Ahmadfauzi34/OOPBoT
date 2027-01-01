@@ -31,7 +31,7 @@ class ConfigBackupsReceiptRunTest {
   )
 
   @Test
-  fun accountRefreshCancellationKeepsCollectedEmptyLeavesErrorUntouched() = runBlocking {
+  fun accountRefreshCancellationKeepsCollectedEmptyNamesGeneric() = runBlocking {
     // Audit #240 L1/L2: later-producer cancellation keeps earlier failures, coded in state.
     val setErrors = mutableListOf<String?>()
     val collected = try {
@@ -46,7 +46,7 @@ class ConfigBackupsReceiptRunTest {
     }
     assertEquals("auth dead; refresh failed", collected)
     assertEquals(listOf("auth dead; refresh failed"), setErrors)
-    // Empty-collected cancellation fabricates no shared error; backup still gets the generic.
+    // Empty-collected cancellation names the generic; no stale error survives (D-R3).
     setErrors.clear()
     val empty = try {
       collectAccountRefreshFailures(
@@ -59,7 +59,7 @@ class ConfigBackupsReceiptRunTest {
       cancelled.collected
     }
     assertEquals("refresh failed", empty)
-    assertTrue(setErrors.isEmpty())
+    assertEquals(listOf("refresh failed"), setErrors)
   }
 
   @Test
@@ -421,11 +421,21 @@ class ConfigBackupsReceiptRunTest {
     assertEquals(null, cleaned.backupName)
     assertEquals(null, cleaned.engineVersion)
     assertEquals(setOf(BackupReceiptKind.CREATE), cleanDead.receipts.value.writeFailed)
-    // refreshEngines keeps the stale list on an Error; cancellation rethrows.
-    refreshEnginesKeepingStale { throw AssertionError("engines dead") }
+    // refreshEngines keeps the stale list on an Error and names it; cancellation rethrows.
+    var named: String? = null
+    refreshEnginesNamed(
+      engines = { throw AssertionError("engines dead") },
+      onFailure = { named = it },
+      onSuccess = {},
+    )
+    assertEquals("engines dead", named)
     var rethrown = false
     try {
-      refreshEnginesKeepingStale { throw CancellationException("cancelled") }
+      refreshEnginesNamed(
+        engines = { throw CancellationException("cancelled") },
+        onFailure = {},
+        onSuccess = {},
+      )
     } catch (_: CancellationException) {
       rethrown = true
     }

@@ -29,7 +29,7 @@ class SessionRepositoryTest {
 
   private class FakeSessionHost : SessionHost {
     var sessionList: List<SessionInfo> = emptyList()
-    var failSessions: IOException? = null
+    var failSessions: Throwable? = null
     var messageFetcher: (String) -> JSONArray = { JSONArray() }
     val messageCalls = ArrayList<String>()
     val deleted = ArrayList<String>()
@@ -88,6 +88,24 @@ class SessionRepositoryTest {
         assertEquals(9_000L, repo.lastSyncedAt.value)
         assertEquals(listOf("/s/c.jsonl", "/s/b.jsonl"), db.sessions.list().map { it.path })
       }
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun loadErrorDoesNotKillCollector() {
+    val host = FakeSessionHost()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val repo = SessionRepository(host, NoticeStore(db = null, writer = syncExecutor), scope)
+      host.failSessions = AssertionError("sessions error")
+      repo.refresh()
+      assertTrue(repo.loaded.value)
+      host.failSessions = null
+      host.sessionList = listOf(session("/s/a.jsonl", modified = 100L))
+      repo.refresh()
+      assertEquals(listOf("/s/a.jsonl"), repo.sessions.value.map { it.path })
     } finally {
       scope.cancel()
     }

@@ -75,3 +75,13 @@ internal suspend fun <T> restoreWithRestart(
 internal fun swallowProgressThrow(update: () -> Unit) {
   runCatching(update)
 }
+
+/** Naming the refresh error is total: a throwing setter is retried, never replaces the outcome. */
+@Suppress("TooGenericExceptionCaught") // Naming must not lose the failure it names.
+internal fun setErrorTotal(setError: (String?) -> Unit, error: String?) {
+  try {
+    setError(error)
+  } catch (_: Throwable) {
+    runCatching { setError(error) }
+  }
+}
