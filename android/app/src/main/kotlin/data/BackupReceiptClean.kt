@@ -50,6 +50,9 @@ internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupR
       ) + if (retainedDropped) setOf(BackupReceiptField.RETAINED_PATHS) else emptySet(),
     skipCount = receipt.skipCount?.coerceAtLeast(0),
     migrationCount = receipt.migrationCount?.coerceAtLeast(0),
+    corruptConfigCount = receipt.corruptConfigCount?.coerceAtLeast(0),
+    nonJsonConfigCount = receipt.nonJsonConfigCount?.coerceAtLeast(0),
+    skippedLinksCount = receipt.skippedLinksCount?.coerceAtLeast(0),
     retainedPaths = retained.take(BackupReceiptStore.MAX_RETAINED_PATHS),
     backupName = validBackupName(receipt.backupName),
     engineVersion = validVersion(receipt.engineVersion),
@@ -68,6 +71,7 @@ internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupR
  * retained/APK-version stay empty/null (stated bound), and an engine that did not report the
  * bound records bound null, never known or a legacy manifest's unknown.
  */
+@Suppress("LongParameterList") // Builder seam; callers name each field.
 internal fun BackupInfo.receiptTerminal(
   finishedAt: Long,
   report: EngineVersionReport,
@@ -75,6 +79,10 @@ internal fun BackupInfo.receiptTerminal(
   wireCodes: List<String> = emptyList(),
   migrationCount: Int? = null,
   extraCodes: List<BackupReceiptCode> = emptyList(),
+  corruptConfigCount: Int? = null,
+  nonJsonConfigCount: Int? = null,
+  skippedLinksCount: Int? = null,
+  degradedFields: Set<BackupReceiptField> = emptySet(),
 ): BackupReceiptTerminal {
   val codes = wireCodes.map { BackupReceiptCode.fromWire(it) } + extraCodes + skewCodes(report) +
     if (credentialsBoundState == BackupCredentialsBoundState.UNREADABLE) {
@@ -97,8 +105,12 @@ internal fun BackupInfo.receiptTerminal(
     engineVersion = validVersion(report.reported),
     apkVersion = null,
     finishedAt = finishedAt,
-    degradedFields = if (credentialsBoundDegraded) setOf(BackupReceiptField.BOUND_STATE) else emptySet(),
+    degradedFields = degradedFields +
+      if (credentialsBoundDegraded) setOf(BackupReceiptField.BOUND_STATE) else emptySet(),
     migrationCount = migrationCount,
+    corruptConfigCount = corruptConfigCount,
+    nonJsonConfigCount = nonJsonConfigCount,
+    skippedLinksCount = skippedLinksCount,
   )
 }
 
@@ -125,6 +137,10 @@ internal fun receiptTerminal(
   skipCount: Int? = null,
   retainedPaths: List<String> = emptyList(),
   migrationCount: Int? = null,
+  corruptConfigCount: Int? = null,
+  nonJsonConfigCount: Int? = null,
+  skippedLinksCount: Int? = null,
+  degradedFields: Set<BackupReceiptField> = emptySet(),
 ): BackupReceiptTerminal {
   val codes = wireCodes.map { BackupReceiptCode.fromWire(it) } + extraCodes +
     report?.let { skewCodes(it) }.orEmpty()
@@ -139,7 +155,11 @@ internal fun receiptTerminal(
     engineVersion = validVersion(report?.reported),
     apkVersion = null,
     finishedAt = finishedAt,
+    degradedFields = degradedFields,
     migrationCount = migrationCount,
+    corruptConfigCount = corruptConfigCount,
+    nonJsonConfigCount = nonJsonConfigCount,
+    skippedLinksCount = skippedLinksCount,
   )
 }
 
@@ -209,6 +229,10 @@ internal fun restoreOutcomeTerminal(
     skipCount = outcome.credentialsSkipped,
     retainedPaths = outcome.retainedPaths,
     migrationCount = outcome.migrationCount,
+    corruptConfigCount = outcome.corruptConfigSkipped,
+    nonJsonConfigCount = outcome.nonJsonConfigSkipped,
+    skippedLinksCount = outcome.skippedLinks,
+    degradedFields = wireDegradedFields(outcome.degradedFields),
   )
   return if (failure == null) {
     BackupOutcome.Restored to terminal
@@ -245,5 +269,9 @@ internal fun failureTerminal(backupName: String?, finishedAt: Long, rejected: Ho
     skipCount = outcome?.credentialsSkipped,
     retainedPaths = outcome?.retainedPaths.orEmpty(),
     migrationCount = outcome?.migrationCount,
+    corruptConfigCount = outcome?.corruptConfigSkipped,
+    nonJsonConfigCount = outcome?.nonJsonConfigSkipped,
+    skippedLinksCount = outcome?.skippedLinks,
+    degradedFields = wireDegradedFields(outcome?.degradedFields.orEmpty()),
   )
 }

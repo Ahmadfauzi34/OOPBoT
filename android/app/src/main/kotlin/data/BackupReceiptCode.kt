@@ -20,6 +20,7 @@ internal enum class BackupReceiptCode(val wire: String) {
   MIGRATION_INCOMPLETE(BackupReceiptWireCodes.MIGRATION_INCOMPLETE),
   PRE_STAGING_FAILED(BackupReceiptWireCodes.PRE_STAGING_FAILED),
   RESTART_FAILED(BackupReceiptWireCodes.RESTART_FAILED),
+  CORRUPT_CONFIG_SKIPPED(BackupReceiptWireCodes.CORRUPT_CONFIG_SKIPPED),
   UNKNOWN_CODE("unknown-code"),
   ;
 

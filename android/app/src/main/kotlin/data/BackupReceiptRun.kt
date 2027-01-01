@@ -163,6 +163,7 @@ internal fun pendingCancelledTerminal(
 }
 
 /** Direct minimal cancelled terminal; construction cannot throw, fields kept. */
+@Suppress("LongParameterList") // Minimal seam; callers name each field.
 internal fun minimalCancelledTerminal(
   backupName: String?,
   wireCodes: List<String>,
@@ -170,19 +171,36 @@ internal fun minimalCancelledTerminal(
   skipCount: Int?,
   engineVersion: String?,
   migrationCount: Int? = null,
-): BackupReceiptTerminal = minimalTerminal(
-  BackupReceiptStatus.WARNING,
-  (wireCodes.map { BackupReceiptCode.fromWire(it) } + BackupReceiptCode.REFRESH_FAILED)
-    .distinct().take(BackupReceiptStore.MAX_CODES),
-  backupName = validBackupName(backupName),
-  retainedPaths = retainedPaths.mapNotNull { boundedReceiptPath(it) }
-    .distinct().take(BackupReceiptStore.MAX_RETAINED_PATHS),
-  skipCount = skipCount?.coerceAtLeast(0),
-  engineVersion = validVersion(engineVersion),
-  migrationCount = migrationCount?.coerceAtLeast(0),
-)
+  corruptConfigCount: Int? = null,
+  nonJsonConfigCount: Int? = null,
+  skippedLinksCount: Int? = null,
+  degradedFields: Set<BackupReceiptField> = emptySet(),
+): BackupReceiptTerminal {
+  val retained = retainedPaths.mapNotNull { boundedReceiptPath(it) }.distinct()
+  // A retained tail or invalid entry dropped here is named, never silent.
+  val retainedDropped = retained.size != retainedPaths.size ||
+    retained.size > BackupReceiptStore.MAX_RETAINED_PATHS
+  val codes = wireCodes.map { BackupReceiptCode.fromWire(it) } +
+    BackupReceiptCode.REFRESH_FAILED +
+    if (retainedDropped) listOf(BackupReceiptCode.RETAINED_TRUNCATED) else emptyList()
+  return minimalTerminal(
+    BackupReceiptStatus.WARNING,
+    codes.distinct().take(BackupReceiptStore.MAX_CODES),
+    backupName = validBackupName(backupName),
+    retainedPaths = retained.take(BackupReceiptStore.MAX_RETAINED_PATHS),
+    skipCount = skipCount?.coerceAtLeast(0),
+    engineVersion = validVersion(engineVersion),
+    degradedFields = degradedFields +
+      if (retainedDropped) setOf(BackupReceiptField.RETAINED_PATHS) else emptySet(),
+    migrationCount = migrationCount?.coerceAtLeast(0),
+    corruptConfigCount = corruptConfigCount?.coerceAtLeast(0),
+    nonJsonConfigCount = nonJsonConfigCount?.coerceAtLeast(0),
+    skippedLinksCount = skippedLinksCount?.coerceAtLeast(0),
+  )
+}
 
 // Last-resort terminal when every build threw; direct construction cannot throw.
+@Suppress("LongParameterList") // Minimal seam; callers name each field.
 internal fun minimalTerminal(
   status: BackupReceiptStatus,
   codes: List<BackupReceiptCode> = emptyList(),
@@ -192,6 +210,9 @@ internal fun minimalTerminal(
   engineVersion: String? = null,
   degradedFields: Set<BackupReceiptField> = emptySet(),
   migrationCount: Int? = null,
+  corruptConfigCount: Int? = null,
+  nonJsonConfigCount: Int? = null,
+  skippedLinksCount: Int? = null,
 ): BackupReceiptTerminal = BackupReceiptTerminal(
   status = status,
   codes = codes,
@@ -204,6 +225,9 @@ internal fun minimalTerminal(
   finishedAt = System.currentTimeMillis(),
   degradedFields = degradedFields,
   migrationCount = migrationCount,
+  corruptConfigCount = corruptConfigCount,
+  nonJsonConfigCount = nonJsonConfigCount,
+  skippedLinksCount = skippedLinksCount,
 )
 
 @Suppress("TooGenericExceptionCaught") // Recording itself must still land a terminal.
@@ -238,8 +262,12 @@ internal suspend fun recordFailure(
         retainedPaths = outcome?.retainedPaths.orEmpty().mapNotNull { boundedReceiptPath(it) }
           .distinct().take(BackupReceiptStore.MAX_RETAINED_PATHS),
         skipCount = outcome?.credentialsSkipped?.coerceAtLeast(0),
-        degradedFields = setOf(BackupReceiptField.CODES),
+        degradedFields = setOf(BackupReceiptField.CODES) +
+          wireDegradedFields(outcome?.degradedFields.orEmpty()),
         migrationCount = outcome?.migrationCount?.coerceAtLeast(0),
+        corruptConfigCount = outcome?.corruptConfigSkipped?.coerceAtLeast(0),
+        nonJsonConfigCount = outcome?.nonJsonConfigSkipped?.coerceAtLeast(0),
+        skippedLinksCount = outcome?.skippedLinks?.coerceAtLeast(0),
       )
     }
   }
@@ -263,6 +291,9 @@ internal fun cleaningFailedTerminal(receipt: BackupReceiptTerminal): BackupRecei
   apkVersion = null,
   degradedFields = emptySet(),
   migrationCount = null,
+  corruptConfigCount = null,
+  nonJsonConfigCount = null,
+  skippedLinksCount = null,
 )
 
 /** Pending terminal for a cancelled restore refresh, extra codes kept. */
@@ -284,6 +315,10 @@ internal fun cancelledRestoreTerminal(
       skipCount = outcome.credentialsSkipped,
       retainedPaths = outcome.retainedPaths,
       migrationCount = outcome.migrationCount,
+      corruptConfigCount = outcome.corruptConfigSkipped,
+      nonJsonConfigCount = outcome.nonJsonConfigSkipped,
+      skippedLinksCount = outcome.skippedLinks,
+      degradedFields = wireDegradedFields(outcome.degradedFields),
     )
   },
   full = {
@@ -303,5 +338,9 @@ internal fun cancelledRestoreTerminal(
     outcome.credentialsSkipped,
     report.reported,
     migrationCount = outcome.migrationCount,
+    corruptConfigCount = outcome.corruptConfigSkipped,
+    nonJsonConfigCount = outcome.nonJsonConfigSkipped,
+    skippedLinksCount = outcome.skippedLinks,
+    degradedFields = wireDegradedFields(outcome.degradedFields),
   ),
 )

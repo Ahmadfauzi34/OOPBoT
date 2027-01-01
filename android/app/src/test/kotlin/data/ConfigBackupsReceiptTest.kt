@@ -601,7 +601,7 @@ class ConfigBackupsReceiptTest {
       "credentials_skipped", "best_effort_failed", "staging_retained", "rollback_incomplete",
       "engine_version_skew", "engine_version_unknown", "refresh_failed", "bound_unreadable",
       "retained_truncated", "codes_truncated", "migration_incomplete", "pre_staging_failed",
-      "restart_failed",
+      "restart_failed", "corrupt_config_skipped",
     )
     // Two-way pin: enum and host vocabulary each equal the literal list.
     assertEquals(vocabulary, (BackupReceiptCode.entries - BackupReceiptCode.UNKNOWN_CODE).map { it.wire }.toSet())
@@ -614,7 +614,9 @@ class ConfigBackupsReceiptTest {
     val exact = BackupRestoreOutcome.from(
       JSONObject().put("receiptCodes", JSONArray().apply { repeat(16) { put("future_code_$it") } }),
     )
-    assertTrue("codes_truncated" !in exact.receiptCodes)
+    // Batch A: 16 distinct foreign collapse to one unknown, named codes_truncated.
+    assertEquals(16, exact.receiptCodes.size)
+    assertEquals("codes_truncated", exact.receiptCodes.last())
   }
 
   @Test

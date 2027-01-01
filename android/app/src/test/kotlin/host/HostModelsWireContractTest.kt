@@ -291,7 +291,7 @@ class HostModelsWireContractTest {
     )
     assertNull(foreign.credentialsSkipped)
     // Formal #101: the dropped non-string entry is named, not a clean fit.
-    assertEquals(listOf("best_effort_failed", "codes_truncated"), foreign.receiptCodes)
+    assertEquals(listOf("best_effort_failed", "retained_truncated", "codes_truncated"), foreign.receiptCodes)
     assertTrue(foreign.retainedPaths.isEmpty())
 
     // Formal #86: filter before cap, skip overflow/fraction null, array counts string names only.
@@ -329,7 +329,10 @@ class HostModelsWireContractTest {
     assertEquals(listOf("best_effort_failed", "future_code", "codes_truncated"), repeated.receiptCodes)
     assertNull(BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 3_000_000_000L)).credentialsSkipped)
     assertNull(BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 2.5)).credentialsSkipped)
-    assertEquals(2, BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 2.0)).credentialsSkipped)
+    // Batch A: Double counts degrade like the store, never accepted.
+    val doubleCount = BackupRestoreOutcome.from(JSONObject().put("credentialsSkipped", 2.0))
+    assertNull(doubleCount.credentialsSkipped)
+    assertTrue("SKIP_COUNT" in doubleCount.degradedFields)
   }
 
   @Test

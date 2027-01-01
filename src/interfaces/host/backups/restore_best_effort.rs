@@ -11,6 +11,22 @@ fn retained_exists(path: &Path) -> bool {
     }
 }
 
+/// Cap a skip name list at 16; count stays whole, and a
+/// truncated, duplicate, or lossy name is named, not silent.
+pub(super) fn capped_names(names: &[String]) -> (Vec<String>, usize, bool) {
+    let mut seen = std::collections::HashSet::new();
+    let distinct: Vec<String> = names
+        .iter()
+        .filter(|name| seen.insert((*name).clone()))
+        .cloned()
+        .collect();
+    let named = distinct.len() != names.len()
+        || distinct.len() > 16
+        || distinct.iter().any(|name| name.contains('\u{fffd}'));
+    let count = distinct.len();
+    (distinct.into_iter().take(16).collect(), count, named)
+}
+
 pub(super) struct BestEffortNotes {
     codes: Vec<&'static str>,
     retained_paths: Vec<String>,
@@ -75,11 +91,29 @@ impl BestEffortNotes {
             codes.push("retained_truncated");
         }
         let retained_paths: Vec<String> = all_retained.into_iter().take(16).collect();
+        let (credentials, credentials_count, credentials_named) =
+            capped_names(&skips.credentials_skipped);
+        let (corrupt, corrupt_count, corrupt_named) = capped_names(&skips.corrupt_config_skipped);
+        let (non_json, non_json_count, non_json_named) =
+            capped_names(&skips.non_json_config_skipped);
+        let (links, links_count, links_named) = capped_names(&skips.skipped_links);
+        if corrupt_count > 0 && !codes.contains(&"corrupt_config_skipped") {
+            codes.push("corrupt_config_skipped");
+        }
+        if (credentials_named || corrupt_named || non_json_named || links_named)
+            && !codes.contains(&"codes_truncated")
+        {
+            codes.push("codes_truncated");
+        }
         let mut data = json!({
-            "credentialsSkipped": skips.credentials_skipped,
-            "corruptConfigSkipped": skips.corrupt_config_skipped,
-            "nonJsonConfigSkipped": skips.non_json_config_skipped,
-            "skippedLinks": skips.skipped_links,
+            "credentialsSkipped": credentials,
+            "credentialsSkippedCount": credentials_count,
+            "corruptConfigSkipped": corrupt,
+            "corruptConfigSkippedCount": corrupt_count,
+            "nonJsonConfigSkipped": non_json,
+            "nonJsonConfigSkippedCount": non_json_count,
+            "skippedLinks": links,
+            "skippedLinksCount": links_count,
             "receiptCodes": codes,
             "retainedPaths": retained_paths,
         });

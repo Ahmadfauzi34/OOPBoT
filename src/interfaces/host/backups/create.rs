@@ -261,26 +261,46 @@ pub(in crate::interfaces::host) fn handle_backup_create(
     }
 
     let info = backup_info_json(&final_path, &candidate_name);
-    let receipt = receipt_data(&[], migration_count);
+    // Skip lists cap at 16 names; counts stay whole and a
+    // truncated/lossy list is named, never silent.
+    let capped = super::restore_best_effort::capped_names;
+    let (credentials, credentials_count, credentials_named) =
+        capped(&copy_state.skipped_credentials);
+    let (corrupt, corrupt_count, corrupt_named) = capped(&corrupt_config_excluded);
+    let (non_json, non_json_count, non_json_named) = capped(&non_json_config_excluded);
+    let (links, links_count, links_named) = capped(&copy_state.skipped_links);
+    let mut extra_codes: Vec<&str> = Vec::new();
+    if corrupt_count > 0 {
+        extra_codes.push("corrupt_config_skipped");
+    }
+    if credentials_named || corrupt_named || non_json_named || links_named {
+        extra_codes.push("codes_truncated");
+    }
+    let receipt = receipt_data(&extra_codes, migration_count);
+    let mut data = json!({
+        "backup": info,
+        // Show the bound: "ok" alone reads as no absolute keys.
+        "credentialsExcluded": CREDENTIALS_EXCLUDED,
+        "credentialsBound": CREDENTIALS_BOUND,
+        "corruptConfigExcluded": corrupt,
+        "corruptConfigSkippedCount": corrupt_count,
+        "nonJsonConfigExcluded": non_json,
+        "nonJsonConfigSkippedCount": non_json_count,
+        "skippedLinks": links,
+        "skippedLinksCount": links_count,
+        "skippedCredentialsCount": credentials_count,
+        "skippedCredentialPatternFiles": credentials,
+        "skippedCredentials": credentials,
+        "receiptCodes": receipt["receiptCodes"],
+    });
+    // Clean create omits migrationCount instead of sending null.
+    if migration_count > 0 {
+        data["migrationCount"] = receipt["migrationCount"].clone();
+    }
     json!({
         "type": "oopbot_result",
         "ok": true,
-        "data": {
-            "backup": info,
-            // Hasil backup menampilkan batasnya (debt Lina):
-            // tanpa ini "ok" + daftar skip terbaca seolah
-            // backup tanpa kunci absolut.
-            "credentialsExcluded": CREDENTIALS_EXCLUDED,
-            "credentialsBound": CREDENTIALS_BOUND,
-            "corruptConfigExcluded": corrupt_config_excluded,
-            "nonJsonConfigExcluded": non_json_config_excluded,
-            "skippedLinks": copy_state.skipped_links,
-            "skippedCredentialsCount": copy_state.skipped_credentials.len(),
-            "skippedCredentialPatternFiles": copy_state.skipped_credentials,
-            "skippedCredentials": copy_state.skipped_credentials,
-            "receiptCodes": receipt["receiptCodes"],
-            "migrationCount": receipt["migrationCount"]
-        }
+        "data": data
     })
 }
 

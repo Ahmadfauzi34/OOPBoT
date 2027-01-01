@@ -1,5 +1,6 @@
 use super::{
-    collect_notes, failure_data, migrate_log_lines, BestEffortNotes, LandedNotes, RestoreSkips,
+    capped_names, collect_notes, failure_data, migrate_log_lines, BestEffortNotes, LandedNotes,
+    RestoreSkips,
 };
 
 #[test]
@@ -176,4 +177,34 @@ fn failure_data_metadata_error_keeps_path_named() {
         serde_json::json!([under_file.to_string_lossy()])
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn skip_lists_cap_names_count_whole_corrupt_coded() {
+    // Batch A: name lists cap at 16, counts stay whole,
+    // corrupt coded, truncated/lossy lists named.
+    let many: Vec<String> = (0..20).map(|i| format!("skip-{i}")).collect();
+    let (names, count, named) = capped_names(&many);
+    assert_eq!(names.len(), 16);
+    assert_eq!(count, 20);
+    assert!(named);
+    let (names, count, named) = capped_names(&["a".into(), "a".into(), "bad\u{fffd}".into()]);
+    assert_eq!(names.len(), 2);
+    assert_eq!(count, 2);
+    assert!(named);
+    let skips = RestoreSkips {
+        credentials_skipped: many,
+        corrupt_config_skipped: vec!["system/a.json".into()],
+        non_json_config_skipped: vec!["system/c.toml".into()],
+        skipped_links: vec!["workspace/link".into()],
+    };
+    let data = BestEffortNotes { codes: Vec::new(), retained_paths: Vec::new() }.success_data(skips, LandedNotes::default());
+    assert_eq!(data["credentialsSkipped"].as_array().unwrap().len(), 16);
+    assert_eq!(data["credentialsSkippedCount"], 20);
+    assert_eq!(data["corruptConfigSkippedCount"], 1);
+    assert_eq!(data["nonJsonConfigSkippedCount"], 1);
+    assert_eq!(data["skippedLinksCount"], 1);
+    let codes = data["receiptCodes"].as_array().unwrap();
+    assert!(codes.iter().any(|c| c == "corrupt_config_skipped"), "{data}");
+    assert!(codes.iter().any(|c| c == "codes_truncated"), "{data}");
 }

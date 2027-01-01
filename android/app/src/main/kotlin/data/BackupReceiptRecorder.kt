@@ -117,6 +117,9 @@ internal class BackupReceiptRecorder(
           acked = false,
           degradedFields = cleaned.degradedFields,
           migrationCount = cleaned.migrationCount,
+          corruptConfigCount = cleaned.corruptConfigCount,
+          nonJsonConfigCount = cleaned.nonJsonConfigCount,
+          skippedLinksCount = cleaned.skippedLinksCount,
         ),
         failed = cleanFailed || write == BackupReceiptWrite.Failed,
       )
