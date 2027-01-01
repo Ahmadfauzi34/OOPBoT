@@ -1,14 +1,15 @@
-//! Best-effort sesudah restore sukses: migrasi entri
-//! mesin + cleanup salinan kredensial legacy. Gagalnya
-//! tidak membatalkan restore yang sudah mendarat, tapi
-//! tidak senyap lagi (kandidat formal #72): kode
-//! `best_effort_failed` + path tertahan yang benar-benar
-//! masih ada masuk data hasil untuk receipt Android.
-//! Teks error mesin tidak diteruskan; log/guard-receipt
-//! jalur best-effort lama tetap ditulis di sini.
+//! Best-effort notes after a landed restore: coded, retained only existing.
 
 use serde_json::{json, Value};
 use std::path::Path;
+
+// Gone drops; other metadata errors keep the path named.
+fn retained_exists(path: &Path) -> bool {
+    match path.symlink_metadata() {
+        Ok(_) => true,
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
 
 pub(super) struct BestEffortNotes {
     codes: Vec<&'static str>,
@@ -58,12 +59,12 @@ impl BestEffortNotes {
         let all_retained: Vec<String> = landed
             .retained
             .iter()
-            .filter(|path| path.symlink_metadata().is_ok())
+            .filter(|path| retained_exists(path))
             .map(|path| path.to_string_lossy().to_string())
             .chain(
                 self.retained_paths
                     .iter()
-                    .filter(|path| Path::new(path).symlink_metadata().is_ok())
+                    .filter(|path| retained_exists(Path::new(path)))
                     .cloned(),
             )
             .filter(|path| seen_paths.insert(path.clone()))
@@ -86,7 +87,7 @@ impl BestEffortNotes {
             data["restored"] = json!(true);
             data["landedWarning"] = json!(warning);
             for (field, path) in landed.legacy {
-                if path.symlink_metadata().is_ok() {
+                if retained_exists(&path) {
                     data[field] = json!(path.to_string_lossy());
                 }
             }
@@ -105,7 +106,7 @@ pub(super) fn failure_data(codes: &[&'static str], retained: &[std::path::PathBu
     let mut seen = std::collections::HashSet::new();
     let all_retained: Vec<String> = retained
         .iter()
-        .filter(|path| path.symlink_metadata().is_ok())
+        .filter(|path| retained_exists(path))
         .map(|path| path.to_string_lossy().to_string())
         .filter(|path| seen.insert(path.clone()))
         .collect();
@@ -182,7 +183,7 @@ fn collect_notes(
         // dan tetap dibaca dari sana; namai yang ada saja.
         for name in crate::common::machine_home::MACHINE_ENTRIES {
             let path = config_dir.join(name);
-            if path.symlink_metadata().is_ok() {
+            if retained_exists(&path) {
                 retained.push(path.to_string_lossy().to_string());
             }
         }

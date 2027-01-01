@@ -64,7 +64,11 @@ internal data class BackupReceipts(
  * mid-operation reads back as unknown instead of reviving the previous receipt. Store writes are
  * synchronous `commit()`s; callers run them off the main thread.
  */
-internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, private val now: () -> Long) {
+internal class BackupReceiptRecorder(
+  private val store: BackupReceiptStore?,
+  private val clean: (BackupReceiptTerminal) -> BackupReceiptTerminal = ::cleanBackupReceiptTerminal,
+  private val now: () -> Long,
+) {
   private val receiptsState = MutableStateFlow(
     BackupReceipts(
       create = store?.read(BackupReceiptKind.CREATE) ?: BackupReceiptSlot.Absent,
@@ -114,9 +118,21 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
   fun writeTerminal(kind: BackupReceiptKind, receipt: BackupReceiptTerminal) {
     // Cleaned at this boundary whatever the builder gave (formal #77): the snapshot matches
     // what the store writes and reads back, foreign name/version records as not recorded.
-    val clean = cleanBackupReceiptTerminal(receipt)
+    // Cleaning itself throwing still lands a named terminal, not the running marker.
+    var cleanFailed = false
+    val cleaned = try {
+      clean(receipt)
+    } catch (_: Throwable) {
+      cleanFailed = true
+      receipt.copy(
+        status = BackupReceiptStatus.ERROR,
+        codes = emptyList(),
+        retainedPaths = emptyList(),
+        degradedFields = emptySet(),
+      )
+    }
     val write = try {
-      store?.writeTerminal(kind, clean)
+      store?.writeTerminal(kind, cleaned)
     } catch (_: Throwable) {
       BackupReceiptWrite.Failed
     }
@@ -126,19 +142,19 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
         kind,
         BackupReceiptSlot.Terminal(
           seq = seq,
-          status = clean.status,
-          codes = clean.codes,
-          boundState = clean.boundState,
-          skipCount = clean.skipCount,
-          retainedPaths = clean.retainedPaths,
-          backupName = clean.backupName,
-          engineVersion = clean.engineVersion,
-          apkVersion = clean.apkVersion,
-          finishedAt = clean.finishedAt,
+          status = cleaned.status,
+          codes = cleaned.codes,
+          boundState = cleaned.boundState,
+          skipCount = cleaned.skipCount,
+          retainedPaths = cleaned.retainedPaths,
+          backupName = cleaned.backupName,
+          engineVersion = cleaned.engineVersion,
+          apkVersion = cleaned.apkVersion,
+          finishedAt = cleaned.finishedAt,
           acked = false,
-          degradedFields = clean.degradedFields,
+          degradedFields = cleaned.degradedFields,
         ),
-        failed = write == BackupReceiptWrite.Failed,
+        failed = cleanFailed || write == BackupReceiptWrite.Failed,
       )
     }
   }
@@ -168,6 +184,11 @@ internal class BackupReceiptRecorder(private val store: BackupReceiptStore?, pri
         receipts
       }
     }
+  }
+
+  /** Names [kind] write-failed when recording itself threw before a terminal landed. */
+  fun nameWriteFailed(kind: BackupReceiptKind) {
+    receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
   }
 
   @Suppress("TooGenericExceptionCaught") // A throwing store write is named, never silent.
@@ -216,7 +237,7 @@ internal class ConfigBackups(
   private val scope: CoroutineScope,
   receiptStore: BackupReceiptStore? = null,
 ) {
-  private val recorder = BackupReceiptRecorder(receiptStore, System::currentTimeMillis)
+  private val recorder = BackupReceiptRecorder(receiptStore, now = System::currentTimeMillis)
 
   // Terminal built before a refresh cancellation rethrows; run() records it instead of uncoded.
   private var cancelledTerminal: BackupReceiptTerminal? = null
@@ -263,8 +284,23 @@ internal class ConfigBackups(
       accounts = { accounts.refresh() },
       sessions = { sessions.listNow() },
       onCancelled = { failure ->
-        cancelledTerminal =
-          restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, failure).second
+        cancelledTerminal = pendingCancelledTerminal(
+          fallback = {
+            receiptTerminal(
+              BackupReceiptStatus.WARNING,
+              name,
+              System.currentTimeMillis(),
+              report,
+              wireCodes = outcome.receiptCodes,
+              extraCodes = listOf(BackupReceiptCode.REFRESH_FAILED),
+              skipCount = outcome.credentialsSkipped,
+              retainedPaths = outcome.retainedPaths,
+            )
+          },
+          full = {
+            restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, failure).second
+          },
+        )
       },
     )
     restoreOutcomeTerminal(name, System.currentTimeMillis(), report, outcome, refreshFailure)

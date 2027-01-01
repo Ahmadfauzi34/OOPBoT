@@ -3,23 +3,18 @@ package app.oopbot.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Filter/distinct before cap, as on the wire; non-strings degrade by name. */
+/** Known codes win the cap; a cut or collapsed tail degrades by name. */
 internal fun codesField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): List<BackupReceiptCode> {
   val array = json.opt("codes") as? JSONArray
   if (array == null) degraded += BackupReceiptField.CODES
-  return array?.let { codes ->
-    (0 until codes.length()).asSequence()
-      .map { index ->
-        val entry = codes.opt(index)
-        if (entry !is String) degraded += BackupReceiptField.CODES
-        entry as? String
-      }
-      .filterNotNull()
-      .distinct()
-      .take(BackupReceiptStore.MAX_CODES)
-      .map { BackupReceiptCode.fromWire(it) }
-      .toList()
-  }.orEmpty()
+  val raw = array?.let { codes -> (0 until codes.length()).map { codes.opt(it) } }.orEmpty()
+  if (raw.any { it !is String }) degraded += BackupReceiptField.CODES
+  val strings = raw.filterIsInstance<String>().distinct()
+  val known = BackupReceiptCode.entries.filter { it != BackupReceiptCode.UNKNOWN_CODE }.map { it.wire }.toSet()
+  val (knownCodes, foreign) = strings.partition { it in known }
+  val kept = (knownCodes + foreign).take(BackupReceiptStore.MAX_CODES)
+  if (raw.size != strings.size || kept.size < strings.size) degraded += BackupReceiptField.CODES
+  return kept.map { BackupReceiptCode.fromWire(it) }
 }
 
 /** Degraded markers recorded at write time; a malformed list degrades by name. */
