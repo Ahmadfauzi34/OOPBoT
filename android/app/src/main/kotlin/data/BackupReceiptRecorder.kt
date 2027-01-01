@@ -131,25 +131,30 @@ internal class BackupReceiptRecorder(
    * store write leaves the receipt prominent and names the slot in [BackupReceipts.writeFailed];
    * acking a non-terminal slot changes nothing but that naming when a wired store refuses.
    */
+  @Suppress("TooGenericExceptionCaught") // Ack throw is named, never propagates to the caller.
   fun ack(kind: BackupReceiptKind) {
-    val current = receiptsState.value.slot(kind)
-    if (current !is BackupReceiptSlot.Terminal) {
-      if (ackWrite(kind) == BackupReceiptWrite.Failed) {
-        receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
+    try {
+      val current = receiptsState.value.slot(kind)
+      val expectedSeq = (current as? BackupReceiptSlot.Terminal)?.seq
+      if (ackWrite(kind, expectedSeq) == BackupReceiptWrite.Failed) {
+        // A newer terminal replacing the seen one is not a write failure to name.
+        val slot = receiptsState.value.slot(kind)
+        val raced = current is BackupReceiptSlot.Terminal &&
+          slot is BackupReceiptSlot.Terminal && slot.seq != current.seq
+        if (!raced) receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
+        return
       }
-      return
-    }
-    if (ackWrite(kind) == BackupReceiptWrite.Failed) {
-      receiptsState.update { it.copy(writeFailed = it.writeFailed + kind) }
-      return
-    }
-    receiptsState.update { receipts ->
-      val slot = receipts.slot(kind)
-      if (slot is BackupReceiptSlot.Terminal && slot.seq == current.seq) {
-        receipts.withSlot(kind, slot.copy(acked = true), failed = false)
-      } else {
-        receipts
+      if (current !is BackupReceiptSlot.Terminal) return
+      receiptsState.update { receipts ->
+        val slot = receipts.slot(kind)
+        if (slot is BackupReceiptSlot.Terminal && slot.seq == current.seq) {
+          receipts.withSlot(kind, slot.copy(acked = true), failed = false)
+        } else {
+          receipts
+        }
       }
+    } catch (_: Throwable) {
+      nameWriteFailed(kind)
     }
   }
 
@@ -165,9 +170,9 @@ internal class BackupReceiptRecorder(
   }
 
   @Suppress("TooGenericExceptionCaught") // A throwing store write is named, never silent.
-  private fun ackWrite(kind: BackupReceiptKind): BackupReceiptWrite? =
+  private fun ackWrite(kind: BackupReceiptKind, expectedSeq: Long?): BackupReceiptWrite? =
     try {
-      store?.ack(kind)
+      store?.ack(kind, expectedSeq)
     } catch (_: Throwable) {
       BackupReceiptWrite.Failed
     }

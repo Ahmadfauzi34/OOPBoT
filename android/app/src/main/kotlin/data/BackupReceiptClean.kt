@@ -29,6 +29,7 @@ internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupR
   codes = codes.distinct()
   // Dropped retained entries degrade by name, not only a cut tail.
   val retainedDropped = bounded.size != receipt.retainedPaths.size || retained.size != bounded.size
+  val repaired = cleanRepairs(receipt)
   return receipt.copy(
     // Any code left by cleaning makes an OK receipt a prominent WARNING.
     status = if (receipt.status == BackupReceiptStatus.OK && codes.isNotEmpty()) {
@@ -45,9 +46,15 @@ internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupR
       ) {
         receipt.degradedFields
       } else {
-        receipt.degradedFields - BackupReceiptField.BOUND_STATE
+        // Injected marker drops named as a degraded-fields repair.
+        receipt.degradedFields - BackupReceiptField.BOUND_STATE +
+          if (BackupReceiptField.BOUND_STATE in receipt.degradedFields) {
+            setOf(BackupReceiptField.DEGRADED_FIELDS)
+          } else {
+            emptySet()
+          }
       }
-      ) + if (retainedDropped) setOf(BackupReceiptField.RETAINED_PATHS) else emptySet(),
+      ) + repaired + if (retainedDropped) setOf(BackupReceiptField.RETAINED_PATHS) else emptySet(),
     skipCount = receipt.skipCount?.coerceAtLeast(0),
     migrationCount = receipt.migrationCount?.coerceAtLeast(0),
     corruptConfigCount = receipt.corruptConfigCount?.coerceAtLeast(0),
@@ -106,6 +113,8 @@ internal fun BackupInfo.receiptTerminal(
     apkVersion = null,
     finishedAt = finishedAt,
     degradedFields = degradedFields +
+      invalidTextField(name, ::validBackupName, BackupReceiptField.BACKUP_NAME) +
+      invalidTextField(report.reported, ::validVersion, BackupReceiptField.ENGINE_VERSION) +
       if (credentialsBoundDegraded) setOf(BackupReceiptField.BOUND_STATE) else emptySet(),
     migrationCount = migrationCount,
     corruptConfigCount = corruptConfigCount,
@@ -155,7 +164,9 @@ internal fun receiptTerminal(
     engineVersion = validVersion(report?.reported),
     apkVersion = null,
     finishedAt = finishedAt,
-    degradedFields = degradedFields,
+    degradedFields = degradedFields +
+      invalidTextField(backupName, ::validBackupName, BackupReceiptField.BACKUP_NAME) +
+      invalidTextField(report?.reported, ::validVersion, BackupReceiptField.ENGINE_VERSION),
     migrationCount = migrationCount,
     corruptConfigCount = corruptConfigCount,
     nonJsonConfigCount = nonJsonConfigCount,

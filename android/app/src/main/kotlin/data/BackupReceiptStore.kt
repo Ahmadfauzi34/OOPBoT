@@ -24,6 +24,7 @@ internal enum class BackupReceiptField {
   BOUND_STATE,
   SKIP_COUNT,
   FINISHED_AT,
+  STARTED_AT,
   SEQ,
   RETAINED_PATHS,
   BACKUP_NAME,
@@ -44,7 +45,12 @@ internal sealed interface BackupReceiptSlot {
   data object Unreadable : BackupReceiptSlot
 
   /** An operation started (seq [seq]) and no terminal receipt replaced it: outcome unknown, not the old receipt. */
-  data class Running(val seq: Long, val startedAt: Long, val backupName: String?) : BackupReceiptSlot
+  data class Running(
+    val seq: Long,
+    val startedAt: Long,
+    val backupName: String?,
+    val degradedFields: Set<BackupReceiptField> = emptySet(),
+  ) : BackupReceiptSlot
 
   data class Terminal(
     val seq: Long,
@@ -66,7 +72,8 @@ internal sealed interface BackupReceiptSlot {
     val degradedFields: Set<BackupReceiptField> = emptySet(),
   ) : BackupReceiptSlot {
     /** Warning/error/unknown or any degraded field stays prominent until acked or replaced. */
-    val prominent: Boolean get() = !acked && (status != BackupReceiptStatus.OK || degradedFields.isNotEmpty())
+    val prominent: Boolean
+      get() = !acked && (status != BackupReceiptStatus.OK || codes.isNotEmpty() || degradedFields.isNotEmpty())
   }
 }
 
@@ -121,7 +128,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       .put("v", SCHEMA_VERSION)
       .put("state", STATE_RUNNING)
       .put("seq", seq)
-      .put("startedAt", startedAt)
+      .put("startedAt", startedAt.coerceAtLeast(0))
     bounded(backupName)?.let { json.put("backupName", it) }
     return write(kind, json, seq)
   }
@@ -136,7 +143,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
       .put("status", receipt.status.name)
       .put("codes", JSONArray(receipt.codes.take(MAX_CODES).map { it.wire }))
       .put("retainedPaths", JSONArray(receipt.retainedPaths.mapNotNull(::boundedReceiptPath).take(MAX_RETAINED_PATHS)))
-      .put("finishedAt", receipt.finishedAt)
+      .put("finishedAt", receipt.finishedAt.coerceAtLeast(0))
       .put("acked", false)
     receipt.boundState?.let { json.put("boundState", it.name) }
     if (receipt.degradedFields.isNotEmpty()) {
@@ -153,16 +160,33 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     return write(kind, json, seq)
   }
 
-  /** Marks terminal seen without deleting; ack absent/running/unreadable is [BackupReceiptWrite.Failed]. */
-  fun ack(kind: BackupReceiptKind): BackupReceiptWrite = when (val current = read(kind)) {
-    is BackupReceiptSlot.Terminal -> ackTerminal(kind, current.seq)
-    else -> BackupReceiptWrite.Failed
+  /**
+   * Marks terminal seen without deleting; ack absent/running/unreadable is [BackupReceiptWrite.Failed].
+   * With [expectedSeq], a newer terminal that replaced the seen one is never acked by race.
+   * A throwing read/write is Failed by name, never propagated to the ack caller.
+   */
+  @Suppress("TooGenericExceptionCaught") // Ack throw is named Failed, never silent.
+  fun ack(kind: BackupReceiptKind, expectedSeq: Long? = null): BackupReceiptWrite = try {
+    when (val current = read(kind)) {
+      is BackupReceiptSlot.Terminal ->
+        if (expectedSeq == null || current.seq == expectedSeq) {
+          ackTerminal(kind, current.seq)
+        } else {
+          BackupReceiptWrite.Failed
+        }
+
+      else -> BackupReceiptWrite.Failed
+    }
+  } catch (_: Throwable) {
+    BackupReceiptWrite.Failed
   }
 
   private fun ackTerminal(kind: BackupReceiptKind, seq: Long): BackupReceiptWrite {
     val raw = (rawString(kind) as? Raw.Text)?.value
-    val json = raw?.let { jsonOrNull(it)?.put("acked", true) }
-    return if (json == null) BackupReceiptWrite.Failed else write(kind, json, seq)
+    val json = raw?.let { jsonOrNull(it) }
+    // Re-check the record itself: only the seen terminal seq is acked.
+    val seen = json?.takeIf { it.opt("state") == STATE_TERMINAL && receiptSeqOf(it) == seq }
+    return if (seen == null) BackupReceiptWrite.Failed else write(kind, seen.put("acked", true), seq)
   }
 
   private sealed interface Raw {
@@ -182,7 +206,7 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
 
   private fun parse(raw: String): BackupReceiptSlot {
     val json = jsonOrNull(raw)
-    return if (json == null || !isSchemaV1(json)) BackupReceiptSlot.Unreadable else slotOf(json)
+    return if (json == null || !isSchemaV1(json)) BackupReceiptSlot.Unreadable else receiptSlotOf(json)
   }
 
   /** Schema version is exactly integer 1; 1.9 or "1" is a foreign record, not v1. */
@@ -191,102 +215,9 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     return (version is Int || version is Long) && (version as Number).toLong() == SCHEMA_VERSION.toLong()
   }
 
-  private fun slotOf(json: JSONObject): BackupReceiptSlot = if (json.opt("state") == STATE_RUNNING) {
-    val name = validBackupName(textField(json, "backupName"))
-    BackupReceiptSlot.Running(seqOf(json), longField(json, "startedAt") ?: 0L, name)
-  } else {
-    terminalOf(json)
-  }
-
-  private fun terminalOf(json: JSONObject): BackupReceiptSlot.Terminal {
-    val degraded = mutableSetOf<BackupReceiptField>()
-    if (json.opt("state") != STATE_TERMINAL) degraded += BackupReceiptField.STATE
-    val status = statusField(json, degraded)
-    val stored = storedDegradedFields(json, degraded)
-    val codes = codesField(json, degraded)
-    val boundState = boundField(json, degraded)
-    // Stored marker without the coded bound drops; a parse-added one is genuine degradation.
-    val markerValid =
-      boundState == BackupBoundState.UNREADABLE && BackupReceiptCode.BOUND_UNREADABLE in codes
-    degraded += if (markerValid) stored else stored - BackupReceiptField.BOUND_STATE
-    return BackupReceiptSlot.Terminal(
-      seq = seqField(json, degraded),
-      status = status,
-      codes = codes,
-      boundState = boundState,
-      skipCount = countField(json, "skipCount", BackupReceiptField.SKIP_COUNT, degraded),
-      migrationCount = countField(json, "migrationCount", BackupReceiptField.MIGRATION_COUNT, degraded),
-      corruptConfigCount = countField(json, "corruptConfigCount", BackupReceiptField.CORRUPT_CONFIG_COUNT, degraded),
-      nonJsonConfigCount = countField(json, "nonJsonConfigCount", BackupReceiptField.NON_JSON_CONFIG_COUNT, degraded),
-      skippedLinksCount = countField(json, "skippedLinksCount", BackupReceiptField.SKIPPED_LINKS_COUNT, degraded),
-      retainedPaths = receiptPathsField(json, degraded),
-      backupName = validatedField(json, "backupName", BackupReceiptField.BACKUP_NAME, degraded, ::validBackupName),
-      engineVersion = validatedField(json, "engineVersion", BackupReceiptField.ENGINE_VERSION, degraded) {
-        validVersion(it)
-      },
-      apkVersion = validatedField(json, "apkVersion", BackupReceiptField.APK_VERSION, degraded, ::validVersion),
-      finishedAt = stampField(json, "finishedAt", BackupReceiptField.FINISHED_AT, degraded),
-      acked = ackedField(json, degraded),
-      degradedFields = degraded,
-    )
-  }
-
-  private fun statusField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): BackupReceiptStatus {
-    val status = BackupReceiptStatus.entries.firstOrNull {
-      it.name == json.opt("status")
-    }
-    if (status == null) degraded += BackupReceiptField.STATUS
-    return status ?: BackupReceiptStatus.UNKNOWN
-  }
-
-  private fun boundField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): BackupBoundState? {
-    val bound = BackupBoundState.entries.firstOrNull { it.name == json.opt("boundState") }
-    if (bound == null && json.has("boundState") && !json.isNull("boundState")) {
-      degraded += BackupReceiptField.BOUND_STATE
-      return BackupBoundState.UNREADABLE
-    }
-    return bound
-  }
-
-  private fun countField(
-    json: JSONObject,
-    name: String,
-    field: BackupReceiptField,
-    degraded: MutableSet<BackupReceiptField>,
-  ): Int? {
-    val value = json.opt(name)
-    // KAMBUHAN-kelas permukaan store (audit #226): overflow degrades by name, never wraps to 0.
-    val count = (value as? Number)?.takeIf { it.isIntegral() }?.toLong()
-      ?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
-    if (count == null && json.has(name) && !json.isNull(name)) {
-      degraded += field
-    }
-    return count
-  }
-
-  private fun stampField(
-    json: JSONObject,
-    name: String,
-    field: BackupReceiptField,
-    degraded: MutableSet<BackupReceiptField>,
-  ): Long {
-    val stamp = longField(json, name)
-    if (stamp == null) degraded += field
-    return stamp ?: 0L
-  }
-
-  private fun seqField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): Long {
-    val seq = longField(json, "seq")
-    if (seq == null || seq < 0) degraded += BackupReceiptField.SEQ
-    return (seq ?: 0L).coerceAtLeast(0)
-  }
-
-  /** Sequence recoverable from any parseable record, whatever its schema or other fields say. */
-  private fun seqOf(json: JSONObject): Long = longField(json, "seq")?.coerceAtLeast(0) ?: 0L
-
   private fun nextSeq(kind: BackupReceiptKind): Long {
     val raw = (rawString(kind) as? Raw.Text)?.value
-    val recovered = raw?.let { jsonOrNull(it)?.let(::seqOf) } ?: 0L
+    val recovered = raw?.let { jsonOrNull(it)?.let(::receiptSeqOf) } ?: 0L
     // Saturate at Long.MAX: the sequence never wraps negative.
     return if (recovered == Long.MAX_VALUE) Long.MAX_VALUE else recovered + 1
   }
@@ -297,33 +228,6 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     } else {
       BackupReceiptWrite.Failed
     }
-
-  private fun longField(json: JSONObject, name: String): Long? =
-    (json.opt(name) as? Number)?.takeIf { it.isIntegral() }?.toLong()
-
-  private fun Number.isIntegral(): Boolean = this is Int || this is Long || this is Short || this is Byte
-
-  private fun textField(json: JSONObject, name: String): String? = bounded(json.opt(name) as? String)
-
-  /** Read-path validation (audit #218 M1): injected free text degrades by name, never renders verbatim. */
-  private fun validatedField(
-    json: JSONObject,
-    name: String,
-    field: BackupReceiptField,
-    degraded: MutableSet<BackupReceiptField>,
-    validate: (String?) -> String?,
-  ): String? {
-    val value = json.opt(name)
-    val valid = validate(value as? String)
-    if (value != null && !json.isNull(name) && valid == null) degraded += field
-    return valid
-  }
-
-  private fun ackedField(json: JSONObject, degraded: MutableSet<BackupReceiptField>): Boolean {
-    val value = json.opt("acked")
-    if (value != null && value !is Boolean && !json.isNull("acked")) degraded += BackupReceiptField.ACKED
-    return value == true
-  }
 
   companion object {
     const val SCHEMA_VERSION = 1
