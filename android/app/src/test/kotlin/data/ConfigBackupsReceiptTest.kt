@@ -600,7 +600,8 @@ class ConfigBackupsReceiptTest {
     val vocabulary = setOf(
       "credentials_skipped", "best_effort_failed", "staging_retained", "rollback_incomplete",
       "engine_version_skew", "engine_version_unknown", "refresh_failed", "bound_unreadable",
-      "retained_truncated", "codes_truncated",
+      "retained_truncated", "codes_truncated", "migration_incomplete", "pre_staging_failed",
+      "restart_failed",
     )
     // Two-way pin: enum and host vocabulary each equal the literal list.
     assertEquals(vocabulary, (BackupReceiptCode.entries - BackupReceiptCode.UNKNOWN_CODE).map { it.wire }.toSet())

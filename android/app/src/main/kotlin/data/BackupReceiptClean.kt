@@ -49,6 +49,7 @@ internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupR
       }
       ) + if (retainedDropped) setOf(BackupReceiptField.RETAINED_PATHS) else emptySet(),
     skipCount = receipt.skipCount?.coerceAtLeast(0),
+    migrationCount = receipt.migrationCount?.coerceAtLeast(0),
     retainedPaths = retained.take(BackupReceiptStore.MAX_RETAINED_PATHS),
     backupName = validBackupName(receipt.backupName),
     engineVersion = validVersion(receipt.engineVersion),
@@ -71,8 +72,11 @@ internal fun BackupInfo.receiptTerminal(
   finishedAt: Long,
   report: EngineVersionReport,
   skipCount: Int? = null,
+  wireCodes: List<String> = emptyList(),
+  migrationCount: Int? = null,
+  extraCodes: List<BackupReceiptCode> = emptyList(),
 ): BackupReceiptTerminal {
-  val codes = skewCodes(report) +
+  val codes = wireCodes.map { BackupReceiptCode.fromWire(it) } + extraCodes + skewCodes(report) +
     if (credentialsBoundState == BackupCredentialsBoundState.UNREADABLE) {
       listOf(BackupReceiptCode.BOUND_UNREADABLE)
     } else {
@@ -94,6 +98,7 @@ internal fun BackupInfo.receiptTerminal(
     apkVersion = null,
     finishedAt = finishedAt,
     degradedFields = if (credentialsBoundDegraded) setOf(BackupReceiptField.BOUND_STATE) else emptySet(),
+    migrationCount = migrationCount,
   )
 }
 
@@ -109,6 +114,7 @@ internal fun skewCodes(report: EngineVersionReport): List<BackupReceiptCode> = w
  * successful restore's best-effort codes (wire strings from the host, foreign ones degrading to
  * UNKNOWN_CODE) and retained paths ride along, and any code makes an OK restore a WARNING.
  */
+@Suppress("LongParameterList") // Builder seam; callers name each field.
 internal fun receiptTerminal(
   status: BackupReceiptStatus,
   backupName: String?,
@@ -118,6 +124,7 @@ internal fun receiptTerminal(
   extraCodes: List<BackupReceiptCode> = emptyList(),
   skipCount: Int? = null,
   retainedPaths: List<String> = emptyList(),
+  migrationCount: Int? = null,
 ): BackupReceiptTerminal {
   val codes = wireCodes.map { BackupReceiptCode.fromWire(it) } + extraCodes +
     report?.let { skewCodes(it) }.orEmpty()
@@ -132,6 +139,7 @@ internal fun receiptTerminal(
     engineVersion = validVersion(report?.reported),
     apkVersion = null,
     finishedAt = finishedAt,
+    migrationCount = migrationCount,
   )
 }
 
@@ -178,6 +186,7 @@ internal fun restoreOutcomeTerminal(
   report: EngineVersionReport,
   outcome: BackupRestoreOutcome,
   refreshFailure: String?,
+  extraCodes: List<BackupReceiptCode> = emptyList(),
 ): Pair<BackupOutcome, BackupReceiptTerminal> {
   // Landed codes alone still mean Failed: the warning text can degrade away at the wire seam.
   val landed = outcome.landedWarning ?: outcome.receiptCodes
@@ -195,9 +204,11 @@ internal fun restoreOutcomeTerminal(
     finishedAt,
     report,
     wireCodes = outcome.receiptCodes,
-    extraCodes = if (refreshFailure == null) emptyList() else listOf(BackupReceiptCode.REFRESH_FAILED),
+    extraCodes = extraCodes +
+      if (refreshFailure == null) emptyList() else listOf(BackupReceiptCode.REFRESH_FAILED),
     skipCount = outcome.credentialsSkipped,
     retainedPaths = outcome.retainedPaths,
+    migrationCount = outcome.migrationCount,
   )
   return if (failure == null) {
     BackupOutcome.Restored to terminal
@@ -233,5 +244,6 @@ internal fun failureTerminal(backupName: String?, finishedAt: Long, rejected: Ho
     wireCodes = outcome?.receiptCodes.orEmpty(),
     skipCount = outcome?.credentialsSkipped,
     retainedPaths = outcome?.retainedPaths.orEmpty(),
+    migrationCount = outcome?.migrationCount,
   )
 }

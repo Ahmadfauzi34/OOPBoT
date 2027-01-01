@@ -12,12 +12,18 @@ import org.json.JSONObject
  * skip count null) instead of crashing or forwarding machine text. A created backup's outcome
  * carries the new backup plus its skipped count; an older engine records null, not zero.
  */
-internal data class BackupCreateOutcome(val info: BackupInfo, val credentialsSkipped: Int?)
+internal data class BackupCreateOutcome(
+  val info: BackupInfo,
+  val credentialsSkipped: Int?,
+  val receiptCodes: List<String> = emptyList(),
+  val migrationCount: Int? = null,
+)
 
 internal data class BackupRestoreOutcome(
   val credentialsSkipped: Int?,
   val receiptCodes: List<String>,
   val retainedPaths: List<String>,
+  val migrationCount: Int? = null,
   /**
    * Machine message when the restore landed but preserve put-back or cleanup then failed (formal
    * #90 candidates): the outcome reads Failed with it, while the receipt stays coded WARNING and
@@ -31,6 +37,8 @@ internal data class BackupRestoreOutcome(
     fun createFrom(data: JSONObject): BackupCreateOutcome = BackupCreateOutcome(
       info = BackupInfo.from(data.getJSONObject("backup")),
       credentialsSkipped = skipCount(data.opt("skippedCredentials")),
+      receiptCodes = codes(data.optJSONArray("receiptCodes"), emptyList()),
+      migrationCount = countValue(data.opt("migrationCount")),
     )
 
     fun from(data: JSONObject): BackupRestoreOutcome {
@@ -42,6 +50,7 @@ internal data class BackupRestoreOutcome(
           if (retainedTruncated) listOf(BackupReceiptWireCodes.RETAINED_TRUNCATED) else emptyList(),
         ),
         retainedPaths = retained,
+        migrationCount = countValue(data.opt("migrationCount")),
         landedWarning = (data.opt("landedWarning") as? String)?.takeIf { it.isNotBlank() },
       )
     }
@@ -52,6 +61,10 @@ internal data class BackupRestoreOutcome(
       is Number -> value.toLongExact()?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
       else -> null
     }
+
+    /** Migration errors plus quarantined, count only; entry names never cross. */
+    private fun countValue(value: Any?): Int? =
+      (value as? Number)?.toLongExact()?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
 
     /** Integral JSON numbers only; overflow and fractions degrade to null, never wrap. */
     private fun Number.toLongExact(): Long? = when (this) {

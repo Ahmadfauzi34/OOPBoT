@@ -1,5 +1,7 @@
 package app.oopbot.data
 
+import app.oopbot.host.BackupRestoreOutcome
+import app.oopbot.host.EngineVersionReport
 import app.oopbot.host.HostRejected
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +82,8 @@ internal suspend fun collectRestoreRefreshFailures(
  * One backup operation under its receipt: running marker first, terminal always recorded.
  * A refused marker runs no work and records ERROR; cancellation, rejection, any [Exception],
  * and any other [Throwable] record a terminal before the outcome or rethrow. [pendingTerminal]
- * consumes a terminal built before a refresh cancellation, when one is waiting.
+ * consumes a terminal built before a refresh cancellation, when one is waiting. A throw from
+ * the success-path terminal write names writeFailed and keeps the work outcome.
  */
 @Suppress("TooGenericExceptionCaught") // Terminal receipt must land on any failure.
 internal suspend fun runBackupReceiptOperation(
@@ -88,62 +91,119 @@ internal suspend fun runBackupReceiptOperation(
   kind: BackupReceiptKind,
   backupName: String?,
   pendingTerminal: () -> BackupReceiptTerminal?,
-  work: suspend () -> Pair<BackupOutcome, BackupReceiptTerminal>,
-): BackupOutcome = try {
-  if (!withContext(Dispatchers.IO) { recorder.markRunning(kind, backupName) }) {
-    recordFailure(recorder, kind, backupName, null, pendingTerminal)
-    BackupOutcome.Failed(null)
-  } else {
-    val (outcome, terminal) = work()
+  writeTerminal: suspend (BackupReceiptTerminal) -> Unit = { terminal ->
     withContext(Dispatchers.IO) { recorder.writeTerminal(kind, terminal) }
-    outcome
+  },
+  work: suspend () -> Pair<BackupOutcome, BackupReceiptTerminal>,
+): BackupOutcome {
+  val pair = try {
+    if (!withContext(Dispatchers.IO) { recorder.markRunning(kind, backupName) }) {
+      recordFailure(recorder, kind, backupName, null, pendingTerminal)
+      return BackupOutcome.Failed(null)
+    }
+    work()
+  } catch (failure: CancellationException) {
+    recordFailure(recorder, kind, backupName, null, pendingTerminal)
+    throw failure
+  } catch (rejected: HostRejected) {
+    recordFailure(recorder, kind, backupName, rejected, pendingTerminal)
+    return BackupOutcome.Failed(rejected.error)
+  } catch (failure: Exception) {
+    recordFailure(recorder, kind, backupName, null, pendingTerminal)
+    return BackupOutcome.Failed(failure.message)
+  } catch (failure: Throwable) {
+    recordFailure(recorder, kind, backupName, null, pendingTerminal)
+    throw failure
   }
-} catch (failure: CancellationException) {
-  recordFailure(recorder, kind, backupName, null, pendingTerminal)
-  throw failure
-} catch (rejected: HostRejected) {
-  recordFailure(recorder, kind, backupName, rejected, pendingTerminal)
-  BackupOutcome.Failed(rejected.error)
-} catch (failure: Exception) {
-  recordFailure(recorder, kind, backupName, null, pendingTerminal)
-  BackupOutcome.Failed(failure.message)
-} catch (failure: Throwable) {
-  recordFailure(recorder, kind, backupName, null, pendingTerminal)
-  throw failure
+  try {
+    writeTerminal(pair.second)
+  } catch (failure: CancellationException) {
+    nameWriteFailedTotal(recorder, kind)
+    throw failure
+  } catch (_: Throwable) {
+    // The work landed; a recording throw names writeFailed, never flips the outcome.
+    nameWriteFailedTotal(recorder, kind)
+  }
+  return pair.first
+}
+
+/** Naming writeFailed is total: a throwing name attempt is retried, never silent. */
+@Suppress("TooGenericExceptionCaught") // Naming must not lose the failure it names.
+internal fun nameWriteFailedTotal(
+  recorder: BackupReceiptRecorder,
+  kind: BackupReceiptKind,
+  name: (BackupReceiptKind) -> Unit = recorder::nameWriteFailed,
+) {
+  try {
+    name(kind)
+  } catch (_: Throwable) {
+    runCatching { name(kind) }
+  }
 }
 
 /**
- * Pending terminal for a cancelled restore, total: the coded [fallback] is built first, a
- * throwing fallback falls to the full build, and both throwing lands a minimal coded WARNING
- * instead of losing the pending terminal to an uncoded ERROR.
+ * Pending terminal for a cancelled restore, total: the full build runs first, the coded
+ * [fallback] only when it throws, and both throwing lands [minimal] with the name, wire
+ * codes, skip, and retained paths kept instead of a bare coded WARNING. A build throwing
+ * [CancellationException] falls to the other build like any throw.
  */
 @Suppress("TooGenericExceptionCaught") // Either build throwing keeps a coded terminal.
 internal fun pendingCancelledTerminal(
   fallback: () -> BackupReceiptTerminal,
   full: () -> BackupReceiptTerminal,
-): BackupReceiptTerminal {
-  val coded = runCatching { fallback() }.getOrNull()
-  return try {
-    full()
+  minimal: BackupReceiptTerminal,
+): BackupReceiptTerminal = try {
+  full()
+} catch (_: Throwable) {
+  try {
+    fallback()
   } catch (_: Throwable) {
-    coded ?: minimalTerminal(BackupReceiptStatus.WARNING, listOf(BackupReceiptCode.REFRESH_FAILED))
+    minimal
   }
 }
+
+/** Direct minimal cancelled terminal; construction cannot throw, fields kept. */
+internal fun minimalCancelledTerminal(
+  backupName: String?,
+  wireCodes: List<String>,
+  retainedPaths: List<String>,
+  skipCount: Int?,
+  engineVersion: String?,
+  migrationCount: Int? = null,
+): BackupReceiptTerminal = minimalTerminal(
+  BackupReceiptStatus.WARNING,
+  (wireCodes.map { BackupReceiptCode.fromWire(it) } + BackupReceiptCode.REFRESH_FAILED)
+    .distinct().take(BackupReceiptStore.MAX_CODES),
+  backupName = validBackupName(backupName),
+  retainedPaths = retainedPaths.mapNotNull { boundedReceiptPath(it) }
+    .distinct().take(BackupReceiptStore.MAX_RETAINED_PATHS),
+  skipCount = skipCount?.coerceAtLeast(0),
+  engineVersion = validVersion(engineVersion),
+  migrationCount = migrationCount?.coerceAtLeast(0),
+)
 
 // Last-resort terminal when every build threw; direct construction cannot throw.
 internal fun minimalTerminal(
   status: BackupReceiptStatus,
   codes: List<BackupReceiptCode> = emptyList(),
+  backupName: String? = null,
+  retainedPaths: List<String> = emptyList(),
+  skipCount: Int? = null,
+  engineVersion: String? = null,
+  degradedFields: Set<BackupReceiptField> = emptySet(),
+  migrationCount: Int? = null,
 ): BackupReceiptTerminal = BackupReceiptTerminal(
   status = status,
   codes = codes,
   boundState = null,
-  skipCount = null,
-  retainedPaths = emptyList(),
-  backupName = null,
-  engineVersion = null,
+  skipCount = skipCount,
+  retainedPaths = retainedPaths,
+  backupName = backupName,
+  engineVersion = engineVersion,
   apkVersion = null,
   finishedAt = System.currentTimeMillis(),
+  degradedFields = degradedFields,
+  migrationCount = migrationCount,
 )
 
 @Suppress("TooGenericExceptionCaught") // Recording itself must still land a terminal.
@@ -158,18 +218,36 @@ internal suspend fun recordFailure(
     // Terminal must land even when the caller was cancelled.
     withContext(NonCancellable + Dispatchers.IO) { recorder.writeTerminal(kind, terminal) }
   },
+  nameWriteFailed: (BackupReceiptKind) -> Unit = recorder::nameWriteFailed,
 ) {
   val terminal = try {
     pendingTerminal() ?: buildFailure(backupName, System.currentTimeMillis(), rejected)
   } catch (_: Throwable) {
-    // The build throwing twice still lands a terminal, not the running marker.
-    runCatching { buildFailure(backupName, System.currentTimeMillis(), null) }
-      .getOrElse { minimalTerminal(BackupReceiptStatus.ERROR) }
+    // Retry keeps the rejected data; both throwing lands it degraded by name.
+    try {
+      buildFailure(backupName, System.currentTimeMillis(), rejected)
+    } catch (_: Throwable) {
+      val outcome = rejected?.data?.let { data ->
+        runCatching { BackupRestoreOutcome.from(data) }.getOrNull()
+      }
+      minimalTerminal(
+        BackupReceiptStatus.ERROR,
+        outcome?.receiptCodes.orEmpty().map { BackupReceiptCode.fromWire(it) }
+          .distinct().take(BackupReceiptStore.MAX_CODES),
+        backupName = validBackupName(backupName),
+        retainedPaths = outcome?.retainedPaths.orEmpty().mapNotNull { boundedReceiptPath(it) }
+          .distinct().take(BackupReceiptStore.MAX_RETAINED_PATHS),
+        skipCount = outcome?.credentialsSkipped?.coerceAtLeast(0),
+        degradedFields = setOf(BackupReceiptField.CODES),
+        migrationCount = outcome?.migrationCount?.coerceAtLeast(0),
+      )
+    }
   }
   try {
     writeTerminal(terminal)
   } catch (_: Throwable) {
-    runCatching { recorder.nameWriteFailed(kind) }
+    // Running marker stays, named writeFailed; naming itself is total.
+    nameWriteFailedTotal(recorder, kind, nameWriteFailed)
   }
 }
 
@@ -184,4 +262,46 @@ internal fun cleaningFailedTerminal(receipt: BackupReceiptTerminal): BackupRecei
   engineVersion = null,
   apkVersion = null,
   degradedFields = emptySet(),
+  migrationCount = null,
+)
+
+/** Pending terminal for a cancelled restore refresh, extra codes kept. */
+internal fun cancelledRestoreTerminal(
+  name: String,
+  report: EngineVersionReport,
+  outcome: BackupRestoreOutcome,
+  failure: String,
+  extra: List<BackupReceiptCode>,
+): BackupReceiptTerminal = pendingCancelledTerminal(
+  fallback = {
+    receiptTerminal(
+      BackupReceiptStatus.WARNING,
+      name,
+      System.currentTimeMillis(),
+      report,
+      wireCodes = outcome.receiptCodes,
+      extraCodes = extra + BackupReceiptCode.REFRESH_FAILED,
+      skipCount = outcome.credentialsSkipped,
+      retainedPaths = outcome.retainedPaths,
+      migrationCount = outcome.migrationCount,
+    )
+  },
+  full = {
+    restoreOutcomeTerminal(
+      name,
+      System.currentTimeMillis(),
+      report,
+      outcome,
+      failure,
+      extraCodes = extra,
+    ).second
+  },
+  minimal = minimalCancelledTerminal(
+    name,
+    outcome.receiptCodes + extra.map { it.wire },
+    outcome.retainedPaths,
+    outcome.credentialsSkipped,
+    report.reported,
+    migrationCount = outcome.migrationCount,
+  ),
 )
