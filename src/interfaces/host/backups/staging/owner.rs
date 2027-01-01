@@ -2,27 +2,45 @@
 
 use std::path::Path;
 
-/// Pemilik staging masih proses oopbot yang sama? Pid yang
-/// dipakai ulang proses lain (cmdline terbaca, bukan oopbot)
-/// atau zombie (cmdline kosong) bukan pemilik: basi. Cmdline
-/// tak terbaca selain NotFound = pertahankan (fail-safe);
-/// non-unix tak bisa menilai, dibatasi cap umur di sapuan.
+/// Pure cmdline classification: oopbot substring (case-insensitive,
+/// lossy) is alive; empty (zombie) and NotFound are dead; any
+/// other read error keeps the entry (fail-safe).
+pub(super) fn classify_cmdline(read: &std::io::Result<Vec<u8>>) -> bool {
+    match read {
+        Ok(cmd) => String::from_utf8_lossy(cmd)
+            .to_ascii_lowercase().contains("oopbot"),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Owner still a live oopbot process? Non-unix cannot tell;
+/// the age cap in the sweep bounds it.
 pub(super) fn owner_alive(pid: u32) -> bool {
     #[cfg(unix)]
-    {
-        match std::fs::read(format!("/proc/{}/cmdline", pid)) {
-            Ok(cmd) => String::from_utf8_lossy(&cmd)
-                .to_ascii_lowercase().contains("oopbot"),
-            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
-        }
-    }
+    { classify_cmdline(&std::fs::read(format!("/proc/{}/cmdline", pid))) }
     #[cfg(not(unix))]
     { let _ = pid; true }
 }
 
-/// Umur entri: cap waktu tertanam nama `.restore-`/`.old-`
-/// (mtime dir hasil rename bisa jauh lebih tua dari operasinya),
-/// selain itu mtime berkas/dir staging.
+/// Pure stale decision. Self pid: age cap only. Other pid: dead
+/// owner or age cap. No pid: max_age. Age cap is 24h.
+pub(super) fn stale_decision(
+    pid: Option<u32>,
+    self_pid: u32,
+    alive: bool,
+    age: Option<std::time::Duration>,
+    max_age: std::time::Duration,
+) -> bool {
+    let over_cap = age.is_some_and(|a| a >= std::time::Duration::from_secs(24 * 3600));
+    match pid {
+        Some(p) if p == self_pid => over_cap,
+        Some(_) => !alive || over_cap,
+        None => age.is_some_and(|a| a >= max_age),
+    }
+}
+
+/// Entry age: embedded `.restore-`/`.old-` stamp first (a renamed
+/// dir mtime can predate the operation), else mtime.
 pub(super) fn entry_age(name: &str, base: &str, path: &Path) -> Option<std::time::Duration> {
     let embedded = name.strip_prefix(&format!("{}.restore-", base))
         .or_else(|| name.strip_prefix(&format!("{}.old-", base)))
@@ -49,12 +67,13 @@ pub(in crate::interfaces::host::backups) fn held_surface_lines(config_dir: &Path
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     fn root(name: &str) -> PathBuf {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!(
-            "oopbot_staging_owner_{}_{}_{}", name, std::process::id(), nanos));
+            "oopbot_staging_owner_{}_{}_{}", name, std::process::id(), seq));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".oopbot")).unwrap();
         dir
@@ -65,42 +84,92 @@ mod tests {
         std::fs::write(path, body).unwrap();
     }
 
-    fn sweep(config: &Path) {
-        super::super::sweep_receipts(config, std::time::Duration::from_secs(3600));
-    }
-
-    #[cfg(unix)]
     #[test]
     fn pid_reuse_swept_live_oopbot_kept_age_cap_sweeps() {
         let root = root("reuse");
         let config = root.join(".oopbot");
-        // Pid dipakai ulang proses bukan-oopbot: basi seketika.
-        let mut sleeper = std::process::Command::new("sleep")
-            .arg("30").spawn().unwrap();
-        let reused = root.join(format!(".staging-{}-1", sleeper.id()));
+        // Fixed probe map; MAX pids never collide with a real pid.
+        // Probe panics on self/no-pid: it runs for other pids only.
+        let probe = |pid: u32| match pid {
+            u32::MAX => false,
+            p if p == u32::MAX - 1 => true,
+            other => panic!("probe called for pid {other}"),
+        };
+        let reused = root.join(format!(".staging-{}-1", u32::MAX));
         write(&reused.join("x"), "y");
-        // Pemilik oopbot hidup (argv0 bernama oopbot): dipertahankan.
-        let fake = root.join("oopbot");
-        std::os::unix::fs::symlink("/bin/sleep", &fake).unwrap();
-        let mut owner = std::process::Command::new(&fake)
-            .arg("30").spawn().unwrap();
-        let kept = root.join(format!(".staging-{}-2", owner.id()));
+        let kept = root.join(format!(".staging-{}-2", u32::MAX - 1));
         write(&kept.join("x"), "y");
-        sweep(&config);
-        assert!(!reused.exists(), "pid reuse bukan-oopbot tersapu");
-        assert!(kept.exists(), "pemilik oopbot hidup dipertahankan");
-        let _ = sleeper.kill(); let _ = owner.kill();
-        let _ = sleeper.wait(); let _ = owner.wait();
-        // Cap 24 jam: cap waktu tertanam tua menyapu walau pid
-        // sendiri; tanpa kandidat kredensial tidak ditahan.
-        let old_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
-            - 25 * 3600 * 1000;
-        let aged = root.join(format!(
-            ".oopbot.old-{}-{}-3", old_ms, std::process::id()));
+        // Embedded stamp 0 is a real stamp: always past the cap.
+        let aged = root.join(format!(".oopbot.old-0-{}-3", std::process::id()));
         write(&aged.join("system/settings.json"), "{}");
-        sweep(&config);
-        assert!(!aged.exists(), "cap umur menyapu pemilik hidup");
+        let no_pid = root.join(".staging-abc-4");
+        write(&no_pid.join("x"), "y");
+        // Huge max_age: no-pid kept however long the runner stalls;
+        // the exact max_age boundary is pinned in the grid below.
+        super::super::sweep_receipts_with(&config, Duration::MAX, &probe);
+        assert!(!reused.exists(), "reused pid swept");
+        assert!(kept.exists(), "live owner kept");
+        assert!(!aged.exists(), "age cap sweeps live owner");
+        assert!(no_pid.exists(), "fresh no-pid entry kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wrapper_sweeps_dead_pid_and_probe_matches_classify() {
+        let root = root("wrapper");
+        let config = root.join(".oopbot");
+        let dead = root.join(format!(".staging-{}-1", u32::MAX));
+        write(&dead.join("x"), "y");
+        super::super::sweep_receipts(&config, Duration::from_secs(3600));
+        assert!(!dead.exists(), "real wrapper sweeps dead pid");
+        let own = std::fs::read(format!("/proc/{}/cmdline", std::process::id()));
+        assert_eq!(super::owner_alive(std::process::id()),
+            super::classify_cmdline(&own));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stale_decision_grid() {
+        let h = Duration::from_secs(3600);
+        let cap = Duration::from_secs(24 * 3600);
+        let d = super::stale_decision;
+        // Other pid: dead swept, live kept, live past cap swept.
+        assert!(d(Some(7), 9, false, Some(Duration::ZERO), h));
+        assert!(!d(Some(7), 9, true, Some(cap - Duration::from_secs(1)), h));
+        assert!(d(Some(7), 9, true, Some(cap), h));
+        // Self pid: cap only, alive flag ignored.
+        assert!(!d(Some(9), 9, false, Some(cap - Duration::from_secs(1)), h));
+        assert!(d(Some(9), 9, false, Some(cap), h));
+        // No pid: max_age boundary; unknown age kept.
+        assert!(!d(None, 9, false, Some(h - Duration::from_secs(1)), h));
+        assert!(d(None, 9, false, Some(h), h));
+        assert!(!d(None, 9, false, None, h));
+        assert!(!d(Some(7), 9, true, None, h));
+    }
+
+    #[test]
+    fn classify_cmdline_grid() {
+        let c = super::classify_cmdline;
+        assert!(c(&Ok(b"/usr/bin/OOPBoT\0serve\0".to_vec())));
+        assert!(c(&Ok(b"nap\0--oopbot-flag\0".to_vec()))); // stated bound
+        assert!(!c(&Ok(b"/bin/nap\030\0".to_vec())));
+        assert!(!c(&Ok(Vec::new()))); // zombie
+        assert!(!c(&Err(std::io::Error::from(std::io::ErrorKind::NotFound))));
+        assert!(c(&Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))));
+    }
+
+    #[test]
+    fn embedded_stamp_zero_is_age_not_absent() {
+        let root = root("stamp");
+        let aged = root.join(format!(".oopbot.old-0-{}-3", std::process::id()));
+        write(&aged.join("x"), "y");
+        let age = super::entry_age(
+            &format!(".oopbot.old-0-{}-3", std::process::id()), ".oopbot", &aged);
+        assert!(age.is_some_and(|a| a >= Duration::from_secs(24 * 3600)));
+        // Future embedded stamp saturates to zero age, kept.
+        let future = format!(".oopbot.old-{}-{}-4", u64::MAX, std::process::id());
+        assert_eq!(super::entry_age(&future, ".oopbot", &aged), Some(Duration::ZERO));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

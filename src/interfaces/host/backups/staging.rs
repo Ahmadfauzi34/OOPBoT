@@ -8,7 +8,7 @@ use std::path::Path;
 mod hold;
 mod owner;
 use hold::hold_reason;
-use owner::{entry_age, owner_alive};
+use owner::{entry_age, owner_alive, stale_decision};
 pub(super) use owner::held_surface_lines;
 
 pub(super) fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
@@ -57,6 +57,14 @@ pub(in crate::interfaces::host) fn sweep_stale_backup_staging_older_than(
 /// ditulis lagi tiap sapuan; dedup guard.log menahan spam)
 /// dan jumlah yang benar-benar disapu saja.
 fn sweep_receipts(config_dir: &Path, max_age: std::time::Duration) -> Vec<String> {
+    sweep_receipts_with(config_dir, max_age, &owner_alive)
+}
+
+fn sweep_receipts_with(
+    config_dir: &Path,
+    max_age: std::time::Duration,
+    probe: &dyn Fn(u32) -> bool,
+) -> Vec<String> {
     let parent = config_dir.parent().unwrap_or(config_dir);
     let base = config_dir.file_name().and_then(|s| s.to_str()).unwrap_or("agent");
     let mut removed = 0usize;
@@ -94,21 +102,15 @@ fn sweep_receipts(config_dir: &Path, max_age: std::time::Duration) -> Vec<String
             let is_staging = name.starts_with(".staging-")
                 || (name.starts_with('.') && name.contains(".partial-")) || protected;
             if !is_staging { continue; }
-            // Pid pemilik tertanam di nama: pemilik mati/pid
-            // dipakai ulang proses bukan-oopbot disapu seketika
-            // (plaintext tidak menunggu 1 jam). Pemilik hidup
-            // dipertahankan, tapi cap keras 24 jam tetap menyapu
-            // (pid dipakai ulang oopbot lain / non-unix / operasi
-            // ditinggal proses panjang); `.old-`/`.restore-` yang
-            // masih salinan satu-satunya tetap ditahan di bawah.
-            // Nama tak terparse pid jatuh ke ambang umur.
+            // Dead/reused owner swept at once; live owner kept
+            // until the 24h cap. Probe runs for other pids only.
             let age = entry_age(&name, base, &entry.path());
-            let over_cap = age.is_some_and(|a| a >= std::time::Duration::from_secs(24 * 3600));
-            let stale = match staging_owner_pid(&name, base) {
-                Some(pid) if pid == std::process::id() => over_cap,
-                Some(pid) => !owner_alive(pid) || over_cap,
-                None => age.is_some_and(|a| a >= max_age),
+            let pid = staging_owner_pid(&name, base);
+            let alive = match pid {
+                Some(p) if p != std::process::id() => probe(p),
+                _ => false,
             };
+            let stale = stale_decision(pid, std::process::id(), alive, age, max_age);
             if !stale { continue; }
             // Major 1: tahan ber-receipt, tanpa paksa-hapus umur.
             if protected {
