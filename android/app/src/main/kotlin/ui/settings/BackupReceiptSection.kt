@@ -73,7 +73,8 @@ internal data class BackupReceiptRow(
             BackupReceiptStatus.UNKNOWN -> BackupReceiptRowState.UNKNOWN
           },
           prominent = slot.prominent || writeFailed,
-          ackOffered = slot.prominent,
+          // Acked + write-failed stays ackable: ack retries the durable mark and clears it.
+          ackOffered = slot.prominent || (writeFailed && slot.acked),
           nameGone = nameGone,
           writeFailed = writeFailed,
         )
@@ -180,6 +181,7 @@ private fun receiptSubtitle(slot: BackupReceiptSlot, row: BackupReceiptRow): Str
         stringResource(R.string.backups_receipt_running_unknown_time)
       }
       slot.backupName?.let { lines += receiptName(it, row.nameGone) }
+      if (slot.degradedFields.isNotEmpty()) lines += stringResource(R.string.backups_receipt_degraded)
     }
 
     is BackupReceiptSlot.Terminal -> {

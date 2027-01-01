@@ -109,3 +109,29 @@ internal data class RefreshErrorParts(val auth: String?, val engines: String?, v
   val joined: String?
     get() = listOfNotNull(auth, engines, generic).distinct().joinToString("; ").ifEmpty { null }
 }
+
+/** Present-but-invalid text drops named; absent stays clean. */
+internal fun invalidTextField(
+  value: String?,
+  validate: (String?) -> String?,
+  field: BackupReceiptField,
+): Set<BackupReceiptField> = if (value != null && validate(value) == null) setOf(field) else emptySet()
+
+/** ERROR snapshot when cleaning itself threw: nothing uncleaned rides through. */
+internal fun cleaningFailedTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal = receipt.copy(
+  status = BackupReceiptStatus.ERROR,
+  codes = emptyList(),
+  boundState = null,
+  skipCount = null,
+  retainedPaths = emptyList(),
+  backupName = null,
+  engineVersion = null,
+  apkVersion = null,
+  // A negative stamp reads unknown, never a pre-epoch time.
+  finishedAt = receipt.finishedAt.coerceAtLeast(0),
+  degradedFields = emptySet(),
+  migrationCount = null,
+  corruptConfigCount = null,
+  nonJsonConfigCount = null,
+  skippedLinksCount = null,
+)

@@ -48,8 +48,9 @@ class BackupReceiptStoreTest {
     assertEquals("0.5.49", restored.apkVersion)
     assertTrue(restored.prominent)
     val created = store.read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
-    assertEquals(BackupReceiptStatus.OK, created.status)
-    assertFalse(created.prominent)
+    // Batch C: stored OK with codes reads back WARNING prominent, same as clean.
+    assertEquals(BackupReceiptStatus.WARNING, created.status)
+    assertTrue(created.prominent)
   }
 
   @Test
@@ -115,7 +116,8 @@ class BackupReceiptStoreTest {
       ),
     )
     val slot = store.read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
-    assertEquals(emptySet<BackupReceiptField>(), slot.degradedFields)
+    // Batch C: the injected marker drop is named, not silent.
+    assertEquals(setOf(BackupReceiptField.DEGRADED_FIELDS), slot.degradedFields)
   }
 
   @Test
@@ -176,12 +178,12 @@ class BackupReceiptStoreTest {
       """{"v":1,"state":"terminal","seq":1,"status":"WARNING","codes":["bound_unreadable"],"boundState":"UNREADABLE","finishedAt":1,"degradedFields":["BOUND_STATE"]}""",
     )
     assertEquals(setOf(BackupReceiptField.BOUND_STATE), marked.degradedFields)
-    // Injected marker on a readable bound drops.
+    // Injected marker on a readable bound drops named (Batch C).
     val injected = slot(
       """{"v":1,"state":"terminal","seq":1,"status":"OK","codes":[],"boundState":"KNOWN","finishedAt":1,"degradedFields":["BOUND_STATE"]}""",
     )
-    assertEquals(emptySet<BackupReceiptField>(), injected.degradedFields)
-    assertFalse(injected.prominent)
+    assertEquals(setOf(BackupReceiptField.DEGRADED_FIELDS), injected.degradedFields)
+    assertTrue(injected.prominent)
     val malformed = slot(
       """{"v":1,"state":"terminal","seq":1,"status":"OK","codes":[],"finishedAt":1,"degradedFields":"x"}""",
     )

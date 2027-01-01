@@ -191,6 +191,8 @@ internal fun minimalCancelledTerminal(
     skipCount = skipCount?.coerceAtLeast(0),
     engineVersion = validVersion(engineVersion),
     degradedFields = degradedFields +
+      invalidTextField(backupName, ::validBackupName, BackupReceiptField.BACKUP_NAME) +
+      invalidTextField(engineVersion, ::validVersion, BackupReceiptField.ENGINE_VERSION) +
       if (retainedDropped) setOf(BackupReceiptField.RETAINED_PATHS) else emptySet(),
     migrationCount = migrationCount?.coerceAtLeast(0),
     corruptConfigCount = corruptConfigCount?.coerceAtLeast(0),
@@ -263,6 +265,7 @@ internal suspend fun recordFailure(
           .distinct().take(BackupReceiptStore.MAX_RETAINED_PATHS),
         skipCount = outcome?.credentialsSkipped?.coerceAtLeast(0),
         degradedFields = setOf(BackupReceiptField.CODES) +
+          invalidTextField(backupName, ::validBackupName, BackupReceiptField.BACKUP_NAME) +
           wireDegradedFields(outcome?.degradedFields.orEmpty()),
         migrationCount = outcome?.migrationCount?.coerceAtLeast(0),
         corruptConfigCount = outcome?.corruptConfigSkipped?.coerceAtLeast(0),
@@ -278,23 +281,6 @@ internal suspend fun recordFailure(
     nameWriteFailedTotal(recorder, kind, nameWriteFailed)
   }
 }
-
-/** ERROR snapshot when cleaning itself threw: nothing uncleaned rides through. */
-internal fun cleaningFailedTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal = receipt.copy(
-  status = BackupReceiptStatus.ERROR,
-  codes = emptyList(),
-  boundState = null,
-  skipCount = null,
-  retainedPaths = emptyList(),
-  backupName = null,
-  engineVersion = null,
-  apkVersion = null,
-  degradedFields = emptySet(),
-  migrationCount = null,
-  corruptConfigCount = null,
-  nonJsonConfigCount = null,
-  skippedLinksCount = null,
-)
 
 /** Pending terminal for a cancelled restore refresh, extra codes kept. */
 internal fun cancelledRestoreTerminal(

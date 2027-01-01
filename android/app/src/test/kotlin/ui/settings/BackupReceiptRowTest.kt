@@ -59,10 +59,11 @@ class BackupReceiptRowTest {
 
   @Test
   fun terminalProminenceAckAndWriteFailure() {
+    // Batch C: a coded OK slot is prominent with ack offered, same as WARNING.
     val ok = BackupReceiptRow.of(terminal(), writeFailed = false, listedNames = setOf("backup-1.tar.gz"))
     assertEquals(BackupReceiptRowState.OK, ok.state)
-    assertFalse(ok.prominent)
-    assertFalse(ok.ackOffered)
+    assertTrue(ok.prominent)
+    assertTrue(ok.ackOffered)
 
     for (status in listOf(BackupReceiptStatus.WARNING, BackupReceiptStatus.ERROR, BackupReceiptStatus.UNKNOWN)) {
       val row = BackupReceiptRow.of(terminal(status), writeFailed = false, listedNames = null)
@@ -86,11 +87,15 @@ class BackupReceiptRowTest {
     assertFalse(acked.prominent)
     assertFalse(acked.ackOffered)
 
-    // A refused durable write stays prominent and named even on a clean receipt, with no ack to offer.
-    val notSaved = BackupReceiptRow.of(terminal(), writeFailed = true, listedNames = null)
+    // A refused durable write stays prominent and named; acked + write-failed stays ackable.
+    val notSaved = BackupReceiptRow.of(
+      terminal(BackupReceiptStatus.ERROR, acked = true),
+      writeFailed = true,
+      listedNames = null,
+    )
     assertTrue(notSaved.prominent)
     assertTrue(notSaved.writeFailed)
-    assertFalse(notSaved.ackOffered)
+    assertTrue(notSaved.ackOffered)
   }
 
   @Test

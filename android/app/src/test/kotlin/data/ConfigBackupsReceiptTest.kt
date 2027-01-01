@@ -368,8 +368,9 @@ class ConfigBackupsReceiptTest {
       ),
     )
     val snapshot = recorder.receipts.value.create as BackupReceiptSlot.Terminal
-    assertTrue(snapshot.degradedFields.isEmpty())
-    assertTrue(!snapshot.prominent)
+    // Batch C: injected marker drop is named, prominent until ack.
+    assertEquals(setOf(BackupReceiptField.DEGRADED_FIELDS), snapshot.degradedFields)
+    assertTrue(snapshot.prominent)
   }
 
   @Test
@@ -592,7 +593,7 @@ class ConfigBackupsReceiptTest {
       ),
     )
     val snapshot = recorder.receipts.value.create as BackupReceiptSlot.Terminal
-    assertTrue(snapshot.degradedFields.isEmpty())
+    assertEquals(setOf(BackupReceiptField.DEGRADED_FIELDS), snapshot.degradedFields)
   }
 
   @Test
