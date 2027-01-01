@@ -27,7 +27,7 @@ internal fun countField(
   degraded: MutableSet<BackupReceiptField>,
 ): Int? {
   val value = json.opt(name)
-  // KAMBUHAN-kelas permukaan store (audit #226): overflow degrades by name, never wraps to 0.
+  // Overflow degrades by name, never wraps to 0 (audit #226).
   val count = (value as? Number)?.takeIf { it.isIntegral() }?.toLong()
     ?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
   if (count == null && json.has(name) && !json.isNull(name)) {

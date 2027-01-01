@@ -1,5 +1,10 @@
 package app.oopbot.data
 
+import app.oopbot.host.BackupCredentialsBoundState
+import app.oopbot.host.BackupInfo
+import app.oopbot.host.EngineVersionReport
+import app.oopbot.host.EngineVersionState
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -93,6 +98,54 @@ class BackupReceiptBatchCTest {
       setOf(BackupReceiptField.STARTED_AT, BackupReceiptField.BACKUP_NAME),
       running.degradedFields,
     )
+    // C-04 absent startedAt degrades the same; absent name stays clean.
+    val absentStart = BackupReceiptStore(
+      InMemorySharedPreferences(
+        mapOf(BackupReceiptKind.CREATE.key to """{"v":1,"state":"running","seq":2}"""),
+      ),
+    ).read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Running
+    assertEquals(0L, absentStart.startedAt)
+    assertEquals(setOf(BackupReceiptField.STARTED_AT), absentStart.degradedFields)
+  }
+
+  @Test
+  fun buildersNameInvalidNameAndEngine() = runBlocking {
+    // C-12/C-13: every builder seam drops invalid name/engine named, not silent.
+    val foreign = EngineVersionReport(EngineVersionState.MATCH, "foreign", "0.5.49")
+    val named = setOf(BackupReceiptField.BACKUP_NAME, BackupReceiptField.ENGINE_VERSION)
+    val created = BackupInfo(
+      name = "not a backup",
+      size = 42,
+      createdAt = 1_000L,
+      oopbotVersion = null,
+      error = null,
+      credentialsBoundState = BackupCredentialsBoundState.KNOWN,
+    ).receiptTerminal(finishedAt = 2_000L, report = foreign)
+    assertEquals(null, created.backupName)
+    assertEquals(null, created.engineVersion)
+    assertEquals(named, created.degradedFields)
+    val generic = receiptTerminal(BackupReceiptStatus.ERROR, "not a backup", 2_000L, foreign)
+    assertEquals(null, generic.backupName)
+    assertEquals(null, generic.engineVersion)
+    assertEquals(named, generic.degradedFields)
+    val minimal = minimalCancelledTerminal("not a backup", emptyList(), emptyList(), null, "foreign")
+    assertEquals(null, minimal.backupName)
+    assertEquals(null, minimal.engineVersion)
+    assertEquals(named, minimal.degradedFields)
+    // recordFailure both-builds-throw minimal names the invalid name too.
+    val recorder = BackupReceiptRecorder(null) { 1_000L }
+    recorder.markRunning(BackupReceiptKind.RESTORE, null)
+    recordFailure(
+      recorder,
+      BackupReceiptKind.RESTORE,
+      "not a backup",
+      null,
+      pendingTerminal = { null },
+      buildFailure = { _, _, _ -> throw AssertionError("build dead") },
+    )
+    val failed = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(null, failed.backupName)
+    assertTrue(BackupReceiptField.BACKUP_NAME in failed.degradedFields)
   }
 
   @Test
@@ -141,7 +194,7 @@ class BackupReceiptBatchCTest {
   }
 
   @Test
-  fun recorderAckClearsAckedWriteFailedAndRaceStaysUnnamed() {
+  fun recorderAckClearsAckedWriteFailed() {
     // C-16: acked terminal with session writeFailed clears on a written ack.
     val prefs = InMemorySharedPreferences()
     val store = BackupReceiptStore(prefs)
@@ -159,5 +212,58 @@ class BackupReceiptBatchCTest {
     restore = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
     assertTrue(restore.acked)
     assertTrue(recorder.receipts.value.writeFailed.isEmpty())
+  }
+
+  @Test
+  fun recorderAckThrowNamedAndRaceStaysUnnamed() {
+    // C-17 recorder level: a throwing ack write names writeFailed, never propagates.
+    val backing = InMemorySharedPreferences()
+    var editThrows = false
+    val prefs = object : android.content.SharedPreferences by backing {
+      override fun edit(): android.content.SharedPreferences.Editor {
+        if (editThrows) error("boom")
+        return backing.edit()
+      }
+    }
+    val recorder = BackupReceiptRecorder(BackupReceiptStore(prefs)) { 1_000L }
+    recorder.writeTerminal(
+      BackupReceiptKind.RESTORE,
+      receiptTerminal(BackupReceiptStatus.ERROR, "backup-1.tar.gz", 2_000L),
+    )
+    editThrows = true
+    recorder.ack(BackupReceiptKind.RESTORE)
+    var restore = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertFalse(restore.acked)
+    assertTrue(restore.prominent)
+    assertEquals(setOf(BackupReceiptKind.RESTORE), recorder.receipts.value.writeFailed)
+
+    // C-19 recorder level: a newer terminal landing mid-ack stays unacked and unnamed.
+    val raceBacking = InMemorySharedPreferences()
+    var armed = false
+    var raceRecorder: BackupReceiptRecorder? = null
+    val racePrefs = object : android.content.SharedPreferences by raceBacking {
+      override fun getString(key: String?, defValue: String?): String? {
+        if (armed) {
+          armed = false
+          raceRecorder?.writeTerminal(
+            BackupReceiptKind.RESTORE,
+            receiptTerminal(BackupReceiptStatus.ERROR, "backup-2.tar.gz", 3_000L),
+          )
+        }
+        return raceBacking.getString(key, defValue)
+      }
+    }
+    val racer = BackupReceiptRecorder(BackupReceiptStore(racePrefs)) { 1_000L }
+    raceRecorder = racer
+    racer.writeTerminal(
+      BackupReceiptKind.RESTORE,
+      receiptTerminal(BackupReceiptStatus.ERROR, "backup-1.tar.gz", 2_000L),
+    )
+    armed = true
+    racer.ack(BackupReceiptKind.RESTORE)
+    restore = racer.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(2L, restore.seq)
+    assertFalse(restore.acked)
+    assertTrue(racer.receipts.value.writeFailed.isEmpty())
   }
 }
