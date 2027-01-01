@@ -8,6 +8,7 @@ import app.oopbot.host.HostRejected
 import app.oopbot.host.SessionHost
 import app.oopbot.host.SessionInfo
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -190,15 +191,17 @@ internal class SessionRepository(
     null
   }
 
+  // Total: no load throw kills the requests collector; cancellation rethrows.
+  @Suppress("TooGenericExceptionCaught") // Collector must survive any load failure.
   private suspend fun load() {
     try {
       listNow()
-    } catch (error: IOException) {
-      Log.w(TAG, "Refreshing sessions failed", error)
+    } catch (error: CancellationException) {
+      throw error
     } catch (error: HostRejected) {
       Log.w(TAG, "Refreshing sessions refused: ${error.code}")
-    } catch (error: JSONException) {
-      Log.w(TAG, "Refreshing sessions returned malformed data", error)
+    } catch (error: Throwable) {
+      Log.w(TAG, "Refreshing sessions failed", error)
     } finally {
       loadedState.value = true
     }

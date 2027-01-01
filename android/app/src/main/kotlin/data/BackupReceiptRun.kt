@@ -10,38 +10,38 @@ import kotlinx.coroutines.withContext
 
 /**
  * Accounts refresh producers, failures collected in order. Cancellation keeps the collected
- * failures in the thrown [RefreshCancelledException]; the shared error state is set only from
- * failures actually collected, so an empty-collected cancellation leaves it untouched.
+ * failures in the thrown [RefreshCancelledException] and names them in the shared error
+ * state, generic when none were collected, so no stale error survives unnamed (D-R3).
  */
 @Suppress("TooGenericExceptionCaught") // Any producer failure is coded; cancellation rethrows.
 internal suspend fun collectAccountRefreshFailures(
   auth: suspend () -> Unit,
   engines: suspend () -> Unit,
-  setError: (String?) -> Unit,
+  setError: (RefreshErrorParts) -> Unit,
 ): String? {
-  val failures = mutableListOf<String>()
+  var authFailure: String? = null
+  var enginesFailure: String? = null
   try {
     try {
       auth()
     } catch (failure: Throwable) {
       if (failure is CancellationException) throw failure
-      failures += refreshFailureText(failure)
+      authFailure = refreshFailureText(failure)
     }
     try {
       engines()
     } catch (failure: Throwable) {
       if (failure is CancellationException) throw failure
-      failures += refreshFailureText(failure)
+      enginesFailure = refreshFailureText(failure)
     }
   } catch (cancelled: CancellationException) {
-    val error = (failures + "refresh failed").distinct().joinToString("; ")
-    // A throwing callback must not replace the cancellation.
-    if (failures.isNotEmpty()) runCatching { setError(error) }
-    throw RefreshCancelledException(error).apply { initCause(cancelled) }
+    val parts = RefreshErrorParts(authFailure, enginesFailure, "refresh failed")
+    setErrorTotal(setError, parts)
+    throw RefreshCancelledException(parts.joined ?: "refresh failed").apply { initCause(cancelled) }
   }
-  val error = failures.distinct().joinToString("; ").ifEmpty { null }
-  runCatching { setError(error) }
-  return error
+  val parts = RefreshErrorParts(authFailure, enginesFailure, null)
+  setErrorTotal(setError, parts)
+  return parts.joined
 }
 
 /**
