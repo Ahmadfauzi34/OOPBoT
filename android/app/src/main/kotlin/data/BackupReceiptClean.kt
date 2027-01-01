@@ -19,7 +19,10 @@ import org.json.JSONObject
 internal fun cleanBackupReceiptTerminal(receipt: BackupReceiptTerminal): BackupReceiptTerminal = receipt.copy(
   codes = receipt.codes.distinct().take(BackupReceiptStore.MAX_CODES),
   // Bound marker only on a genuinely unreadable, coded bound; injected markers drop.
-  degradedFields = if (receipt.boundState == BackupBoundState.UNREADABLE) {
+  degradedFields = if (
+    receipt.boundState == BackupBoundState.UNREADABLE &&
+    BackupReceiptCode.BOUND_UNREADABLE in receipt.codes
+  ) {
     receipt.degradedFields
   } else {
     receipt.degradedFields - BackupReceiptField.BOUND_STATE

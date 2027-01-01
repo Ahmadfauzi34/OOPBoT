@@ -105,6 +105,20 @@ class BackupReceiptStoreTest {
   }
 
   @Test
+  fun injectedBoundMarkerWithoutCodeDropsOnReadBack() {
+    val store = BackupReceiptStore(
+      InMemorySharedPreferences(
+        mapOf(
+          BackupReceiptKind.CREATE.key to
+            """{"v":1,"state":"terminal","seq":1,"status":"WARNING","codes":[],"boundState":"UNREADABLE","finishedAt":1,"degradedFields":["BOUND_STATE"]}""",
+        ),
+      ),
+    )
+    val slot = store.read(BackupReceiptKind.CREATE) as BackupReceiptSlot.Terminal
+    assertEquals(emptySet<BackupReceiptField>(), slot.degradedFields)
+  }
+
+  @Test
   fun failedCommitIsNamedNotSilent() {
     val failing = object : android.content.SharedPreferences by InMemorySharedPreferences() {
       override fun edit(): android.content.SharedPreferences.Editor {

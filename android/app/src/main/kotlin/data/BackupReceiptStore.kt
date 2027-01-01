@@ -186,13 +186,13 @@ internal class BackupReceiptStore(private val prefs: SharedPreferences) {
     val degraded = mutableSetOf<BackupReceiptField>()
     if (json.opt("state") != STATE_TERMINAL) degraded += BackupReceiptField.STATE
     val status = statusField(json, degraded)
-    degraded += storedDegradedFields(json, degraded)
+    val stored = storedDegradedFields(json, degraded)
     val codes = codesField(json, degraded)
     val boundState = boundField(json, degraded)
-    // Injected bound marker on a readable bound drops, same rule as the recorder.
-    if (boundState != BackupBoundState.UNREADABLE) {
-      degraded -= BackupReceiptField.BOUND_STATE
-    }
+    // Stored marker without the coded bound drops; a parse-added one is genuine degradation.
+    val markerValid =
+      boundState == BackupBoundState.UNREADABLE && BackupReceiptCode.BOUND_UNREADABLE in codes
+    degraded += if (markerValid) stored else stored - BackupReceiptField.BOUND_STATE
     return BackupReceiptSlot.Terminal(
       seq = seqField(json, degraded),
       status = status,

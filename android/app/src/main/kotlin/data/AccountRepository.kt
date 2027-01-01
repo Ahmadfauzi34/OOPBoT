@@ -18,6 +18,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** Cancellation mid-refresh, carrying the failures collected before it. */
+internal class RefreshCancelledException(val collected: String) : CancellationException(collected)
+
 /**
  * Sign-in state, custom providers, and external ACP CLI engines. Every successful change re-reads [status]
  * and reloads idle agents so they pick up the new credentials. Changes throw
@@ -44,24 +47,12 @@ internal class AccountRepository(
   val refreshError: StateFlow<String?> = refreshErrorState.asStateFlow()
 
   // Returns this refresh's failure; a later refreshError read can race. Every producer counts.
-  @Suppress("TooGenericExceptionCaught") // Any producer failure is coded; cancellation rethrows.
   suspend fun refresh(): String? = refreshLock.withLock {
-    val failures = mutableListOf<String>()
-    try {
-      statusState.value = hostClient.authStatus()
-    } catch (failure: Exception) {
-      if (failure is CancellationException) throw failure
-      failures += refreshFailureText(failure)
-    }
-    try {
-      enginesState.value = hostClient.engineList()
-    } catch (failure: Exception) {
-      if (failure is CancellationException) throw failure
-      failures += refreshFailureText(failure)
-    }
-    val error = failures.joinToString("; ").ifEmpty { null }
-    refreshErrorState.value = error
-    error
+    collectAccountRefreshFailures(
+      auth = { statusState.value = hostClient.authStatus() },
+      engines = { enginesState.value = hostClient.engineList() },
+      setError = { refreshErrorState.value = it },
+    )
   }
 
   /** Re-reads `engine_list` only, preserving the previous list on failure. */
