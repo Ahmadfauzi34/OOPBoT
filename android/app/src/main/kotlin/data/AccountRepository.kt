@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Cancellation mid-refresh, carrying the failures collected before it. */
@@ -48,16 +47,16 @@ internal class AccountRepository(
   val refreshError: StateFlow<String?> = refreshErrorState.asStateFlow()
 
   // Returns this refresh's failure; a later refreshError read can race. Every producer counts.
-  suspend fun refresh(): String? = refreshLock.withLock {
+  suspend fun refresh(): String? = withRefreshLock(refreshLock, refreshErrorSlot::genericSet) {
     collectAccountRefreshFailures(
       auth = { statusState.value = hostClient.authStatus() },
       engines = { enginesState.value = hostClient.engineList() },
-      setError = refreshErrorSlot::otherSet,
+      setError = refreshErrorSlot::fullSet,
     )
   }
 
   /** Re-reads `engine_list` only; failure keeps the stale list and names it in [refreshError]. */
-  suspend fun refreshEngines() = refreshLock.withLock {
+  suspend fun refreshEngines() = withRefreshLock(refreshLock, refreshErrorSlot::enginesFailed) {
     refreshEnginesNamed(
       engines = { enginesState.value = hostClient.engineList() },
       onFailure = refreshErrorSlot::enginesFailed,
@@ -151,25 +150,34 @@ internal suspend fun changedAfterRefresh(refresh: suspend () -> String?, reload:
   reload()
 }
 
-/** Refresh error with an owner: engines success clears only an error engines set. */
+/** Refresh error by producer part: engines success clears only the engines part. */
 internal class OwnedRefreshError(private val state: MutableStateFlow<String?>) {
-  private var enginesOwned = false
+  private var parts = RefreshErrorParts(null, null, null)
 
-  fun otherSet(error: String?) {
-    enginesOwned = false
-    state.value = error
+  fun fullSet(newParts: RefreshErrorParts) {
+    parts = newParts
+    publish()
+  }
+
+  fun genericSet(error: String) {
+    parts = RefreshErrorParts(null, null, error)
+    publish()
   }
 
   fun enginesFailed(error: String) {
-    enginesOwned = true
-    state.value = error
+    parts = parts.copy(engines = error)
+    publish()
   }
 
   fun enginesSucceeded() {
-    if (enginesOwned) {
-      enginesOwned = false
-      state.value = null
+    if (parts.engines != null) {
+      parts = parts.copy(engines = null)
+      publish()
     }
+  }
+
+  private fun publish() {
+    state.value = parts.joined
   }
 }
 

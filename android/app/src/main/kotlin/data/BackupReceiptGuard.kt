@@ -1,5 +1,8 @@
 package app.oopbot.data
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+
 /** Pending cancelled terminals, one per kind; a stale one never crosses operations. */
 internal class PendingTerminals {
   private val byKind = mutableMapOf<BackupReceiptKind, BackupReceiptTerminal>()
@@ -78,10 +81,31 @@ internal fun swallowProgressThrow(update: () -> Unit) {
 
 /** Naming the refresh error is total: a throwing setter is retried, never replaces the outcome. */
 @Suppress("TooGenericExceptionCaught") // Naming must not lose the failure it names.
-internal fun setErrorTotal(setError: (String?) -> Unit, error: String?) {
+internal fun <T> setErrorTotal(setError: (T) -> Unit, error: T) {
   try {
     setError(error)
   } catch (_: Throwable) {
     runCatching { setError(error) }
   }
+}
+
+/** Lock-wait cancellation names the generic failure; no stale error survives it (D-R3). */
+internal suspend fun <T> withRefreshLock(lock: Mutex, nameCancelled: (String) -> Unit, block: suspend () -> T): T {
+  try {
+    lock.lock()
+  } catch (cancelled: CancellationException) {
+    setErrorTotal(nameCancelled, "refresh failed")
+    throw RefreshCancelledException("refresh failed").apply { initCause(cancelled) }
+  }
+  try {
+    return block()
+  } finally {
+    lock.unlock()
+  }
+}
+
+/** Refresh error by producer part, so one producer's success clears only its own part. */
+internal data class RefreshErrorParts(val auth: String?, val engines: String?, val generic: String?) {
+  val joined: String?
+    get() = listOfNotNull(auth, engines, generic).distinct().joinToString("; ").ifEmpty { null }
 }

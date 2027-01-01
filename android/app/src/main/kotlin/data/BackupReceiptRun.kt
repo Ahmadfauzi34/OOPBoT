@@ -17,30 +17,31 @@ import kotlinx.coroutines.withContext
 internal suspend fun collectAccountRefreshFailures(
   auth: suspend () -> Unit,
   engines: suspend () -> Unit,
-  setError: (String?) -> Unit,
+  setError: (RefreshErrorParts) -> Unit,
 ): String? {
-  val failures = mutableListOf<String>()
+  var authFailure: String? = null
+  var enginesFailure: String? = null
   try {
     try {
       auth()
     } catch (failure: Throwable) {
       if (failure is CancellationException) throw failure
-      failures += refreshFailureText(failure)
+      authFailure = refreshFailureText(failure)
     }
     try {
       engines()
     } catch (failure: Throwable) {
       if (failure is CancellationException) throw failure
-      failures += refreshFailureText(failure)
+      enginesFailure = refreshFailureText(failure)
     }
   } catch (cancelled: CancellationException) {
-    val error = (failures + "refresh failed").distinct().joinToString("; ")
-    setErrorTotal(setError, error)
-    throw RefreshCancelledException(error).apply { initCause(cancelled) }
+    val parts = RefreshErrorParts(authFailure, enginesFailure, "refresh failed")
+    setErrorTotal(setError, parts)
+    throw RefreshCancelledException(parts.joined ?: "refresh failed").apply { initCause(cancelled) }
   }
-  val error = failures.distinct().joinToString("; ").ifEmpty { null }
-  setErrorTotal(setError, error)
-  return error
+  val parts = RefreshErrorParts(authFailure, enginesFailure, null)
+  setErrorTotal(setError, parts)
+  return parts.joined
 }
 
 /**

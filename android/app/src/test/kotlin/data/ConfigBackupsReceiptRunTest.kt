@@ -38,7 +38,7 @@ class ConfigBackupsReceiptRunTest {
       collectAccountRefreshFailures(
         auth = { throw IllegalStateException("auth dead") },
         engines = { throw CancellationException("cancelled") },
-        setError = { setErrors += it },
+        setError = { setErrors += it.joined },
       )
       null
     } catch (cancelled: RefreshCancelledException) {
@@ -52,7 +52,7 @@ class ConfigBackupsReceiptRunTest {
       collectAccountRefreshFailures(
         auth = {},
         engines = { throw CancellationException("cancelled") },
-        setError = { setErrors += it },
+        setError = { setErrors += it.joined },
       )
       null
     } catch (cancelled: RefreshCancelledException) {
