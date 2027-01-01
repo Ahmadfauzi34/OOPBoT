@@ -5,6 +5,7 @@ import app.oopbot.host.BackupCredentialsBoundState
 import app.oopbot.host.BackupInfo
 import app.oopbot.host.EngineVersionReport
 import app.oopbot.host.EngineVersionState
+import app.oopbot.host.HostRejected
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -238,6 +239,20 @@ class ConfigBackupsReceiptRunTest {
       onCancelled = {},
     )
     assertEquals("accounts error", accountsError)
+    // Audit #241 L1: the engines twin catch codes an Error and joins the auth failure.
+    val enginesError = collectAccountRefreshFailures(
+      auth = { throw IllegalStateException("auth dead") },
+      engines = { throw AssertionError("engines error") },
+      setError = {},
+    )
+    assertEquals("auth dead; engines error", enginesError)
+    // Throwing setError on the non-cancellation path still returns the collected failure.
+    val setErrorDead = collectAccountRefreshFailures(
+      auth = { throw IllegalStateException("auth dead") },
+      engines = {},
+      setError = { throw AssertionError("state dead") },
+    )
+    assertEquals("auth dead", setErrorDead)
     // Throwing setError/onCancelled must not replace the cancellation.
     var cancelled: String? = null
     try {
@@ -276,6 +291,65 @@ class ConfigBackupsReceiptRunTest {
     assertEquals(BackupOutcome.Failed("work dead"), outcome)
     val slot = recorder.receipts.value.restore as BackupReceiptSlot.Terminal
     assertEquals(BackupReceiptStatus.ERROR, slot.status)
+    // Pending-lookup throw lands clean: writeFailed is not named (audit #241 wording).
+    assertTrue(recorder.receipts.value.writeFailed.isEmpty())
+  }
+
+  @Test
+  fun recordingThrowCellsLandOrNameWriteFailed() = runBlocking {
+    // Audit #241 L1: cleaning, failure-build, writeTerminal, and cancelled-fallback cells.
+    val cleanDead = BackupReceiptRecorder(null, clean = { throw AssertionError("clean dead") }) { 1_000L }
+    cleanDead.markRunning(BackupReceiptKind.CREATE, null)
+    cleanDead.writeTerminal(BackupReceiptKind.CREATE, info().receiptTerminal(2_000L, match))
+    val cleaned = cleanDead.receipts.value.create as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.ERROR, cleaned.status)
+    assertTrue(cleaned.codes.isEmpty())
+    assertEquals(setOf(BackupReceiptKind.CREATE), cleanDead.receipts.value.writeFailed)
+
+    val buildDead = BackupReceiptRecorder(null) { 1_000L }
+    buildDead.markRunning(BackupReceiptKind.RESTORE, "backup-1.tar.gz")
+    recordFailure(
+      buildDead,
+      BackupReceiptKind.RESTORE,
+      "backup-1.tar.gz",
+      HostRejected("restore_failed", "dead"),
+      pendingTerminal = { null },
+      buildFailure = { name, at, rejected ->
+        if (rejected != null) throw AssertionError("build dead")
+        failureTerminal(name, at, null)
+      },
+    )
+    val built = buildDead.receipts.value.restore as BackupReceiptSlot.Terminal
+    assertEquals(BackupReceiptStatus.ERROR, built.status)
+    assertTrue(buildDead.receipts.value.writeFailed.isEmpty())
+
+    val writeDead = BackupReceiptRecorder(null) { 1_000L }
+    writeDead.markRunning(BackupReceiptKind.CREATE, null)
+    recordFailure(
+      writeDead,
+      BackupReceiptKind.CREATE,
+      null,
+      null,
+      pendingTerminal = { null },
+      writeTerminal = { throw AssertionError("write dead") },
+    )
+    assertTrue(writeDead.receipts.value.create is BackupReceiptSlot.Running)
+    assertEquals(setOf(BackupReceiptKind.CREATE), writeDead.receipts.value.writeFailed)
+
+    val fallback = receiptTerminal(
+      BackupReceiptStatus.WARNING,
+      "backup-1.tar.gz",
+      2_000L,
+      match,
+      extraCodes = listOf(BackupReceiptCode.REFRESH_FAILED),
+    )
+    val kept = pendingCancelledTerminal(
+      fallback = { fallback },
+      full = { throw AssertionError("full build dead") },
+    )
+    assertEquals(fallback, kept)
+    val full = receiptTerminal(BackupReceiptStatus.OK, "backup-1.tar.gz", 3_000L, match)
+    assertEquals(full, pendingCancelledTerminal(fallback = { fallback }, full = { full }))
   }
 
   /** SharedPreferences whose commit refuses or throws on demand. */

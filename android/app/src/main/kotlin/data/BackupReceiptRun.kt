@@ -112,22 +112,43 @@ internal suspend fun runBackupReceiptOperation(
   throw failure
 }
 
+/**
+ * Pending terminal for a cancelled restore: the coded [fallback] is built first, so the full
+ * terminal build throwing keeps it instead of losing the code.
+ */
+@Suppress("TooGenericExceptionCaught") // A throwing full build keeps the coded fallback.
+internal fun pendingCancelledTerminal(
+  fallback: () -> BackupReceiptTerminal,
+  full: () -> BackupReceiptTerminal,
+): BackupReceiptTerminal {
+  val coded = fallback()
+  return try {
+    full()
+  } catch (_: Throwable) {
+    coded
+  }
+}
+
 @Suppress("TooGenericExceptionCaught") // Recording itself must still land a terminal.
-private suspend fun recordFailure(
+internal suspend fun recordFailure(
   recorder: BackupReceiptRecorder,
   kind: BackupReceiptKind,
   backupName: String?,
   rejected: HostRejected?,
   pendingTerminal: () -> BackupReceiptTerminal?,
+  buildFailure: (String?, Long, HostRejected?) -> BackupReceiptTerminal = ::failureTerminal,
+  writeTerminal: suspend (BackupReceiptTerminal) -> Unit = { terminal ->
+    // Terminal must land even when the caller was cancelled.
+    withContext(NonCancellable + Dispatchers.IO) { recorder.writeTerminal(kind, terminal) }
+  },
 ) {
   val terminal = try {
-    pendingTerminal() ?: failureTerminal(backupName, System.currentTimeMillis(), rejected)
+    pendingTerminal() ?: buildFailure(backupName, System.currentTimeMillis(), rejected)
   } catch (_: Throwable) {
-    failureTerminal(backupName, System.currentTimeMillis(), null)
+    buildFailure(backupName, System.currentTimeMillis(), null)
   }
-  // Terminal must land even when the caller was cancelled.
   try {
-    withContext(NonCancellable + Dispatchers.IO) { recorder.writeTerminal(kind, terminal) }
+    writeTerminal(terminal)
   } catch (_: Throwable) {
     runCatching { recorder.nameWriteFailed(kind) }
   }
