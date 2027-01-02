@@ -91,4 +91,7 @@ fn strip_only_array_and_presence_cells() {
     assert!(super::auth_entry_has_credential(
         &json!({ "apiKey": "real-key" })
     ));
+    assert!(!super::auth_entry_has_credential(
+        &json!({ "auth": { "tokenFile": "/path/value" } })
+    ));
 }
