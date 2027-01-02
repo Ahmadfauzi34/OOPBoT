@@ -160,7 +160,33 @@ pub(crate) fn write_settings_json(config_dir: &Path, settings: &Value) -> std::i
 // Only HOME read in the store tree. Empty HOME stays
 // Some(""): relative path behavior is pinned as-is.
 pub(crate) fn user_home() -> Option<PathBuf> {
-    std::env::var("HOME").ok().map(PathBuf::from)
+    home_from_var(std::env::var("HOME"))
+}
+
+// Pure mapping: unset/non-UTF8 -> None, empty stays.
+fn home_from_var(var: Result<String, std::env::VarError>) -> Option<PathBuf> {
+    var.ok().map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::home_from_var;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    #[test]
+    fn home_from_var_cells() {
+        assert_eq!(home_from_var(Ok("/home/u".into())), Some(PathBuf::from("/home/u")));
+        assert_eq!(home_from_var(Ok(String::new())), Some(PathBuf::new()));
+        assert_eq!(
+            home_from_var(Err(std::env::VarError::NotPresent)),
+            None
+        );
+        assert_eq!(
+            home_from_var(Err(std::env::VarError::NotUnicode(OsString::from("x")))),
+            None
+        );
+    }
 }
 
 pub(crate) fn read_user_env_map() -> HashMap<String, String> {
