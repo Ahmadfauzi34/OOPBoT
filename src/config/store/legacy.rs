@@ -1,8 +1,4 @@
-//! Migrasi + cleanup kredensial legacy (Fase B langkah 3 C3):
-//! kunci models lama dimigrasi ke auth.json lalu salinannya
-//! dibuang tunak. Pindahan apa adanya dari store.rs tanpa
-//! perubahan perilaku; kernel bersama (extract_auth_credentials,
-//! karantina, sidik) tetap di store, policy di credential_fields.
+//! Legacy credential migration and cleanup.
 
 use super::{
     extract_auth_credentials, is_credential_field, key_fingerprint, quarantine_corrupt_config,
@@ -100,7 +96,7 @@ pub(super) fn legacy_provider_key(entry: &Value) -> Option<(String, &'static str
                                 layer.push((candidate_rank(&normalized), text));
                             }
                         }
-                        if depth < 16 && (v.is_object() || v.is_array()) {
+                        if v.is_object() || v.is_array() {
                             next.push((v, depth + 1, is_credential_field(k)));
                         }
                     }
@@ -112,7 +108,7 @@ pub(super) fn legacy_provider_key(entry: &Value) -> Option<(String, &'static str
                                 layer.push((5, text));
                             }
                         }
-                        if depth < 16 && (item.is_object() || item.is_array()) {
+                        if item.is_object() || item.is_array() {
                             next.push((item, depth + 1, parent_credential));
                         }
                     }
@@ -311,3 +307,6 @@ pub(crate) fn cleanup_legacy_credential_copies(config_dir: &Path) -> std::io::Re
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
