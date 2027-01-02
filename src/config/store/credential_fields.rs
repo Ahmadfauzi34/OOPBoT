@@ -1,19 +1,11 @@
-//! Policy field kredensial + sanitasi URL: pola nama
-//! ternormalisasi, strip rekursif, buang userinfo/query sensitif.
+//! Credential field policy and URL sanitizing.
 
 use serde_json::Value;
 
-/// Nama field kredensial dinilai dari pola nama ternormalisasi
-/// (huruf kecil, `_`/`-`/`.` dibuang), bukan daftar persis saja:
-/// sufiks `apikey` menangkap `tavilyApiKey`/`api_key`/`ApiKey`,
-/// sufiks token/secret/password/credential menangkap varian
-/// `bearerToken`/`clientSecret`/`credentials`. Batas jujurnya:
-/// rahasia di field bernama netral (mis. `note`) tidak dinilai —
-/// karena itu backup juga mengecualikan berkas kredensial dan
-/// `conflicts/` di kedalaman berapa pun, bukan hanya strip ini.
+/// Normalized-name credential patterns. Bound: a secret
+/// under a neutral name is not recognized.
 pub(super) fn is_credential_field(name: &str) -> bool {
-    // Nama ter-encode berlapis dinilai bentuk akhirnya:
-    // `%2561piKey` adalah apiKey, bukan nama netral.
+    // Layered encoding judged by final form.
     let decoded = percent_decode_repeated(name);
     let n: String = decoded
         .chars()
@@ -165,6 +157,20 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("otp")
         || n.ends_with("jwt")
         || n.ends_with("oauth2")
+        // Formal #79 candidates: file/JSON, key formats,
+        // assertions. Public der/crt/cer, hdKey, xpub safe.
+        || [
+            "tokenfile", "tokenfiles", "secretfile", "secretfiles",
+            "passwordfile", "passwordfiles", "serviceaccountkey",
+            "serviceaccountkeys", "serviceaccountjson",
+            "credentialsjson", "keyjson", "authjson", "truststore",
+            "truststores", "jks", "pkcs12", "p12", "keytab",
+            "keytabs", "passkey", "passkeys", "xprv", "githubpat",
+            "clientassertion", "samlassertion", "kerberosticket",
+            "sessionticket",
+        ]
+        .iter()
+        .any(|suffix| n.ends_with(suffix))
 }
 
 /// URL config bisa membawa kredensial tertanam
