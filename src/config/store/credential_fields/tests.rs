@@ -269,6 +269,11 @@ fn credential_field_formal79_grid() {
         "passkey", "passkeys", "xprv", "githubPat",
         "clientAssertion", "samlAssertion",
         "kerberosTicket", "sessionTicket", "tokenFiles",
+        "credentialsJsons", "keyJsons", "authJsons",
+        "serviceAccountJsons", "githubPats",
+        "clientAssertions", "samlAssertions",
+        "kerberosTickets", "sessionTickets", "xprvs",
+        "pkcs12s",
     ] {
         assert!(is_credential_field(name), "{name}");
     }

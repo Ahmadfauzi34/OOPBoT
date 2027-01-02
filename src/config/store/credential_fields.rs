@@ -37,9 +37,7 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("credential")
         || n.ends_with("credentials")
         || n.ends_with("privatekey")
-        // Bentuk jamak + nama lazim lain: apiKeys/tokens/secrets,
-        // passwd/pwd (termasuk userPwd), cookie/cookies/session
-        // (termasuk sessionCookie, sessionId/session_id).
+        // Plurals and common names.
         || n.ends_with("apikeys")
         || n.ends_with("tokens")
         || n.ends_with("secrets")
@@ -51,10 +49,7 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("cookie")
         || n.ends_with("cookies")
         || n.ends_with("sessionid")
-        // Sufiks eksplisit daftar formal #60 (bukan generik
-        // `*key`: monkey/keyboard tetap aman): secretKey,
-        // accessKeyId/aws_secret_access_key, encryptionKey,
-        // signingKey, sessionKey, passphrase.
+        // Explicit suffixes, never generic *key.
         || n.ends_with("secretkey")
         || n.ends_with("accesskey")
         || n.ends_with("accesskeyid")
@@ -162,12 +157,16 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || [
             "tokenfile", "tokenfiles", "secretfile", "secretfiles",
             "passwordfile", "passwordfiles", "serviceaccountkey",
-            "serviceaccountkeys", "serviceaccountjson",
-            "credentialsjson", "keyjson", "authjson", "truststore",
-            "truststores", "jks", "pkcs12", "p12", "keytab",
-            "keytabs", "passkey", "passkeys", "xprv", "githubpat",
-            "clientassertion", "samlassertion", "kerberosticket",
-            "sessionticket",
+            "serviceaccountkeys", "serviceaccountjson", "serviceaccountjsons",
+            "credentialsjson", "credentialsjsons", "keyjson",
+            "keyjsons", "authjson", "authjsons", "truststore",
+            "truststores", "jks", "pkcs12", "pkcs12s", "p12",
+            "keytab",
+            "keytabs", "passkey", "passkeys", "xprv", "xprvs",
+            "githubpat", "githubpats",
+            "clientassertion", "clientassertions",
+            "samlassertion", "samlassertions", "kerberosticket",
+            "kerberostickets", "sessionticket", "sessiontickets",
         ]
         .iter()
         .any(|suffix| n.ends_with(suffix))
