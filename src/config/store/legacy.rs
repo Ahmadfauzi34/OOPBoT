@@ -26,15 +26,9 @@ pub(super) fn legacy_provider_key(entry: &Value) -> Option<(String, &'static str
     if let Some(found) = extract_auth_credentials(&wrapper, "p") {
         return Some(found);
     }
-    // Bentuk strip-saja (formal #60, diperluas re-audit delta5):
-    // migrasi menilai pola yang sama dengan strip — sufiks
-    // eksplisit (`mySecretKey`/`myPassphrase`/`accessKey`), wadah
-    // array (`credentials:[{apiKey}]`, `credentials:["k"]`) dan
-    // bersarang dalam (`credentials.deep.apiKey`) — bukan daftar
-    // nama persis yang lebih sempit, supaya kunci tidak hilang
-    // senyap saat strip. BFS terbatas kedalaman: kandidat
-    // terdangkal menang, nama apiKey/access/bearer didahulukan
-    // dalam satu lapis; sidik scan tidak pernah jadi kunci.
+    // Strip-only shapes: harvest uses the same patterns
+    // as strip, unbounded BFS, shallowest candidate wins,
+    // scan fingerprint never becomes a key.
     fn candidate_rank(normalized: &str) -> u8 {
         if normalized.ends_with("apikey") {
             0

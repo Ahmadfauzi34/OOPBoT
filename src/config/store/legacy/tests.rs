@@ -41,3 +41,16 @@ fn bfs_deep_only_candidate_harvested() {
         Some("fp-key".to_string())
     );
 }
+
+#[test]
+fn bfs_deep_array_candidate_harvested() {
+    let mut value = json!({ "apiKey": "array-key" });
+    for _ in 0..20 {
+        value = json!([value]);
+    }
+    let entry = json!({ "credentials": value });
+    assert_eq!(
+        legacy_provider_key(&entry).map(|(k, _)| k),
+        Some("array-key".to_string())
+    );
+}
