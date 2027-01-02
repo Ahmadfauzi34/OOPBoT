@@ -55,6 +55,46 @@ class BijectionTest(unittest.TestCase):
                         "\n## [RULE-999|repo|always|info] Orphan\n\nText.\n")
         self.assertTrue(any("RULE-999" in p for p in gate.check(tmp)))
 
+    def test_orphan_docs_file_fails(self):
+        tmp = self.copy_tree()
+        (tmp / "docs/extra.md").write_text("# Extra\n\nNo rules.\n")
+        self.assertTrue(any("orphan" in p for p in gate.check(tmp)))
+
+    def test_foreign_frontmatter_field_fails(self):
+        tmp = self.copy_tree()
+        path = tmp / "docs/repository.md"
+        path.write_text(path.read_text().replace(
+            "status: active", "status: active\ngate: always"))
+        self.assertTrue(any("frontmatter keys" in p for p in gate.check(tmp)))
+
+    def test_frontmatter_substring_trick_fails(self):
+        tmp = self.copy_tree()
+        path = tmp / "docs/repository.md"
+        path.write_text(path.read_text().replace(
+            "scope: repo", "scope: repox"))
+        self.assertTrue(any("scope" in p for p in gate.check(tmp)))
+
+    def test_core_one_word_mutation_fails(self):
+        tmp = self.copy_tree()
+        path = tmp / "AGENTS.md"
+        path.write_text(path.read_text().replace(
+            "not a stable product", "not a stable platform"))
+        self.assertTrue(any("core text" in p for p in gate.check(tmp)))
+
+    def test_docs_core_one_word_mutation_fails(self):
+        tmp = self.copy_tree()
+        path = tmp / "docs/repository.md"
+        path.write_text(path.read_text().replace(
+            "not a stable product", "not a stable platform"))
+        self.assertTrue(any("core text" in p for p in gate.check(tmp)))
+
+    def test_core_marker_missing_fails(self):
+        tmp = self.copy_tree()
+        path = tmp / "AGENTS.md"
+        path.write_text(path.read_text().replace(
+            " <!-- core: RULE-002 RULE-004 RULE-005 RULE-007 -->", ""))
+        self.assertTrue(any("marker" in p for p in gate.check(tmp)))
+
     def test_cap_fails(self):
         tmp = self.copy_tree()
         path = tmp / "AGENTS.md"

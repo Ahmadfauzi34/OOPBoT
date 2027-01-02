@@ -1,8 +1,6 @@
 ---
 topic: android
 scope: android
-gate: always
-severity: must
 actor: [contributor, agent, maintainer, release]
 source: AGENTS.md before PR1 (commit/PR history)
 status: active

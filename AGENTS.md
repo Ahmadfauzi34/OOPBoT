@@ -4,7 +4,7 @@ Full contracts live in `docs/<topic>.md`; this file routes and
 keeps only the catastrophic core. Nested `AGENTS.md` files keep
 their scope-critical rules in full.
 
-## Catastrophic core (capped: 40 lines for this file)
+## Catastrophic core (capped: 40 lines) <!-- core: RULE-002 RULE-004 RULE-005 RULE-007 -->
 
 **Experimental status:** OOPBoT is a very small project — an experimental system design heading toward a persistent-agent goal, not a stable product. Sudden and breaking changes can happen at any time, and formats/layouts (including the `~/.oopbot/` home) are not yet stable; do not assume cross-version compatibility. Migrations must still be safe and honest about their downgrade path, but stability promises are not part of the contract yet.
 
