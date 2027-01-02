@@ -258,3 +258,31 @@ fn credential_field_pattern_formal78_grid() {
     strip_credential_fields(&mut v);
     assert_eq!(v, serde_json::json!({"nonce": "n1", "note": "z"}));
 }
+
+#[test]
+fn credential_field_formal79_grid() {
+    for name in [
+        "tokenFile", "secretFile", "passwordFile",
+        "serviceAccountKey", "serviceAccountJson",
+        "credentialsJson", "keyJson", "authJson",
+        "truststore", "jks", "pkcs12", "p12", "keytab",
+        "passkey", "passkeys", "xprv", "githubPat",
+        "clientAssertion", "samlAssertion",
+        "kerberosTicket", "sessionTicket", "tokenFiles",
+        "credentialsJsons", "keyJsons", "authJsons",
+        "serviceAccountJsons", "githubPats",
+        "clientAssertions", "samlAssertions",
+        "kerberosTickets", "sessionTickets", "xprvs",
+        "pkcs12s", "tlsP12", "clientP12", "userPasskey",
+    ] {
+        assert!(is_credential_field(name), "{name}");
+    }
+    for name in [
+        "der", "crt", "cer", "hdKey", "xpub",
+        "signingKeyId", "passwordPolicy", "tokenExpiry",
+        "vaultPath", "secretPath", "monkey", "statusCode",
+        "step12", "group12", "monkeyJson", "bypassKey",
+    ] {
+        assert!(!is_credential_field(name), "{name}");
+    }
+}

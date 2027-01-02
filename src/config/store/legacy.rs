@@ -1,8 +1,8 @@
 //! Legacy credential migration and cleanup.
 
 use super::{
-    extract_auth_credentials, is_credential_field, key_fingerprint, quarantine_corrupt_config,
-    strip_credential_fields,
+    extract_auth_credentials, is_credential_field, is_strip_only_credential_field,
+    key_fingerprint, quarantine_corrupt_config, strip_credential_fields,
 };
 use crate::common::fs::{quarantine_corrupt_json, read_json_file, write_json_atomic};
 use crate::common::system_dir::{machine_read_path, machine_write_path};
@@ -85,13 +85,20 @@ pub(super) fn legacy_provider_key(entry: &Value) -> Option<(String, &'static str
                         if normalized == "scannedkeyfingerprint" {
                             continue;
                         }
-                        if is_credential_field(k) {
+                        if is_credential_field(k)
+                            && !is_strip_only_credential_field(k)
+                        {
                             if let Some(text) = v.as_str().and_then(usable) {
                                 layer.push((candidate_rank(&normalized), text));
                             }
                         }
                         if v.is_object() || v.is_array() {
-                            next.push((v, depth + 1, is_credential_field(k)));
+                            next.push((
+                                v,
+                                depth + 1,
+                                is_credential_field(k)
+                                    && !is_strip_only_credential_field(k),
+                            ));
                         }
                     }
                 }
@@ -135,7 +142,10 @@ fn credential_value_present(value: &Value) -> bool {
         Value::String(s) => !s.trim().is_empty() && s.trim() != "no-api-key",
         Value::Array(items) => items.iter().any(credential_value_present),
         Value::Object(obj) => obj.iter().any(|(k, v)| {
-            k != "scannedKeyFingerprint" && is_credential_field(k) && credential_value_present(v)
+            k != "scannedKeyFingerprint"
+                && is_credential_field(k)
+                && !is_strip_only_credential_field(k)
+                && credential_value_present(v)
         }),
         _ => false,
     }
@@ -148,7 +158,10 @@ fn auth_entry_has_credential(entry: &Value) -> bool {
     match entry {
         Value::String(_) => credential_value_present(entry),
         Value::Object(obj) => obj.iter().any(|(k, v)| {
-            k != "scannedKeyFingerprint" && is_credential_field(k) && credential_value_present(v)
+            k != "scannedKeyFingerprint"
+                && is_credential_field(k)
+                && !is_strip_only_credential_field(k)
+                && credential_value_present(v)
         }),
         _ => false,
     }

@@ -22,7 +22,10 @@ mod credential_fields;
 mod env_mirror;
 mod legacy;
 
-use credential_fields::{is_credential_field as canonical_credential_field, sanitize_url_string};
+use credential_fields::{
+    is_credential_field as canonical_credential_field, is_strip_only_credential_field,
+    sanitize_url_string,
+};
 pub(crate) use credential_fields::strip_credential_fields;
 
 /// Kanonik klasifikasi field kredensial untuk pemanggil di

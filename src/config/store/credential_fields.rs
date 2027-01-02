@@ -1,25 +1,27 @@
-//! Policy field kredensial + sanitasi URL: pola nama
-//! ternormalisasi, strip rekursif, buang userinfo/query sensitif.
+//! Credential field policy and URL sanitizing.
 
 use serde_json::Value;
 
-/// Nama field kredensial dinilai dari pola nama ternormalisasi
-/// (huruf kecil, `_`/`-`/`.` dibuang), bukan daftar persis saja:
-/// sufiks `apikey` menangkap `tavilyApiKey`/`api_key`/`ApiKey`,
-/// sufiks token/secret/password/credential menangkap varian
-/// `bearerToken`/`clientSecret`/`credentials`. Batas jujurnya:
-/// rahasia di field bernama netral (mis. `note`) tidak dinilai —
-/// karena itu backup juga mengecualikan berkas kredensial dan
-/// `conflicts/` di kedalaman berapa pun, bukan hanya strip ini.
-pub(super) fn is_credential_field(name: &str) -> bool {
-    // Nama ter-encode berlapis dinilai bentuk akhirnya:
-    // `%2561piKey` adalah apiKey, bukan nama netral.
-    let decoded = percent_decode_repeated(name);
-    let n: String = decoded
+mod patterns;
+
+/// Normalized-name credential patterns. Bound: a secret
+/// under a neutral name is not recognized.
+fn normalized(name: &str) -> String {
+    // Layered encoding judged by final form.
+    percent_decode_repeated(name)
         .chars()
         .filter(|c| *c != '_' && *c != '-' && *c != '.')
         .flat_map(|c| c.to_lowercase())
-        .collect();
+        .collect()
+}
+
+/// Strip-only pointer: never harvested as a legacy key.
+pub(super) fn is_strip_only_credential_field(name: &str) -> bool {
+    patterns::is_strip_only_field(&normalized(name))
+}
+
+pub(super) fn is_credential_field(name: &str) -> bool {
+    let n = normalized(name);
     matches!(
         n.as_str(),
         "apikey"
@@ -45,9 +47,7 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("credential")
         || n.ends_with("credentials")
         || n.ends_with("privatekey")
-        // Bentuk jamak + nama lazim lain: apiKeys/tokens/secrets,
-        // passwd/pwd (termasuk userPwd), cookie/cookies/session
-        // (termasuk sessionCookie, sessionId/session_id).
+        // Plurals and common names.
         || n.ends_with("apikeys")
         || n.ends_with("tokens")
         || n.ends_with("secrets")
@@ -59,10 +59,7 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("cookie")
         || n.ends_with("cookies")
         || n.ends_with("sessionid")
-        // Sufiks eksplisit daftar formal #60 (bukan generik
-        // `*key`: monkey/keyboard tetap aman): secretKey,
-        // accessKeyId/aws_secret_access_key, encryptionKey,
-        // signingKey, sessionKey, passphrase.
+        // Explicit suffixes, never generic *key.
         || n.ends_with("secretkey")
         || n.ends_with("accesskey")
         || n.ends_with("accesskeyid")
@@ -165,6 +162,7 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("otp")
         || n.ends_with("jwt")
         || n.ends_with("oauth2")
+        || patterns::is_formal79_field(&n)
 }
 
 /// URL config bisa membawa kredensial tertanam

@@ -54,3 +54,44 @@ fn bfs_deep_array_candidate_harvested() {
         Some("array-key".to_string())
     );
 }
+
+#[test]
+fn strip_only_pointers_not_harvested() {
+    for name in ["tokenFile", "truststore", "serviceAccountJson"] {
+        let entry = json!({ name: "/path/value", "apiKey": "real-key" });
+        assert_eq!(
+            legacy_provider_key(&entry).map(|(k, _)| k),
+            Some("real-key".to_string()),
+            "{name}"
+        );
+        let only = json!({ name: "/path/value" });
+        assert_eq!(legacy_provider_key(&only), None, "{name}");
+    }
+    let entry = json!({ "clientAssertion": "assert-key" });
+    assert_eq!(
+        legacy_provider_key(&entry).map(|(k, _)| k),
+        Some("assert-key".to_string())
+    );
+}
+
+#[test]
+fn strip_only_array_and_presence_cells() {
+    let only = json!({ "tokenFiles": ["/path/value"] });
+    assert_eq!(legacy_provider_key(&only), None);
+    let entry = json!({
+        "tokenFiles": ["/path/value"], "apiKey": "real-key"
+    });
+    assert_eq!(
+        legacy_provider_key(&entry).map(|(k, _)| k),
+        Some("real-key".to_string())
+    );
+    assert!(!super::auth_entry_has_credential(
+        &json!({ "tokenFile": "/path/value" })
+    ));
+    assert!(super::auth_entry_has_credential(
+        &json!({ "apiKey": "real-key" })
+    ));
+    assert!(!super::auth_entry_has_credential(
+        &json!({ "auth": { "tokenFile": "/path/value" } })
+    ));
+}
