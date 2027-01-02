@@ -1,8 +1,8 @@
 //! Legacy credential migration and cleanup.
 
 use super::{
-    extract_auth_credentials, is_credential_field, key_fingerprint, quarantine_corrupt_config,
-    strip_credential_fields,
+    extract_auth_credentials, is_credential_field, is_strip_only_credential_field,
+    key_fingerprint, quarantine_corrupt_config, strip_credential_fields,
 };
 use crate::common::fs::{quarantine_corrupt_json, read_json_file, write_json_atomic};
 use crate::common::system_dir::{machine_read_path, machine_write_path};
@@ -85,7 +85,9 @@ pub(super) fn legacy_provider_key(entry: &Value) -> Option<(String, &'static str
                         if normalized == "scannedkeyfingerprint" {
                             continue;
                         }
-                        if is_credential_field(k) {
+                        if is_credential_field(k)
+                            && !is_strip_only_credential_field(k)
+                        {
                             if let Some(text) = v.as_str().and_then(usable) {
                                 layer.push((candidate_rank(&normalized), text));
                             }

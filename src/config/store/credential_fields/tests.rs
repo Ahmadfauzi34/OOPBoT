@@ -273,7 +273,7 @@ fn credential_field_formal79_grid() {
         "serviceAccountJsons", "githubPats",
         "clientAssertions", "samlAssertions",
         "kerberosTickets", "sessionTickets", "xprvs",
-        "pkcs12s",
+        "pkcs12s", "tlsP12", "clientP12", "userPasskey",
     ] {
         assert!(is_credential_field(name), "{name}");
     }
@@ -281,6 +281,7 @@ fn credential_field_formal79_grid() {
         "der", "crt", "cer", "hdKey", "xpub",
         "signingKeyId", "passwordPolicy", "tokenExpiry",
         "vaultPath", "secretPath", "monkey", "statusCode",
+        "step12", "group12", "monkeyJson", "bypassKey",
     ] {
         assert!(!is_credential_field(name), "{name}");
     }

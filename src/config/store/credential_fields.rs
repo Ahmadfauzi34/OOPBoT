@@ -2,16 +2,26 @@
 
 use serde_json::Value;
 
+mod patterns;
+
 /// Normalized-name credential patterns. Bound: a secret
 /// under a neutral name is not recognized.
-pub(super) fn is_credential_field(name: &str) -> bool {
+fn normalized(name: &str) -> String {
     // Layered encoding judged by final form.
-    let decoded = percent_decode_repeated(name);
-    let n: String = decoded
+    percent_decode_repeated(name)
         .chars()
         .filter(|c| *c != '_' && *c != '-' && *c != '.')
         .flat_map(|c| c.to_lowercase())
-        .collect();
+        .collect()
+}
+
+/// Strip-only pointer: never harvested as a legacy key.
+pub(super) fn is_strip_only_credential_field(name: &str) -> bool {
+    patterns::is_strip_only_field(&normalized(name))
+}
+
+pub(super) fn is_credential_field(name: &str) -> bool {
+    let n = normalized(name);
     matches!(
         n.as_str(),
         "apikey"
@@ -152,24 +162,7 @@ pub(super) fn is_credential_field(name: &str) -> bool {
         || n.ends_with("otp")
         || n.ends_with("jwt")
         || n.ends_with("oauth2")
-        // Formal #79 candidates: file/JSON, key formats,
-        // assertions. Public der/crt/cer, hdKey, xpub safe.
-        || [
-            "tokenfile", "tokenfiles", "secretfile", "secretfiles",
-            "passwordfile", "passwordfiles", "serviceaccountkey",
-            "serviceaccountkeys", "serviceaccountjson", "serviceaccountjsons",
-            "credentialsjson", "credentialsjsons", "keyjson",
-            "keyjsons", "authjson", "authjsons", "truststore",
-            "truststores", "jks", "pkcs12", "pkcs12s", "p12",
-            "keytab",
-            "keytabs", "passkey", "passkeys", "xprv", "xprvs",
-            "githubpat", "githubpats",
-            "clientassertion", "clientassertions",
-            "samlassertion", "samlassertions", "kerberosticket",
-            "kerberostickets", "sessionticket", "sessiontickets",
-        ]
-        .iter()
-        .any(|suffix| n.ends_with(suffix))
+        || patterns::is_formal79_field(&n)
 }
 
 /// URL config bisa membawa kredensial tertanam
