@@ -4,7 +4,7 @@ Scope-critical contracts stay in full below; complete
 documentation: [../docs/rust-core.md](../docs/rust-core.md).
 Cap: 60 lines for this file.
 
-## Local Contracts (critical, verbatim)
+## Local Contracts (critical, verbatim) <!-- core: RULE-037 RULE-038 RULE-039 RULE-040 RULE-041 RULE-042 RULE-043 RULE-044 RULE-045 RULE-046 RULE-047 RULE-048 RULE-049 -->
 
 - **Strict Acyclic Layering (DAG):** `common/` depends on no domain modules; `config/`, `context/`, `tools/`, and `llm/` must NOT import `agent/`, `plugins/`, or `interfaces/` (`context/` must only depend on `common/`); `agent/` must NOT import `plugins/` or `interfaces/`.
 - **Zero-OpenSSL Portability:** All HTTP/TLS dependencies (`reqwest`) MUST use `rustls-tls` + `webpki-roots` (no OpenSSL) so Android (`aarch64`/`x86_64`) cross-compilation in `.github/workflows/build-termux.yml` stays self-contained for Termux.

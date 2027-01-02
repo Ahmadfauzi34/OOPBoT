@@ -4,7 +4,7 @@ Scope-critical contracts stay in full below; complete
 documentation: [../docs/android.md](../docs/android.md).
 Cap: 45 lines for this file.
 
-## Local Contracts (critical, verbatim)
+## Local Contracts (critical, verbatim) <!-- core: RULE-015 RULE-016 RULE-017 RULE-018 RULE-019 -->
 
 - **Toolchain & SDK Pins:** Java 21 toolchain (`VERSION_21`), `compileSdk = 37`, `targetSdk = 37`, `minSdk = 29`, `ndkVersion = "30.0.16248370"`, `cmake = 4.1.2`, ABI filter `arm64-v8a` only.
 - **Debug vs Release Coexistence:** `debug` builds MUST use `applicationIdSuffix = ".debug"`, `isPseudoLocalesEnabled = true`, and separate `TermuxBuild` folder/port constants (`src/debug/.../TermuxBuild.kt` vs `src/release/.../TermuxBuild.kt`) so OOPBoT Dev never collides with a release install inside Termux.

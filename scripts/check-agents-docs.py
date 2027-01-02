@@ -4,9 +4,10 @@
 Checks: unique RULE ids, closed scope/gate/severity enums,
 every docs heading pointed to exactly once, every pointer
 resolves to a real heading anchor, no orphan docs files,
-closed frontmatter schema, AGENTS.md line caps, and the
-root catastrophic core matching its docs sections word for
-word after whitespace normalization.
+closed frontmatter schema, AGENTS.md line caps, and every
+marked core/local-contract section (root, android, src)
+matching its docs sections word for word after whitespace
+normalization.
 Exit 0 pass, 1 mismatch.
 """
 import pathlib
@@ -24,7 +25,9 @@ POINTER = re.compile(
     r"\[(RULE-\d+)\|([^|]+)\|([^|]+)\|([^\]]+)\][^\n]*"
     r"\(([^)\s]+\.md)#([^)\s]+)\)")
 FRONT = {"topic", "scope", "actor", "source", "status", "summary"}
-CORE = re.compile(r"<!-- core: ((?:RULE-\d+ ?)+) -->")
+CORE = re.compile(
+    r"^## [^\n]*<!-- core: ((?:RULE-\d+ ?)+) -->\n(.*?)^## ",
+    re.M | re.S)
 
 
 def anchor(heading):
@@ -136,24 +139,21 @@ def check(root):
 
 
 def core_check(root, bodies, problems):
-    text = (root / "AGENTS.md").read_text()
-    marker = CORE.search(text)
-    if not marker:
-        problems.append("AGENTS.md: catastrophic core marker missing")
-        return
-    ids = marker.group(1).split()
-    section = re.search(
-        r"^## Catastrophic core.*?\n(.*?)^## Routing", text, re.M | re.S)
-    if not section:
-        problems.append("AGENTS.md: catastrophic core section missing")
-        return
-    missing = [rid for rid in ids if rid not in bodies]
-    if missing:
-        problems.append(f"core ids without docs section: {missing}")
-        return
-    want = norm(" ".join(bodies[rid] for rid in ids))
-    if norm(section.group(1)) != want:
-        problems.append("catastrophic core text != docs sections " + " ".join(ids))
+    for rel in CAPS:
+        text = (root / rel).read_text()
+        found = CORE.findall(text)
+        if len(found) != 1:
+            problems.append(f"{rel}: core marker missing or duplicate")
+            continue
+        ids = found[0][0].split()
+        missing = [rid for rid in ids if rid not in bodies]
+        if missing:
+            problems.append(f"{rel}: core ids without docs section: {missing}")
+            continue
+        want = norm(" ".join(bodies[rid] for rid in ids))
+        if norm(found[0][1]) != want:
+            problems.append(
+                f"{rel}: core text != docs sections " + " ".join(ids))
 
 
 def main():

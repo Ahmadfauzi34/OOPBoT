@@ -88,6 +88,41 @@ class BijectionTest(unittest.TestCase):
             "not a stable product", "not a stable platform"))
         self.assertTrue(any("core text" in p for p in gate.check(tmp)))
 
+    def test_android_core_one_word_mutation_fails(self):
+        for rel in ("android/AGENTS.md", "docs/android.md"):
+            with self.subTest(rel=rel):
+                tmp = self.copy_tree()
+                path = tmp / rel
+                path.write_text(path.read_text().replace(
+                    "compileSdk = 37", "compileSdk = 38"))
+                self.assertTrue(any(
+                    "android/AGENTS.md: core text" in p
+                    for p in gate.check(tmp)))
+
+    def test_src_core_one_word_mutation_fails(self):
+        for rel in ("src/AGENTS.md", "docs/rust-core.md"):
+            with self.subTest(rel=rel):
+                tmp = self.copy_tree()
+                path = tmp / rel
+                path.write_text(path.read_text().replace(
+                    "no OpenSSL", "some OpenSSL"))
+                self.assertTrue(any(
+                    "src/AGENTS.md: core text" in p
+                    for p in gate.check(tmp)))
+
+    def test_nested_core_marker_missing_fails(self):
+        for rel in ("android/AGENTS.md", "src/AGENTS.md"):
+            with self.subTest(rel=rel):
+                tmp = self.copy_tree()
+                path = tmp / rel
+                text = path.read_text()
+                start = text.index(" <!-- core:")
+                end = text.index("-->", start) + len("-->")
+                path.write_text(text[:start] + text[end:])
+                self.assertTrue(any(
+                    f"{rel}: core marker missing" in p
+                    for p in gate.check(tmp)))
+
     def test_core_marker_missing_fails(self):
         tmp = self.copy_tree()
         path = tmp / "AGENTS.md"
