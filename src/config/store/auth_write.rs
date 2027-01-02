@@ -11,7 +11,8 @@ use super::env_mirror::{env_vars_holding_key, is_env_var_name};
 use super::{
     extract_auth_credentials, key_fingerprint, legacy_provider_old_key,
     purge_provider_model_copies, purge_provider_root_auth, quarantine_corrupt_config,
-    sanitize_url_string, with_env_mirror_synced, write_models_json, write_settings_json,
+    sanitize_url_string, user_home, with_env_mirror_synced, write_models_json,
+    write_settings_json,
 };
 use crate::common::fs::{read_json_file, write_json_atomic};
 use crate::common::system_dir::{machine_read_path, machine_write_path};
@@ -48,9 +49,21 @@ pub(crate) fn save_auth_key(
     api_key: &str,
     base_url: Option<&str>,
 ) -> std::io::Result<()> {
+    // HOME resolved once per operation.
+    let home = user_home();
+    save_auth_key_with_home(config_dir, home.as_deref(), provider_id, api_key, base_url)
+}
+
+pub(crate) fn save_auth_key_with_home(
+    config_dir: &Path,
+    home: Option<&Path>,
+    provider_id: &str,
+    api_key: &str,
+    base_url: Option<&str>,
+) -> std::io::Result<()> {
     let key = api_key.trim();
     if key.is_empty() || key == "no-api-key" {
-        remove_auth_key(config_dir, provider_id)?;
+        remove_auth_key_with_home(config_dir, home, provider_id)?;
     } else {
         quarantine_corrupt_config(config_dir, "auth.json")?;
         let mut auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
@@ -68,10 +81,10 @@ pub(crate) fn save_auth_key(
         let mut recorded_vars = recorded_env_vars(&auth_json, provider_id);
         for found in old_key
             .as_deref()
-            .map(|old| env_vars_holding_key(config_dir, old))
+            .map(|old| env_vars_holding_key(config_dir, home, old))
             .unwrap_or_default()
             .into_iter()
-            .chain(env_vars_holding_key(config_dir, key))
+            .chain(env_vars_holding_key(config_dir, home, key))
         {
             if !recorded_vars.contains(&found) {
                 recorded_vars.push(found);
@@ -92,6 +105,7 @@ pub(crate) fn save_auth_key(
         auth_json[provider_id] = Value::Object(entry);
         with_env_mirror_synced(
             config_dir,
+            home,
             provider_id,
             old_key.as_deref(),
             Some(key),
@@ -136,6 +150,15 @@ pub(crate) fn save_auth_key(
 /// ditulis sebagai penanda supaya fallback root tidak bangkit),
 /// salinan legacy models/root dibuang, cermin `.env` dihapus.
 pub(crate) fn remove_auth_key(config_dir: &Path, provider_id: &str) -> std::io::Result<()> {
+    let home = user_home();
+    remove_auth_key_with_home(config_dir, home.as_deref(), provider_id)
+}
+
+pub(crate) fn remove_auth_key_with_home(
+    config_dir: &Path,
+    home: Option<&Path>,
+    provider_id: &str,
+) -> std::io::Result<()> {
     quarantine_corrupt_config(config_dir, "auth.json")?;
     let mut auth_json = read_json_file(&machine_read_path(config_dir, "auth.json"));
     if !auth_json.is_object() {
@@ -153,7 +176,7 @@ pub(crate) fn remove_auth_key(config_dir: &Path, provider_id: &str) -> std::io::
     // yang nilainya sudah diganti pengguna.
     let mut recorded_vars = recorded_env_vars(&auth_json, provider_id);
     if let Some(old) = old_key.as_deref() {
-        for found in env_vars_holding_key(config_dir, old) {
+        for found in env_vars_holding_key(config_dir, home, old) {
             if !recorded_vars.contains(&found) {
                 recorded_vars.push(found);
             }
@@ -164,6 +187,7 @@ pub(crate) fn remove_auth_key(config_dir: &Path, provider_id: &str) -> std::io::
     }
     with_env_mirror_synced(
         config_dir,
+        home,
         provider_id,
         old_key.as_deref(),
         None,

@@ -34,8 +34,8 @@ pub(crate) fn is_credential_field(name: &str) -> bool {
 use auth_read::{legacy_provider_old_key, purge_provider_model_copies, purge_provider_root_auth};
 pub use auth_read::extract_auth_credentials;
 pub(crate) use auth_write::{
-    remove_auth_key, save_auth_key, save_model_override, save_scanned_models,
-    save_settings_defaults,
+    remove_auth_key, remove_auth_key_with_home, save_auth_key, save_auth_key_with_home,
+    save_model_override, save_scanned_models, save_settings_defaults,
 };
 use env_mirror::with_env_mirror_synced;
 pub(crate) use legacy::{
@@ -157,13 +157,48 @@ pub(crate) fn write_settings_json(config_dir: &Path, settings: &Value) -> std::i
 
 
 
-/// Baca pasangan `KEY=VALUE` dari `~/.config/oopbot/.env`.
+// Only HOME read in the store tree. Empty HOME stays
+// Some(""): relative path behavior is pinned as-is.
+pub(crate) fn user_home() -> Option<PathBuf> {
+    home_from_var(std::env::var("HOME"))
+}
+
+// Pure mapping: unset/non-UTF8 -> None, empty stays.
+fn home_from_var(var: Result<String, std::env::VarError>) -> Option<PathBuf> {
+    var.ok().map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::home_from_var;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    #[test]
+    fn home_from_var_cells() {
+        assert_eq!(home_from_var(Ok("/home/u".into())), Some(PathBuf::from("/home/u")));
+        assert_eq!(home_from_var(Ok(String::new())), Some(PathBuf::new()));
+        assert_eq!(
+            home_from_var(Err(std::env::VarError::NotPresent)),
+            None
+        );
+        assert_eq!(
+            home_from_var(Err(std::env::VarError::NotUnicode(OsString::from("x")))),
+            None
+        );
+    }
+}
+
 pub(crate) fn read_user_env_map() -> HashMap<String, String> {
+    read_user_env_map_with(user_home().as_deref())
+}
+
+fn read_user_env_map_with(home: Option<&Path>) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let Ok(home) = std::env::var("HOME") else {
+    let Some(home) = home else {
         return map;
     };
-    let Ok(content) = std::fs::read_to_string(PathBuf::from(home).join(".config/oopbot/.env"))
+    let Ok(content) = std::fs::read_to_string(home.join(".config/oopbot/.env"))
     else {
         return map;
     };
@@ -190,10 +225,19 @@ pub(crate) fn read_user_env_map() -> HashMap<String, String> {
 
 /// Simpan kredensial CLI/REPL aktif ke `~/.config/oopbot/.env` secara atomik dengan mode `0o600`.
 pub(crate) fn save_token_to_user_env(api_key: &str, base_url: Option<&str>, model: &str) {
-    let Ok(home) = std::env::var("HOME") else {
+    save_token_to_user_env_with(user_home().as_deref(), api_key, base_url, model)
+}
+
+fn save_token_to_user_env_with(
+    home: Option<&Path>,
+    api_key: &str,
+    base_url: Option<&str>,
+    model: &str,
+) {
+    let Some(home) = home else {
         return;
     };
-    let env_path = PathBuf::from(home).join(".config/oopbot/.env");
+    let env_path = home.join(".config/oopbot/.env");
     let mut content = String::new();
     let key = api_key.trim();
     let url_lower = base_url.unwrap_or("").to_lowercase();

@@ -1,11 +1,4 @@
-//! Seam cermin `.env` (Fase B seam pertama, C3): variabel
-//! provider, snapshot/rollback, dan sinkron cermin 0o600.
-//! Debt logout variabel kustom diperbaiki di sini + auth_write
-//! (pengecualian dua berkas Ahmad): variabel kustom yang
-//! tercatat di entri auth ikut rotasi/logout hanya bila
-//! nilainya masih kunci lama. `env_vars_for_provider` katalog
-//! provider ikut karena hanya dipakai sinkron — utang kohesi
-//! tercatat.
+//! `.env` mirror: provider vars, snapshot, sync.
 
 use crate::common::fs::write_text_atomic;
 use std::path::{Path, PathBuf};
@@ -108,9 +101,9 @@ fn env_line(var: &str, key: &str, comment: Option<&str>) -> String {
 /// yang menjaga penghapusan/pembaruannya. Berkas tak terbaca
 /// dilewati di sini; sinkron sesudahnya gagal keras seperti
 /// sekarang.
-pub(super) fn env_vars_holding_key(config_dir: &Path, key: &str) -> Vec<String> {
+pub(super) fn env_vars_holding_key(config_dir: &Path, home: Option<&Path>, key: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for path in env_file_paths(config_dir) {
+    for path in env_file_paths(config_dir, home) {
         let Ok(content) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -131,10 +124,10 @@ pub(super) fn env_vars_holding_key(config_dir: &Path, key: &str) -> Vec<String> 
     found
 }
 
-fn env_file_paths(config_dir: &Path) -> Vec<PathBuf> {
+pub(super) fn env_file_paths(config_dir: &Path, home: Option<&Path>) -> Vec<PathBuf> {
     let mut paths = vec![config_dir.join(".env"), config_dir.join("system/.env")];
-    if let Ok(home) = std::env::var("HOME") {
-        paths.push(PathBuf::from(home).join(".config/oopbot/.env"));
+    if let Some(home) = home {
+        paths.push(home.join(".config/oopbot/.env"));
     }
     paths.sort();
     paths.dedup();
@@ -144,8 +137,8 @@ fn env_file_paths(config_dir: &Path) -> Vec<PathBuf> {
 /// Snapshot cermin `.env` yang ada, untuk rollback bila langkah
 /// sesudah sinkron (tulis auth/purge) gagal: auth dan cermin
 /// tidak boleh berpisah diam-diam (Major Lina).
-fn env_mirror_snapshot(config_dir: &Path) -> Vec<(PathBuf, bool, Option<String>)> {
-    env_file_paths(config_dir)
+fn env_mirror_snapshot(config_dir: &Path, home: Option<&Path>) -> Vec<(PathBuf, bool, Option<String>)> {
+    env_file_paths(config_dir, home)
         .into_iter()
         .map(|path| {
             let existed = path.symlink_metadata().is_ok();
@@ -211,6 +204,7 @@ fn with_rollback_receipt(e: std::io::Error, failed: Vec<PathBuf>) -> std::io::Er
 /// `.env` sesudah rotasi/logout dinyatakan gagal.
 pub(super) fn with_env_mirror_synced<T>(
     config_dir: &Path,
+    home: Option<&Path>,
     provider_id: &str,
     old_key: Option<&str>,
     new_key: Option<&str>,
@@ -223,8 +217,8 @@ pub(super) fn with_env_mirror_synced<T>(
     // berpisah dan retry provider kustom tidak menyembuhkannya).
     step: impl FnOnce() -> Result<T, (bool, std::io::Error)>,
 ) -> std::io::Result<T> {
-    let snapshot = env_mirror_snapshot(config_dir);
-    if let Err(e) = sync_env_mirror(config_dir, provider_id, old_key, new_key, recorded_vars) {
+    let snapshot = env_mirror_snapshot(config_dir, home);
+    if let Err(e) = sync_env_mirror(config_dir, home, provider_id, old_key, new_key, recorded_vars) {
         let failed = env_mirror_restore(&snapshot);
         return Err(with_rollback_receipt(e, failed));
     }
@@ -246,13 +240,14 @@ pub(super) fn with_env_mirror_synced<T>(
 /// yang sudah diganti pengguna bukan cermin kunci ini lagi.
 fn sync_env_mirror(
     config_dir: &Path,
+    home: Option<&Path>,
     provider_id: &str,
     old_key: Option<&str>,
     new_key: Option<&str>,
     recorded_vars: &[String],
 ) -> std::io::Result<()> {
     let known = env_vars_for_provider(provider_id);
-    for path in env_file_paths(config_dir) {
+    for path in env_file_paths(config_dir, home) {
         if !path.exists() {
             continue;
         }
@@ -300,3 +295,6 @@ fn sync_env_mirror(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
