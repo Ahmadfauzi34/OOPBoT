@@ -33,6 +33,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: android/host/pnpm-lock.yaml
 
+      - name: Verify AGENTS.md docs bijection
+        run: |
+          python3 scripts/check-agents-docs.py .
+          python3 -m unittest scripts.test_check_agents_docs
+
       - name: Install host dependencies
         working-directory: android/host
         run: pnpm install --frozen-lockfile
