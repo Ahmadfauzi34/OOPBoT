@@ -261,8 +261,8 @@ fn config_store_roundtrips_auth_settings_and_models_with_secure_permissions() {
     std::fs::create_dir_all(&dir).unwrap();
 
     // 1. save_auth_key dengan base_url menulis system/auth.json (0o600) + system/models.json
-    store::save_auth_key(
-        &dir,
+    store::save_auth_key_with_home(
+        &dir, None,
         "openrouter",
         "sk-or-test",
         Some("https://openrouter.ai/api/v1"),
@@ -290,7 +290,7 @@ fn config_store_roundtrips_auth_settings_and_models_with_secure_permissions() {
     );
 
     // 2. remove_auth_key menghapus provider dan menjaga permission 0o600
-    store::remove_auth_key(&dir, "openrouter").unwrap();
+    store::remove_auth_key_with_home(&dir, None, "openrouter").unwrap();
     let auth_after = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(extract_auth_credentials(&auth_after, "openrouter"), None);
 
@@ -348,7 +348,7 @@ fn credential_stage1_single_source_0600_and_corrupt_quarantine() {
     .unwrap();
     std::fs::write(dir.join("system/auth.json"), "{corrupt-with-key").unwrap();
 
-    store::save_auth_key(&dir, "google", "fresh-secret", Some("https://example.test")).unwrap();
+    store::save_auth_key_with_home(&dir, None, "google", "fresh-secret", Some("https://example.test")).unwrap();
 
     // Corrupt auth quarantined byte-identical, new auth has the key.
     let conflicts: Vec<_> = std::fs::read_dir(dir.join("system/conflicts"))
@@ -447,7 +447,7 @@ fn credential_stage1_legacy_only_key_migrates_and_non_utf8_quarantined() {
 
     // Non-UTF-8 corrupt auth is quarantined byte-identical.
     std::fs::write(dir.join("system/auth.json"), [0xff, 0xfe, b'{']).unwrap();
-    store::save_auth_key(&dir, "google", "fresh", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "google", "fresh", None).unwrap();
     let conflicts: Vec<_> = std::fs::read_dir(dir.join("system/conflicts"))
         .unwrap()
         .flatten()
@@ -681,7 +681,7 @@ fn credential_stage1_quarantine_failure_stops_and_stale_root_quarantined() {
     // corrupt original must stay untouched and the write must fail.
     std::fs::write(dir.join("system/conflicts"), "blocker").unwrap();
     std::fs::write(dir.join("system/auth.json"), "{corrupt").unwrap();
-    assert!(store::save_auth_key(&dir, "google", "fresh", None).is_err());
+    assert!(store::save_auth_key_with_home(&dir, None, "google", "fresh", None).is_err());
     assert_eq!(
         std::fs::read_to_string(dir.join("system/auth.json")).unwrap(),
         "{corrupt"
@@ -695,7 +695,7 @@ fn credential_stage1_quarantine_failure_stops_and_stale_root_quarantined() {
         r#"{"google":{"apiKey":"stale-root-secret"}}"#,
     )
     .unwrap();
-    store::save_auth_key(&dir, "google", "fresh", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "google", "fresh", None).unwrap();
     assert!(!dir.join("auth.json").exists());
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
@@ -744,7 +744,7 @@ fn credential_stage1_logout_purges_legacy_and_env_mirror() {
     .unwrap();
     std::fs::write(dir.join(".env"), "GOOGLE_API_KEY=active-secret\n").unwrap();
 
-    store::remove_auth_key(&dir, "google").unwrap();
+    store::remove_auth_key_with_home(&dir, None, "google").unwrap();
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(extract_auth_credentials(&auth, "google"), None);
     let root_auth = read_json_file(&dir.join("auth.json"));
@@ -764,11 +764,11 @@ fn credential_stage1_logout_purges_legacy_and_env_mirror() {
 
     // Empty save is logout too, and rotation updates the mirror.
     std::fs::write(dir.join("system/.env"), "GEMINI_API_KEY=old\n").unwrap();
-    store::save_auth_key(&dir, "google", "rotated", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "google", "rotated", None).unwrap();
     assert!(std::fs::read_to_string(dir.join("system/.env"))
         .unwrap()
         .contains("GEMINI_API_KEY=rotated"));
-    store::save_auth_key(&dir, "google", "", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "google", "", None).unwrap();
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(extract_auth_credentials(&auth, "google"), None);
     assert!(!std::fs::read_to_string(dir.join("system/.env"))
@@ -776,7 +776,7 @@ fn credential_stage1_logout_purges_legacy_and_env_mirror() {
         .contains("rotated"));
     // Purge atas models korup: karantina, bukan ditimpa {}.
     std::fs::write(dir.join("models.json"), "{corrupt-other-key").unwrap();
-    store::save_auth_key(&dir, "google", "again", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "google", "again", None).unwrap();
     assert!(!dir.join("models.json").exists());
     let conflicts: Vec<_> = std::fs::read_dir(dir.join("conflicts"))
         .unwrap()
@@ -830,13 +830,13 @@ fn credential_stage1_root_models_cleanup_and_env_sync_failure() {
     )
     .unwrap();
     std::fs::create_dir_all(dir.join("system/.env")).unwrap();
-    assert!(store::save_auth_key(&dir, "google", "after-secret", None).is_err());
+    assert!(store::save_auth_key_with_home(&dir, None, "google", "after-secret", None).is_err());
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
         extract_auth_credentials(&auth, "google"),
         Some(("before-secret".to_string(), "api_key"))
     );
-    assert!(store::remove_auth_key(&dir, "google").is_err());
+    assert!(store::remove_auth_key_with_home(&dir, None, "google").is_err());
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
         extract_auth_credentials(&auth, "google"),
@@ -868,7 +868,7 @@ fn credential_stage1_root_models_cleanup_and_env_sync_failure() {
             )
             .unwrap();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-            let purge_fail = store::save_auth_key(&dir, "custom", "new-custom", None);
+            let purge_fail = store::save_auth_key_with_home(&dir, None, "custom", "new-custom", None);
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert!(purge_fail.is_err());
             let auth = read_json_file(&dir.join("system/auth.json"));
@@ -890,7 +890,7 @@ fn credential_stage1_root_models_cleanup_and_env_sync_failure() {
             )
             .unwrap();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-            let post_commit_fail = store::save_auth_key(&dir, "custom", "new-custom", None);
+            let post_commit_fail = store::save_auth_key_with_home(&dir, None, "custom", "new-custom", None);
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert!(post_commit_fail.is_err());
             let auth = read_json_file(&dir.join("system/auth.json"));
@@ -903,7 +903,7 @@ fn credential_stage1_root_models_cleanup_and_env_sync_failure() {
                 "OOPBOT_API_KEY=new-custom\n"
             );
             // Retry menyembuhkan sisa root.
-            store::save_auth_key(&dir, "custom", "new-custom", None).unwrap();
+            store::save_auth_key_with_home(&dir, None, "custom", "new-custom", None).unwrap();
             let root_auth = read_json_file(&dir.join("auth.json"));
             assert_eq!(extract_auth_credentials(&root_auth, "custom"), None);
         }
@@ -935,7 +935,7 @@ fn env_mirror_non_utf8_sync_fails_and_files_unchanged() {
     .unwrap();
     let bad_env: &[u8] = b"GEMINI_API_KEY=\xff\xfe\n";
     std::fs::write(dir.join("system/.env"), bad_env).unwrap();
-    assert!(store::save_auth_key(&dir, "google", "after-secret", None).is_err());
+    assert!(store::save_auth_key_with_home(&dir, None, "google", "after-secret", None).is_err());
     assert_eq!(std::fs::read(dir.join("system/.env")).unwrap(), bad_env);
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
@@ -966,7 +966,7 @@ fn credential_stage1_custom_env_var_recorded_rotation_and_logout() {
         "CUSTOM_KEY=key-one\nOOPBOT_API_KEY=key-one\nGEMINI_API_KEY=key-one\nOTHER=1\n",
     )
     .unwrap();
-    store::save_auth_key(&dir, "custom-provider", "key-one", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "custom-provider", "key-one", None).unwrap();
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
         auth["custom-provider"]["envMirrorVars"],
@@ -976,7 +976,7 @@ fn credential_stage1_custom_env_var_recorded_rotation_and_logout() {
     );
     // Rotasi: variabel tercatat + OOPBOT ikut kunci baru,
     // katalog provider lain tidak disentuh.
-    store::save_auth_key(&dir, "custom-provider", "key-two", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "custom-provider", "key-two", None).unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(env.contains("CUSTOM_KEY=key-two"), "{}", env);
     assert!(env.contains("OOPBOT_API_KEY=key-two"), "{}", env);
@@ -992,7 +992,7 @@ fn credential_stage1_custom_env_var_recorded_rotation_and_logout() {
         "CUSTOM_KEY=user-value\nOOPBOT_API_KEY=key-two\nOTHER=1\n",
     )
     .unwrap();
-    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    store::remove_auth_key_with_home(&dir, None, "custom-provider").unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(env.contains("CUSTOM_KEY=user-value"), "{}", env);
     assert!(!env.contains("key-two"), "{}", env);
@@ -1002,8 +1002,8 @@ fn credential_stage1_custom_env_var_recorded_rotation_and_logout() {
 
     // Logout menghapus variabel tercatat yang masih kunci lama.
     std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=key-a\nOTHER=1\n").unwrap();
-    store::save_auth_key(&dir, "custom-provider", "key-a", None).unwrap();
-    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    store::save_auth_key_with_home(&dir, None, "custom-provider", "key-a", None).unwrap();
+    store::remove_auth_key_with_home(&dir, None, "custom-provider").unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(!env.contains("CUSTOM_KEY"), "{}", env);
     assert!(env.contains("OTHER=1"), "{}", env);
@@ -1017,7 +1017,7 @@ fn credential_stage1_custom_env_var_recorded_rotation_and_logout() {
     )
     .unwrap();
     std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=legacy-key\nOTHER=1\n").unwrap();
-    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    store::remove_auth_key_with_home(&dir, None, "custom-provider").unwrap();
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(extract_auth_credentials(&auth, "custom-provider"), None);
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
@@ -1030,7 +1030,7 @@ fn credential_stage1_custom_env_var_recorded_rotation_and_logout() {
     )
     .unwrap();
     std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=legacy-key\n").unwrap();
-    store::save_auth_key(&dir, "custom-provider", "fresh-key", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "custom-provider", "fresh-key", None).unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(env.contains("CUSTOM_KEY=fresh-key"), "{}", env);
     let auth = read_json_file(&dir.join("system/auth.json"));
@@ -1063,7 +1063,7 @@ fn credential_stage1_custom_env_inline_comment_recorded_and_logout() {
         "CUSTOM_KEY=key#one # catatan saya\nQUOTED=\"ke#y\" # berkutip\nOTHER=\"x # y\"\nGEMINI_API_KEY=gem-old # katalog\n",
     )
     .unwrap();
-    store::save_auth_key(&dir, "custom-provider", "key#one", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "custom-provider", "key#one", None).unwrap();
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
         auth["custom-provider"]["envMirrorVars"],
@@ -1073,14 +1073,14 @@ fn credential_stage1_custom_env_inline_comment_recorded_and_logout() {
     );
     // Rotasi memperbarui variabel tercatat, komentar utuh,
     // nilai berkutip `#` tidak disentuh.
-    store::save_auth_key(&dir, "custom-provider", "key-two", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "custom-provider", "key-two", None).unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(env.contains("CUSTOM_KEY=key-two # catatan saya"), "{}", env);
     assert!(env.contains("QUOTED=\"ke#y\" # berkutip"), "{}", env);
     assert!(env.contains("OTHER=\"x # y\""), "{}", env);
     // Logout menghapus variabel tercatat beserta komentarnya,
     // kunci tidak tertinggal hidup.
-    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    store::remove_auth_key_with_home(&dir, None, "custom-provider").unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(!env.contains("CUSTOM_KEY"), "{}", env);
     assert!(!env.contains("key-two"), "{}", env);
@@ -1089,13 +1089,13 @@ fn credential_stage1_custom_env_inline_comment_recorded_and_logout() {
     // Nilai berkutip mengandung `#` dan sama dengan kunci:
     // tercatat persis, logout menghapusnya.
     std::fs::write(dir.join("system/.env"), "CUSTOM_KEY=\"ke#y\" # catatan\n").unwrap();
-    store::save_auth_key(&dir, "custom-provider", "ke#y", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "custom-provider", "ke#y", None).unwrap();
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(
         auth["custom-provider"]["envMirrorVars"],
         json!(["CUSTOM_KEY"])
     );
-    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    store::remove_auth_key_with_home(&dir, None, "custom-provider").unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(!env.contains("CUSTOM_KEY"), "{}", env);
     assert!(!env.contains("ke#y"), "{}", env);
@@ -1107,14 +1107,14 @@ fn credential_stage1_custom_env_inline_comment_recorded_and_logout() {
         "GEMINI_API_KEY=gem-old # katalog saya\nOTHER=1\n",
     )
     .unwrap();
-    store::save_auth_key(&dir, "google", "gem-new", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "google", "gem-new", None).unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(
         env.contains("GEMINI_API_KEY=gem-new # katalog saya"),
         "{}",
         env
     );
-    store::remove_auth_key(&dir, "google").unwrap();
+    store::remove_auth_key_with_home(&dir, None, "google").unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(!env.contains("GEMINI_API_KEY"), "{}", env);
     assert!(env.contains("OTHER=1"), "{}", env);
@@ -1138,7 +1138,7 @@ fn credential_stage1_custom_env_added_after_save_logout_scans_old_key() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("system")).unwrap();
     std::fs::write(dir.join("system/.env"), "OTHER=1\n").unwrap();
-    store::save_auth_key(&dir, "custom-provider", "key-one", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "custom-provider", "key-one", None).unwrap();
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert_eq!(auth["custom-provider"]["envMirrorVars"], json!(null));
     // Cermin kustom ditambah sesudah save, tanpa save lagi.
@@ -1147,7 +1147,7 @@ fn credential_stage1_custom_env_added_after_save_logout_scans_old_key() {
         "CUSTOM2=key-one\nCUSTOM3=user-value\nOTHER=1\n",
     )
     .unwrap();
-    store::remove_auth_key(&dir, "custom-provider").unwrap();
+    store::remove_auth_key_with_home(&dir, None, "custom-provider").unwrap();
     let env = std::fs::read_to_string(dir.join("system/.env")).unwrap();
     assert!(!env.contains("CUSTOM2"), "{}", env);
     assert!(!env.contains("key-one"), "{}", env);
@@ -1272,7 +1272,7 @@ fn auth_read_seam_extract_and_purge_characterization() {
         r#"{"providers":{"p":{"apiKey":"models-p","label":"keep"}}}"#,
     )
     .unwrap();
-    store::remove_auth_key(&dir, "p").unwrap();
+    store::remove_auth_key_with_home(&dir, None, "p").unwrap();
     let root = read_json_file(&dir.join("auth.json"));
     assert!(root.get("p").is_none());
     assert_eq!(root["q"]["apiKey"], "root-q");
@@ -1300,7 +1300,7 @@ fn auth_write_seam_empty_key_logout_and_override_noop() {
     )
     .unwrap();
     // Kunci kosong = logout, bukan membiarkan kunci lama hidup.
-    store::save_auth_key(&dir, "p", "  ", None).unwrap();
+    store::save_auth_key_with_home(&dir, None, "p", "  ", None).unwrap();
     let auth = read_json_file(&dir.join("system/auth.json"));
     assert!(auth.get("p").is_none());
     // Patch override bukan objek = no-op, models tidak dibuat.
@@ -1331,7 +1331,7 @@ fn credential_stage1_env_sync_failure_error_names_mirror_path() {
     .unwrap();
     // .env non-UTF8: baca sinkron gagal keras.
     std::fs::write(dir.join("system/.env"), [0xff, 0xfe, b'\n']).unwrap();
-    let err = store::save_auth_key(&dir, "google", "after-secret", None).unwrap_err();
+    let err = store::save_auth_key_with_home(&dir, None, "google", "after-secret", None).unwrap_err();
     let msg = err.to_string();
     assert!(
         msg.contains(&dir.join("system/.env").display().to_string()),
