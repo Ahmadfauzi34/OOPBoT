@@ -73,3 +73,22 @@ fn strip_only_pointers_not_harvested() {
         Some("assert-key".to_string())
     );
 }
+
+#[test]
+fn strip_only_array_and_presence_cells() {
+    let only = json!({ "tokenFiles": ["/path/value"] });
+    assert_eq!(legacy_provider_key(&only), None);
+    let entry = json!({
+        "tokenFiles": ["/path/value"], "apiKey": "real-key"
+    });
+    assert_eq!(
+        legacy_provider_key(&entry).map(|(k, _)| k),
+        Some("real-key".to_string())
+    );
+    assert!(!super::auth_entry_has_credential(
+        &json!({ "tokenFile": "/path/value" })
+    ));
+    assert!(super::auth_entry_has_credential(
+        &json!({ "apiKey": "real-key" })
+    ));
+}
